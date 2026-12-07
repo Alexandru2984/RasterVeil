@@ -14,6 +14,8 @@ engine-filters.workspace = true
 engine-document.workspace = true
 engine-render.workspace = true
 engine-selection.workspace = true
+engine-text.workspace = true
+engine-vector.workspace = true
 serde.workspace = true
 rustc-hash.workspace = true
 

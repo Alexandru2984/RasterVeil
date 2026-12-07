@@ -15,3 +15,4 @@ pub mod region;
 pub mod retouch;
 pub mod select;
 pub mod transform;
+pub mod vector;

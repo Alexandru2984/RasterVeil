@@ -1,0 +1,19 @@
+[package]
+name = "engine-text"
+description = "Font registry, shaping (rustybuzz), line layout and glyph outline rendering for RasterVeil text layers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-document.workspace = true
+engine-vector.workspace = true
+serde.workspace = true
+rustybuzz = "0.20"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[lints]
+workspace = true

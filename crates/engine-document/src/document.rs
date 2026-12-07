@@ -809,6 +809,41 @@ impl Document {
         Ok(())
     }
 
+    /// Updates derived, cached layer data (text/shape/smart-object
+    /// rasterizations) without recording history. Marks the affected area
+    /// dirty so the composite refreshes.
+    pub fn update_derived(&mut self, id: LayerId, f: impl FnOnce(&mut Layer)) -> EngineResult<()> {
+        let canvas = self.canvas_rect();
+        let rev = self.next_revision();
+        let l = self
+            .layers
+            .get_mut(&id)
+            .ok_or(EngineError::LayerNotFound(id.0))?;
+        let before = l.affected_bounds(canvas);
+        f(l);
+        l.revision = rev;
+        let after = l.affected_bounds(canvas);
+        self.mark_dirty(before.union(&after).intersect(&canvas));
+        Ok(())
+    }
+
+    /// Layers whose derived cache must be rebuilt.
+    pub fn stale_layers(&self) -> Vec<LayerId> {
+        let mut v: Vec<LayerId> = self
+            .layers
+            .values()
+            .filter(|l| match &l.kind {
+                LayerKind::Text(t) => !t.cache_valid,
+                LayerKind::Shape(s) => !s.cache_valid,
+                LayerKind::SmartObject(s) => !s.cache_valid,
+                _ => false,
+            })
+            .map(|l| l.id)
+            .collect();
+        v.sort();
+        v
+    }
+
     /// Internal: replaces the selection without history (project loading).
     pub fn load_selection(&mut self, sel: Selection) {
         self.selection = sel;

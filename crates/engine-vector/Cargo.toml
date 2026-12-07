@@ -1,0 +1,17 @@
+[package]
+name = "engine-vector"
+description = "Vector paths, shape construction and anti-aliased rasterization for RasterVeil."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-document.workspace = true
+serde.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[lints]
+workspace = true

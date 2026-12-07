@@ -8,6 +8,10 @@ members = [
     "crates/engine-render",
     "crates/engine-selection",
     "crates/engine-tools",
+    "crates/engine-codecs",
+    "crates/engine-project",
+    "crates/engine-vector",
+    "crates/engine-text",
 ]
 
 [workspace.package]
@@ -26,6 +30,8 @@ engine-render = { path = "crates/engine-render" }
 engine-filters = { path = "crates/engine-filters" }
 engine-selection = { path = "crates/engine-selection" }
 engine-tools = { path = "crates/engine-tools" }
+engine-vector = { path = "crates/engine-vector" }
+engine-text = { path = "crates/engine-text" }
 engine-codecs = { path = "crates/engine-codecs" }
 engine-project = { path = "crates/engine-project" }
 
