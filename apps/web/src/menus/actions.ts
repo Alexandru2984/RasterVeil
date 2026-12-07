@@ -1,0 +1,493 @@
+// Every user-invokable action, shared by menus, shortcuts and buttons.
+
+import type { Command, NewMask, Rotation } from "@rasterveil/wasm-bridge";
+import { engine } from "../engine/client";
+import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
+import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
+import { activeDoc, activeLayer, siblingsOf, parentOf, useDocs, type DocEntry } from "../state/docs";
+import { useTools } from "../state/tools";
+import { notifyError, useUi } from "../state/ui";
+import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
+
+export interface Action {
+  label: string;
+  /** e.g. "Mod+Shift+Z"; Mod = Ctrl (Cmd on macOS). */
+  shortcut?: string;
+  /** Alternative shortcuts (not shown in menus). */
+  alt?: string[];
+  enabled?: () => boolean;
+  checked?: () => boolean;
+  run: () => void | Promise<void>;
+}
+
+const hasDoc = () => activeDoc() !== null;
+const idle = () => {
+  const d = activeDoc();
+  return d !== null && d.info.session === "none";
+};
+const hasLayer = () => {
+  const d = activeDoc();
+  return !!d && d.info.session === "none" && d.info.activeLayer !== null;
+};
+const rasterLayer = () => {
+  const d = activeDoc();
+  return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "raster";
+};
+const hasSelection = () => !!activeDoc()?.info.selection.active && idle();
+
+function doc(): DocEntry {
+  const d = activeDoc();
+  if (!d) throw new Error("no document");
+  return d;
+}
+
+function exec(command: Command, busy?: string): Promise<unknown> {
+  return runOn(doc().id, command, { busy });
+}
+
+function layerId(): number {
+  const id = doc().info.activeLayer;
+  if (id === null) throw new Error("no active layer");
+  return id;
+}
+
+/** Selected layers (or the active one). */
+function targets(): number[] {
+  const info = doc().info;
+  const a = info.activeLayer;
+  if (a === null) return [];
+  return info.selectedLayers.includes(a) ? [...info.selectedLayers] : [a];
+}
+
+function viewport(): { w: number; h: number } {
+  const el = document.querySelector<HTMLCanvasElement>("[data-testid=viewport]");
+  const r = el?.getBoundingClientRect();
+  return { w: r?.width ?? 800, h: r?.height ?? 600 };
+}
+
+function zoomBy(dir: 1 | -1): void {
+  const d = activeDoc();
+  if (!d?.view) return;
+  const { w, h } = viewport();
+  const z = nextZoomStep(d.view.zoom, dir);
+  useDocs.getState().setView(d.id, zoomAt(d.view, z / d.view.zoom, { x: w / 2, y: h / 2 }, w, h));
+}
+
+function zoomTo(z: number): void {
+  const d = activeDoc();
+  if (!d?.view) return;
+  useDocs.getState().setView(d.id, { ...d.view, zoom: z });
+}
+
+function fit(): void {
+  const d = activeDoc();
+  if (!d) return;
+  const { w, h } = viewport();
+  useDocs.getState().setView(d.id, fitView(d.info.width, d.info.height, w, h));
+}
+
+function rotateView(deg: number | null): void {
+  const d = activeDoc();
+  if (!d?.view) return;
+  useDocs.getState().setView(d.id, { ...d.view, rotation: deg === null ? 0 : d.view.rotation + (deg * Math.PI) / 180 });
+}
+
+function arrange(where: "front" | "forward" | "backward" | "back"): void {
+  const d = doc();
+  const id = layerId();
+  const sib = siblingsOf(d.info, id);
+  const idx = sib.indexOf(id);
+  const parent = parentOf(d.info, id);
+  // move-layer indices count after removal of the moved layer.
+  const n = sib.length - 1;
+  const index = where === "front" ? n : where === "back" ? 0 : where === "forward" ? Math.min(n, idx + 1) : Math.max(0, idx - 1);
+  if (index === idx) return;
+  void exec({ cmd: "move-layer", id, parent, index });
+}
+
+function rotateCanvas(rotation: Rotation): void {
+  void exec({ cmd: "rotate-canvas", rotation, filter: "bicubic" }, "Rotating…");
+}
+
+function addMask(kind: NewMask): void {
+  void exec({ cmd: "add-mask", id: layerId(), kind });
+}
+
+/** Copies pixels (selection bounds of the active layer, or merged) as PNG. */
+async function copyPixels(merged: boolean, cut: boolean): Promise<void> {
+  const d = doc();
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    notifyError(new Error("This browser does not allow writing images to the clipboard."));
+    return;
+  }
+  const region = d.info.selection.active ? d.info.selection.bounds : null;
+  try {
+    const r = await engine().call("export", { doc: d.id, options: { format: "png", region, layers: merged ? null : [layerId()], compression: 1 } });
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([r.bytes], { type: "image/png" }) })]);
+    if (cut) await exec({ cmd: "clear", id: layerId(), background: useTools.getState().background });
+    useUi.getState().notify("info", merged ? "Copied the merged image." : "Copied.");
+  } catch (e) {
+    notifyError(e, "Copy failed");
+  }
+}
+
+async function duplicateDocument(): Promise<void> {
+  const d = doc();
+  try {
+    const { bytes } = await engine().call("save-project", { doc: d.id });
+    const r = await engine().call("open-project", { bytes: bytes.buffer }, [bytes.buffer]);
+    await runOn(r.doc, { cmd: "rename-document", name: `${d.info.name} copy` });
+    useDocs.getState().add({ id: r.doc, info: (await engine().call("info", { doc: r.doc })) ?? r.info, projectId: null });
+  } catch (e) {
+    notifyError(e, "Could not duplicate the document");
+  }
+}
+
+const open = (d: Parameters<ReturnType<typeof useUi.getState>["openDialog"]>[0]) => () => useUi.getState().openDialog(d);
+
+export const ACTIONS = {
+  // ---- file
+  "file.new": { label: "New…", shortcut: "Mod+N", alt: ["Alt+N"], run: open({ kind: "new-document" }) },
+  "file.open": { label: "Open…", shortcut: "Mod+O", run: () => openFilePicker() },
+  "file.projects": { label: "Projects…", shortcut: "Mod+Shift+O", run: open({ kind: "projects" }) },
+  "file.place": { label: "Place Embedded…", enabled: idle, run: () => placeFilePicker(true) },
+  "file.import-layer": { label: "Import as Layer…", enabled: idle, run: () => placeFilePicker(false) },
+  "file.save": { label: "Save", shortcut: "Mod+S", enabled: idle, run: () => void saveProject(doc().id) },
+  "file.save-file": { label: "Save Project File (.rvl)…", shortcut: "Mod+Shift+S", enabled: idle, run: () => saveProjectFile(doc().id) },
+  "file.export": { label: "Export As…", shortcut: "Mod+Alt+Shift+W", enabled: idle, run: open({ kind: "export" }) },
+  "file.duplicate": { label: "Duplicate Document", enabled: idle, run: duplicateDocument },
+  "file.close": { label: "Close", shortcut: "Alt+W", enabled: hasDoc, run: () => closeDocument(doc().id) },
+
+  // ---- edit
+  "edit.undo": { label: "Undo", shortcut: "Mod+Z", enabled: () => idle() && doc().info.history.canUndo, run: () => exec({ cmd: "undo" }) },
+  "edit.redo": { label: "Redo", shortcut: "Mod+Shift+Z", alt: ["Mod+Y"], enabled: () => idle() && doc().info.history.canRedo, run: () => exec({ cmd: "redo" }) },
+  "edit.cut": { label: "Cut", shortcut: "Mod+X", enabled: rasterLayer, run: () => copyPixels(false, true) },
+  "edit.copy": { label: "Copy", shortcut: "Mod+C", enabled: rasterLayer, run: () => copyPixels(false, false) },
+  "edit.copy-merged": { label: "Copy Merged", shortcut: "Mod+Shift+C", enabled: idle, run: () => copyPixels(true, false) },
+  "edit.paste": { label: "Paste", enabled: () => useDocs.getState().ready, run: () => pasteFromClipboard(false) },
+  "edit.paste-new": { label: "Paste as New Document", enabled: () => useDocs.getState().ready, run: () => pasteFromClipboard(true) },
+  "edit.clear": { label: "Clear", shortcut: "Delete", alt: ["Backspace"], enabled: hasLayer, run: () => exec({ cmd: "clear", id: layerId(), target: doc().target, background: useTools.getState().background }) },
+  "edit.fill": { label: "Fill…", shortcut: "Shift+F5", enabled: hasLayer, run: open({ kind: "fill" }) },
+  "edit.fill-fg": { label: "Fill with Foreground", shortcut: "Alt+Backspace", enabled: hasLayer, run: () => exec({ cmd: "fill", id: layerId(), target: doc().target, source: { type: "color", color: useTools.getState().foreground } }) },
+  "edit.fill-bg": { label: "Fill with Background", shortcut: "Mod+Backspace", enabled: hasLayer, run: () => exec({ cmd: "fill", id: layerId(), target: doc().target, source: { type: "color", color: useTools.getState().background } }) },
+  "edit.stroke": { label: "Stroke…", enabled: () => rasterLayer() && hasSelection(), run: open({ kind: "stroke" }) },
+  "edit.free-transform": {
+    label: "Free Transform",
+    shortcut: "Mod+T",
+    enabled: hasLayer,
+    run: () => useTools.getState().setTool("transform"),
+  },
+  "edit.flip-h": { label: "Flip Layer Horizontal", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: true }) },
+  "edit.flip-v": { label: "Flip Layer Vertical", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: false }) },
+  "edit.preferences": { label: "Preferences…", shortcut: "Mod+K", run: open({ kind: "preferences" }) },
+  "edit.history-clear": { label: "Clear History", enabled: idle, run: () => exec({ cmd: "clear-history" }) },
+
+  // ---- image
+  "image.depth-8": { label: "8 Bits/Channel", enabled: idle, checked: () => activeDoc()?.info.depth === "u8", run: () => exec({ cmd: "set-depth", depth: "u8" }, "Converting…") },
+  "image.depth-16": { label: "16 Bits/Channel", enabled: idle, checked: () => activeDoc()?.info.depth === "u16", run: () => exec({ cmd: "set-depth", depth: "u16" }, "Converting…") },
+  "image.depth-32": { label: "32 Bits/Channel (float)", enabled: idle, checked: () => activeDoc()?.info.depth === "f32", run: () => exec({ cmd: "set-depth", depth: "f32" }, "Converting…") },
+  "image.size": { label: "Image Size…", shortcut: "Mod+Alt+I", enabled: idle, run: open({ kind: "image-size" }) },
+  "image.canvas-size": { label: "Canvas Size…", shortcut: "Mod+Alt+C", enabled: idle, run: open({ kind: "canvas-size" }) },
+  "image.rotate-180": { label: "180°", enabled: idle, run: () => rotateCanvas({ type: "r180" }) },
+  "image.rotate-cw": { label: "90° Clockwise", enabled: idle, run: () => rotateCanvas({ type: "cw90" }) },
+  "image.rotate-ccw": { label: "90° Counter Clockwise", enabled: idle, run: () => rotateCanvas({ type: "ccw90" }) },
+  "image.rotate-arbitrary": { label: "Arbitrary…", enabled: idle, run: open({ kind: "rotate-arbitrary" }) },
+  "image.flip-h": { label: "Flip Canvas Horizontal", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: true }) },
+  "image.flip-v": { label: "Flip Canvas Vertical", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: false }) },
+  "image.crop-selection": {
+    label: "Crop to Selection",
+    enabled: hasSelection,
+    run: () => {
+      const b = doc().info.selection.bounds;
+      if (b) void exec({ cmd: "crop", rect: b, delete_cropped: true });
+    },
+  },
+  "image.reveal-all": { label: "Reveal All", enabled: idle, run: () => exec({ cmd: "reveal-all" }) },
+
+  // ---- layer
+  "layer.new": { label: "New Layer", shortcut: "Mod+Shift+N", enabled: idle, run: () => exec({ cmd: "new-layer" }) },
+  "layer.new-group": { label: "New Group", enabled: idle, run: () => exec({ cmd: "new-group" }) },
+  "layer.duplicate": { label: "Duplicate Layer", enabled: hasLayer, run: () => exec({ cmd: "duplicate-layers", ids: targets() }) },
+  "layer.delete": { label: "Delete Layer", enabled: hasLayer, run: () => exec({ cmd: "delete-layers", ids: targets() }) },
+  "layer.properties": { label: "Layer Properties…", enabled: hasLayer, run: () => useUi.getState().openDialog({ kind: "layer-properties", layer: layerId() }) },
+  "layer.style": { label: "Layer Style…", enabled: hasLayer, run: () => useUi.getState().openDialog({ kind: "layer-style", layer: layerId() }) },
+  "layer.fill-solid": {
+    label: "Solid Color…",
+    enabled: idle,
+    run: () => exec({ cmd: "add-fill-layer", fill: { type: "solid", color: useTools.getState().foreground } }),
+  },
+  "layer.fill-gradient": {
+    label: "Gradient…",
+    enabled: idle,
+    run: () => {
+      const t = useTools.getState();
+      const d = doc().info;
+      return exec({
+        cmd: "add-fill-layer",
+        fill: {
+          type: "gradient",
+          gradient: { color_stops: [{ pos: 0, color: [t.foreground.r, t.foreground.g, t.foreground.b] }, { pos: 1, color: [t.background.r, t.background.g, t.background.b] }], opacity_stops: [{ pos: 0, opacity: 1 }, { pos: 1, opacity: 1 }] },
+          shape: "linear",
+          start: { x: 0, y: d.height / 2 },
+          end: { x: d.width, y: d.height / 2 },
+        },
+      });
+    },
+  },
+  "layer.via-copy": { label: "Layer via Copy", shortcut: "Mod+J", enabled: rasterLayer, run: () => exec({ cmd: "layer-via", id: layerId(), cut: false }) },
+  "layer.via-cut": { label: "Layer via Cut", shortcut: "Mod+Shift+J", enabled: rasterLayer, run: () => exec({ cmd: "layer-via", id: layerId(), cut: true }) },
+  "layer.mask-reveal": { label: "Reveal All", enabled: hasLayer, run: () => addMask("reveal-all") },
+  "layer.mask-hide": { label: "Hide All", enabled: hasLayer, run: () => addMask("hide-all") },
+  "layer.mask-reveal-sel": { label: "Reveal Selection", enabled: hasSelection, run: () => addMask("reveal-selection") },
+  "layer.mask-hide-sel": { label: "Hide Selection", enabled: hasSelection, run: () => addMask("hide-selection") },
+  "layer.mask-transparency": { label: "From Transparency", enabled: rasterLayer, run: () => addMask("from-transparency") },
+  "layer.mask-delete": { label: "Delete", enabled: () => hasLayer() && !!activeLayer(doc().info)?.mask, run: () => exec({ cmd: "delete-mask", id: layerId(), apply: false }) },
+  "layer.mask-apply": { label: "Apply", enabled: () => rasterLayer() && !!activeLayer(doc().info)?.mask, run: () => exec({ cmd: "delete-mask", id: layerId(), apply: true }) },
+  "layer.mask-toggle": {
+    label: "Disable",
+    enabled: () => hasLayer() && !!activeLayer(doc().info)?.mask,
+    checked: () => (activeDoc() ? activeLayer(doc().info)?.mask?.enabled === false : false),
+    run: () => {
+      const m = activeLayer(doc().info)?.mask;
+      if (m) void exec({ cmd: "set-mask-props", id: layerId(), props: { enabled: !m.enabled } });
+    },
+  },
+  "layer.clip": {
+    label: "Create Clipping Mask",
+    shortcut: "Mod+Alt+G",
+    enabled: hasLayer,
+    checked: () => (activeDoc() ? !!activeLayer(doc().info)?.clipped : false),
+    run: () => {
+      const l = activeLayer(doc().info);
+      if (l) void exec({ cmd: "set-layer-props", id: l.id, props: { clipped: !l.clipped } });
+    },
+  },
+  "layer.smart-convert": { label: "Convert to Smart Object", enabled: hasLayer, run: () => exec({ cmd: "convert-to-smart-object", id: layerId() }) },
+  "layer.smart-filters": { label: "Edit Smart Filters…", enabled: () => hasLayer() && activeLayer(doc().info)?.kind === "smart-object", run: () => useUi.getState().openDialog({ kind: "smart-filters", layer: layerId() }) },
+  "layer.rasterize": { label: "Rasterize Layer", enabled: () => hasLayer() && activeLayer(doc().info)?.kind !== "raster", run: () => exec({ cmd: "rasterize", id: layerId() }) },
+  "layer.group": { label: "Group Layers", shortcut: "Mod+G", enabled: hasLayer, run: () => exec({ cmd: "group-layers", ids: targets() }) },
+  "layer.ungroup": { label: "Ungroup Layers", shortcut: "Mod+Shift+G", enabled: () => hasLayer() && activeLayer(doc().info)?.kind === "group", run: () => exec({ cmd: "ungroup", id: layerId() }) },
+  "layer.front": { label: "Bring to Front", shortcut: "Mod+Shift+]", enabled: hasLayer, run: () => arrange("front") },
+  "layer.forward": { label: "Bring Forward", shortcut: "Mod+]", enabled: hasLayer, run: () => arrange("forward") },
+  "layer.backward": { label: "Send Backward", shortcut: "Mod+[", enabled: hasLayer, run: () => arrange("backward") },
+  "layer.back": { label: "Send to Back", shortcut: "Mod+Shift+[", enabled: hasLayer, run: () => arrange("back") },
+  "layer.merge-down": { label: "Merge Down", shortcut: "Mod+E", enabled: hasLayer, run: () => exec({ cmd: "merge-down", id: layerId() }, "Merging…") },
+  "layer.merge-visible": { label: "Merge Visible", shortcut: "Mod+Shift+E", enabled: idle, run: () => exec({ cmd: "merge-visible" }, "Merging…") },
+  "layer.stamp-visible": { label: "Stamp Visible", shortcut: "Mod+Alt+Shift+E", enabled: idle, run: () => exec({ cmd: "stamp-visible" }, "Merging…") },
+  "layer.flatten": { label: "Flatten Image", enabled: idle, run: () => exec({ cmd: "flatten", matte: useTools.getState().background }, "Flattening…") },
+
+  // ---- select
+  "select.all": { label: "All", shortcut: "Mod+A", enabled: idle, run: () => exec({ cmd: "select-all" }) },
+  "select.deselect": { label: "Deselect", shortcut: "Mod+D", enabled: hasSelection, run: () => exec({ cmd: "deselect" }) },
+  "select.reselect": { label: "Reselect", shortcut: "Mod+Shift+D", enabled: () => idle() && doc().info.selection.canReselect, run: () => exec({ cmd: "reselect" }) },
+  "select.inverse": { label: "Inverse", shortcut: "Mod+Shift+I", enabled: hasSelection, run: () => exec({ cmd: "invert-selection" }) },
+  "select.color-range": { label: "Color Range…", enabled: idle, run: open({ kind: "color-range" }) },
+  "select.feather": { label: "Feather…", shortcut: "Shift+F6", enabled: hasSelection, run: open({ kind: "modify-selection", op: "feather" }) },
+  "select.expand": { label: "Expand…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "expand" }) },
+  "select.contract": { label: "Contract…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "contract" }) },
+  "select.border": { label: "Border…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "border" }) },
+  "select.smooth": { label: "Smooth…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "smooth" }) },
+  "select.load-transparency": { label: "Load Layer Transparency", enabled: hasLayer, run: () => exec({ cmd: "load-selection", id: layerId(), from_mask: false }) },
+  "select.load-mask": { label: "Load Layer Mask", enabled: () => hasLayer() && !!activeLayer(doc().info)?.mask, run: () => exec({ cmd: "load-selection", id: layerId(), from_mask: true }) },
+
+  // ---- filter
+  "filter.liquify": { label: "Liquify", shortcut: "Mod+Shift+X", enabled: rasterLayer, run: () => useTools.getState().setTool("liquify") },
+  "filter.repair": { label: "Repair Selection (Diffusion)", enabled: () => rasterLayer() && hasSelection(), run: () => exec({ cmd: "repair", id: layerId() }, "Repairing…") },
+  "filter.displace": { label: "Displace…", enabled: rasterLayer, run: open({ kind: "displace" }) },
+
+  // ---- view
+  "view.zoom-in": { label: "Zoom In", shortcut: "Mod+=", alt: ["Mod++", "Mod+Shift+="], enabled: hasDoc, run: () => zoomBy(1) },
+  "view.zoom-out": { label: "Zoom Out", shortcut: "Mod+-", enabled: hasDoc, run: () => zoomBy(-1) },
+  "view.fit": { label: "Fit on Screen", shortcut: "Mod+0", enabled: hasDoc, run: fit },
+  "view.actual": { label: "100%", shortcut: "Mod+1", enabled: hasDoc, run: () => zoomTo(1) },
+  "view.200": { label: "200%", enabled: hasDoc, run: () => zoomTo(2) },
+  "view.rotate-cw": { label: "Rotate View 15° Clockwise", enabled: hasDoc, run: () => rotateView(15) },
+  "view.rotate-ccw": { label: "Rotate View 15° Counter Clockwise", enabled: hasDoc, run: () => rotateView(-15) },
+  "view.rotate-reset": { label: "Reset View Rotation", enabled: hasDoc, run: () => rotateView(null) },
+  "view.rulers": { label: "Rulers", shortcut: "Mod+R", checked: () => useUi.getState().showRulers, run: () => useUi.getState().set({ showRulers: !useUi.getState().showRulers }) },
+  "view.guides": { label: "Guides", shortcut: "Mod+;", checked: () => useUi.getState().showGuides, run: () => useUi.getState().set({ showGuides: !useUi.getState().showGuides }) },
+  "view.selection-edges": { label: "Selection Edges", shortcut: "Mod+H", checked: () => useUi.getState().showSelection, run: () => useUi.getState().set({ showSelection: !useUi.getState().showSelection }) },
+  "view.clear-guides": { label: "Clear Guides", enabled: () => idle() && doc().info.guides.length > 0, run: () => exec({ cmd: "clear-guides" }) },
+
+  // ---- window / help
+  "window.layers": { label: "Layers", shortcut: "F7", checked: () => useUi.getState().panels.layers, run: () => useUi.getState().togglePanel("layers") },
+  "window.history": { label: "History", checked: () => useUi.getState().panels.history, run: () => useUi.getState().togglePanel("history") },
+  "window.properties": { label: "Properties", checked: () => useUi.getState().panels.properties, run: () => useUi.getState().togglePanel("properties") },
+  "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
+  "window.histogram": { label: "Histogram", checked: () => useUi.getState().panels.histogram, run: () => useUi.getState().togglePanel("histogram") },
+  "window.navigator": { label: "Navigator", checked: () => useUi.getState().panels.navigator, run: () => useUi.getState().togglePanel("navigator") },
+  "window.info": { label: "Info", shortcut: "F8", checked: () => useUi.getState().panels.info, run: () => useUi.getState().togglePanel("info") },
+  "help.shortcuts": { label: "Keyboard Shortcuts", shortcut: "Mod+/", run: open({ kind: "shortcuts" }) },
+  "help.about": { label: "About RasterVeil", run: open({ kind: "about" }) },
+  "help.account": { label: "Account…", run: open({ kind: "account" }) },
+
+  // ---- tools & colors (shortcut-only)
+  "color.swap": { label: "Swap Colors", shortcut: "X", run: () => useTools.getState().swapColors() },
+  "color.reset": { label: "Default Colors", shortcut: "D", run: () => useTools.getState().resetColors() },
+  "brush.smaller": { label: "Decrease Brush Size", shortcut: "[", run: () => resizeBrush(1 / 1.2) },
+  "brush.larger": { label: "Increase Brush Size", shortcut: "]", run: () => resizeBrush(1.2) },
+} satisfies Record<string, Action>;
+
+export type ActionId = keyof typeof ACTIONS;
+
+export function action(id: ActionId): Action {
+  return ACTIONS[id];
+}
+
+export function isEnabled(id: ActionId): boolean {
+  const a: Action = ACTIONS[id];
+  try {
+    return a.enabled ? a.enabled() : true;
+  } catch {
+    return false;
+  }
+}
+
+export function runAction(id: ActionId): void {
+  if (!isEnabled(id)) return;
+  try {
+    const r = (ACTIONS[id] as Action).run();
+    if (r instanceof Promise) r.catch((e: unknown) => notifyError(e));
+  } catch (e) {
+    notifyError(e);
+  }
+}
+
+function resizeBrush(f: number): void {
+  const t = useTools.getState();
+  const key = brushOptionKey(t.tool);
+  if (key === "liquify") t.setOptions("liquify", { size: Math.round(Math.min(2000, Math.max(5, t.options.liquify.size * f))) });
+  else if (key) t.setOptions(key, { size: Math.round(Math.min(2500, Math.max(1, t.options[key].size * f))) });
+}
+
+function brushOptionKey(tool: string): "brush" | "eraser" | "clone" | "heal" | "spotHeal" | "retouch" | "tone" | "liquify" | null {
+  switch (tool) {
+    case "brush":
+    case "eraser":
+    case "clone":
+    case "heal":
+    case "liquify":
+      return tool;
+    case "spot-heal":
+      return "spotHeal";
+    case "blur":
+    case "sharpen":
+    case "smudge":
+      return "retouch";
+    case "dodge":
+    case "burn":
+    case "sponge":
+      return "tone";
+    default:
+      return null;
+  }
+}
+
+// ------------------------------------------------------------ shortcuts
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+export function shortcutLabel(s: string | undefined): string {
+  if (!s) return "";
+  return s
+    .split("+")
+    .map((k) => (k === "Mod" ? (isMac ? "⌘" : "Ctrl") : k === "Alt" ? (isMac ? "⌥" : "Alt") : k === "Shift" ? (isMac ? "⇧" : "Shift") : k))
+    .join(isMac ? "" : "+")
+    .replace(/\+\+$/, "++");
+}
+
+function normalize(e: KeyboardEvent): string {
+  const parts: string[] = [];
+  if (isMac ? e.metaKey : e.ctrlKey) parts.push("Mod");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+  let key = e.key;
+  if (key.length === 1) key = key.toUpperCase();
+  // Layout-independent digits and brackets.
+  if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+  if (e.code === "BracketLeft") key = "[";
+  if (e.code === "BracketRight") key = "]";
+  if (e.code === "Minus") key = "-";
+  if (e.code === "Equal") key = "=";
+  if (e.code === "Semicolon") key = ";";
+  if (e.code === "Slash") key = "/";
+  parts.push(key === " " ? "Space" : key);
+  return parts.join("+");
+}
+
+function canonical(s: string): string {
+  const parts = s.split("+");
+  const key = parts.pop() ?? "";
+  const mods = ["Mod", "Alt", "Shift"].filter((m) => parts.includes(m));
+  return [...mods, key.length === 1 ? key.toUpperCase() : key].join("+");
+}
+
+let table: Map<string, ActionId> | null = null;
+
+function shortcutTable(): Map<string, ActionId> {
+  if (table) return table;
+  table = new Map();
+  for (const [id, a] of Object.entries(ACTIONS) as [ActionId, Action][]) {
+    for (const s of [a.shortcut, ...(a.alt ?? [])]) if (s) table.set(canonical(s), id);
+  }
+  return table;
+}
+
+/** Tool shortcuts: repeated presses cycle through the tool group. */
+const TOOL_KEYS: Record<string, string[]> = {
+  V: ["move"],
+  M: ["marquee-rect", "marquee-ellipse"],
+  L: ["lasso", "polygon-lasso"],
+  W: ["magic-wand"],
+  C: ["crop"],
+  I: ["eyedropper"],
+  J: ["spot-heal", "heal", "patch"],
+  B: ["brush"],
+  S: ["clone"],
+  E: ["eraser"],
+  G: ["gradient", "bucket"],
+  R: ["blur", "sharpen", "smudge"],
+  O: ["dodge", "burn", "sponge"],
+  P: ["pen"],
+  T: ["text"],
+  U: ["shape-rect", "shape-ellipse", "shape-polygon", "shape-line"],
+  H: ["hand"],
+  Z: ["zoom"],
+};
+
+export function installShortcuts(): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (document.querySelector("[role=dialog]") && !e.ctrlKey && !e.metaKey) return;
+    const combo = canonical(normalize(e));
+    const id = shortcutTable().get(combo);
+    if (id) {
+      e.preventDefault();
+      runAction(id);
+      return;
+    }
+    // Brush opacity: number keys 1–0 = 10–100 %.
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && /^Digit\d$/.test(e.code)) {
+      const k = brushOptionKey(useTools.getState().tool);
+      if (k && k !== "liquify") {
+        const n = Number(e.code.slice(5));
+        useTools.getState().setOptions(k, { opacity: n === 0 ? 1 : n / 10 });
+        e.preventDefault();
+      }
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const group = TOOL_KEYS[e.key.toUpperCase()];
+      if (!group) return;
+      e.preventDefault();
+      const cur = useTools.getState().tool;
+      const i = group.indexOf(cur);
+      const next = e.shiftKey && i >= 0 ? group[(i + 1) % group.length] : i >= 0 ? cur : group[0];
+      if (next) useTools.getState().setTool(next as Parameters<ReturnType<typeof useTools.getState>["setTool"]>[0]);
+    }
+  };
+  window.addEventListener("keydown", onKey);
+  return () => window.removeEventListener("keydown", onKey);
+}
+

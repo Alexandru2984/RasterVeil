@@ -1,0 +1,93 @@
+import { create } from "zustand";
+
+export type ToastKind = "info" | "success" | "warning" | "error";
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  message: string;
+  detail?: string;
+}
+
+/** Dialogs are identified by kind; `props` carries per-dialog input. */
+export type DialogState =
+  | { kind: "new-document" }
+  | { kind: "image-size" }
+  | { kind: "canvas-size" }
+  | { kind: "rotate-arbitrary" }
+  | { kind: "export" }
+  | { kind: "filter"; filter: string }
+  | { kind: "adjustment"; adjustment: string; asLayer: boolean }
+  | { kind: "layer-style"; layer: number }
+  | { kind: "modify-selection"; op: "feather" | "expand" | "contract" | "border" | "smooth" }
+  | { kind: "color-range" }
+  | { kind: "fill" }
+  | { kind: "stroke" }
+  | { kind: "color-picker"; target: "foreground" | "background" }
+  | { kind: "projects" }
+  | { kind: "shortcuts" }
+  | { kind: "about" }
+  | { kind: "preferences" }
+  | { kind: "account" }
+  | { kind: "layer-properties"; layer: number }
+  | { kind: "smart-filters"; layer: number }
+  | { kind: "displace" }
+  | { kind: "confirm-close"; doc: number };
+
+export type PanelId = "layers" | "history" | "properties" | "color" | "histogram" | "navigator" | "info";
+
+interface UiState {
+  dialog: DialogState | null;
+  toasts: Toast[];
+  panels: Record<PanelId, boolean>;
+  showGuides: boolean;
+  showSelection: boolean;
+  showRulers: boolean;
+  pointer: { x: number; y: number } | null;
+  openDialog: (d: DialogState) => void;
+  closeDialog: () => void;
+  notify: (kind: ToastKind, message: string, detail?: string) => void;
+  dismiss: (id: number) => void;
+  togglePanel: (p: PanelId) => void;
+  set: (patch: Partial<Pick<UiState, "showGuides" | "showSelection" | "showRulers" | "pointer">>) => void;
+}
+
+let toastSeq = 0;
+
+export const useUi = create<UiState>((set, get) => ({
+  dialog: null,
+  toasts: [],
+  panels: { layers: true, history: true, properties: true, color: true, histogram: false, navigator: true, info: true },
+  showGuides: true,
+  showSelection: true,
+  showRulers: true,
+  pointer: null,
+  openDialog: (dialog) => set({ dialog }),
+  closeDialog: () => set({ dialog: null }),
+  notify: (kind, message, detail) => {
+    const id = ++toastSeq;
+    // Collapse identical consecutive messages.
+    const last = get().toasts.at(-1);
+    if (last && last.message === message && last.kind === kind) return;
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message, detail }] }));
+    const ttl = kind === "error" ? 9000 : kind === "warning" ? 7000 : 4000;
+    setTimeout(() => get().dismiss(id), ttl);
+  },
+  dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  togglePanel: (p) => set((s) => ({ panels: { ...s.panels, [p]: !s.panels[p] } })),
+  set: (patch) => set(patch),
+}));
+
+export function notifyError(e: unknown, prefix?: string): void {
+  const msg = e instanceof Error ? e.message : String(e);
+  const text = prefix ? `${prefix}: ${msg}` : msg;
+  useUi.getState().notify("error", capitalize(text));
+}
+
+export function notifyWarnings(warnings: readonly string[]): void {
+  for (const w of warnings) useUi.getState().notify("warning", w);
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}

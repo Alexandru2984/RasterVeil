@@ -22,8 +22,24 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 enum Session {
-    Stroke(Stroke),
+    Stroke(Box<Stroke>),
     Liquify(LiquifySession),
+    Preview {
+        label: String,
+        /// Layer focus at preview-begin, restored on rollback.
+        active: Option<LayerId>,
+        selected: Vec<LayerId>,
+    },
+}
+
+impl Session {
+    fn allows(&self, cmd: &Command) -> bool {
+        match self {
+            Session::Stroke(_) => cmd.is_stroke_session(),
+            Session::Liquify(_) => cmd.is_liquify_session(),
+            Session::Preview { .. } => cmd.is_preview_session(),
+        }
+    }
 }
 
 pub struct DocState {
@@ -309,15 +325,21 @@ impl EngineHost {
     /// Rebuilds derived layer caches.
     pub fn refresh(&mut self, doc_id: u32) {
         let fonts = &self.fonts;
-        if let Some(st) = self.docs.get_mut(&doc_id) {
-            if !st.doc.stale_layers().is_empty() {
-                st.derived_warnings = engine_tools::vector::refresh_derived(&mut st.doc, fonts);
-            }
+        if let Some(st) = self.docs.get_mut(&doc_id)
+            && !st.doc.stale_layers().is_empty()
+        {
+            st.derived_warnings = engine_tools::vector::refresh_derived(&mut st.doc, fonts);
         }
     }
 
     pub fn execute(&mut self, doc_id: u32, cmd: Command) -> EngineResult<CommandResult> {
-        let fill_source = match &cmd {
+        let inner = match &cmd {
+            Command::PreviewSet {
+                command: Some(command),
+            } => command.as_ref(),
+            c => c,
+        };
+        let fill_source = match inner {
             Command::Fill { source, .. } | Command::BucketFill { source, .. } => {
                 Some(self.fill_source(source)?)
             }
@@ -327,13 +349,39 @@ impl EngineHost {
             .docs
             .get_mut(&doc_id)
             .ok_or(EngineError::DocumentNotFound(doc_id))?;
-        if st.session.is_some() && !cmd.allowed_during_session() {
-            return Err(EngineError::InvalidParameter(
-                "finish the current stroke or liquify session first".into(),
-            ));
+        match &st.session {
+            Some(s) if !s.allows(&cmd) => {
+                return Err(EngineError::InvalidParameter(
+                    "finish the current operation first".into(),
+                ));
+            }
+            None if cmd.is_stroke_session()
+                || cmd.is_liquify_session()
+                || cmd.is_preview_session() =>
+            {
+                return Err(EngineError::Noop("no operation in progress"));
+            }
+            _ => {}
         }
         let mut warnings = Vec::new();
-        let value = run(st, cmd, fill_source, &mut warnings)?;
+        let value = run(st, cmd, fill_source, &mut warnings);
+        // Undo/redo and rollbacks can remove the focused layer.
+        if st
+            .doc
+            .active_layer
+            .is_some_and(|a| st.doc.layer(a).is_none())
+        {
+            st.doc.active_layer = st.doc.root().last().copied();
+        }
+        let doc = &st.doc;
+        let selected: Vec<LayerId> = doc
+            .selected_layers
+            .iter()
+            .copied()
+            .filter(|s| doc.layer(*s).is_some())
+            .collect();
+        st.doc.selected_layers = selected;
+        let value = value?;
         let canvas = st.doc.canvas_rect();
         let pd = st.doc.peek_dirty();
         let dirty = if pd.is_empty() {
@@ -379,6 +427,7 @@ impl EngineHost {
         let session = match &st.session {
             Some(Session::Stroke(_)) => "stroke",
             Some(Session::Liquify(_)) => "liquify",
+            Some(Session::Preview { .. }) => "preview",
             None => "none",
         };
         let mut v = info::document_info(&st.doc);
@@ -994,7 +1043,7 @@ fn run(
         } => json!(fill::gradient(doc, id, target, &gradient, options)?),
         Command::StrokeBegin { layer, params } => {
             let s = brush::Stroke::begin(doc, layer, params)?;
-            st.session = Some(Session::Stroke(s));
+            st.session = Some(Session::Stroke(Box::new(s)));
             Value::Null
         }
         Command::StrokeAdd { points } => {
@@ -1356,6 +1405,66 @@ fn run(
             filter,
         } => {
             liquify::displace(doc, id, map, scale_x, scale_y, filter)?;
+            Value::Null
+        }
+        Command::PreviewBegin { label } => {
+            if label.trim().is_empty() || label.len() > 100 {
+                return Err(EngineError::InvalidParameter("invalid label".into()));
+            }
+            doc.begin(label.clone());
+            st.session = Some(Session::Preview {
+                label,
+                active: doc.active_layer,
+                selected: doc.selected_layers.clone(),
+            });
+            Value::Null
+        }
+        Command::PreviewSet { command } => {
+            let (label, active, selected) = match &st.session {
+                Some(Session::Preview {
+                    label,
+                    active,
+                    selected,
+                }) => (label.clone(), *active, selected.clone()),
+                _ => return Err(EngineError::Noop("no preview in progress")),
+            };
+            if command.as_ref().is_some_and(|c| !c.previewable()) {
+                return Err(EngineError::InvalidParameter(
+                    "this command cannot be previewed".into(),
+                ));
+            }
+            // Return to the state at preview-begin, then apply the new one.
+            st.doc.rollback();
+            st.doc.active_layer = active;
+            st.doc.selected_layers = selected.clone();
+            st.doc.begin(label.clone());
+            let Some(command) = command else {
+                return Ok(Value::Null);
+            };
+            match run(st, *command, fill_source, warnings) {
+                Ok(v) => v,
+                Err(e) => {
+                    st.doc.rollback();
+                    st.doc.active_layer = active;
+                    st.doc.selected_layers = selected;
+                    st.doc.begin(label);
+                    return Err(e);
+                }
+            }
+        }
+        Command::PreviewCommit => {
+            st.session = None;
+            json!(st.doc.commit())
+        }
+        Command::PreviewCancel => {
+            if let Some(Session::Preview {
+                active, selected, ..
+            }) = st.session.take()
+            {
+                st.doc.rollback();
+                st.doc.active_layer = active;
+                st.doc.selected_layers = selected;
+            }
             Value::Null
         }
     };

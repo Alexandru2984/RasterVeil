@@ -21,7 +21,7 @@ use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
 use engine_tools::region::Target;
 use engine_tools::select::{Modify, SelectShape};
 use engine_vector::ShapeSpec;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -363,6 +363,8 @@ pub enum Command {
         text: Option<String>,
         style: Option<TextStyle>,
         origin: Option<(f32, f32)>,
+        /// Absent: keep; `null`: point text; number: box text.
+        #[serde(default, deserialize_with = "double_option")]
         box_width: Option<Option<f32>>,
     },
     AddShape {
@@ -382,7 +384,10 @@ pub enum Command {
     EditShape {
         id: LayerId,
         path: Option<Vec<PathCmd>>,
+        /// Absent: keep; `null`: remove; value: set.
+        #[serde(default, deserialize_with = "double_option")]
         fill: Option<Option<Rgba>>,
+        #[serde(default, deserialize_with = "double_option")]
         stroke: Option<Option<StrokeStyle>>,
     },
     PathToSelection {
@@ -437,6 +442,24 @@ pub enum Command {
         #[serde(default)]
         filter: Resample,
     },
+
+    // ---- live previews (begin → set* → commit/cancel). Each `preview-set`
+    // replaces the previous preview; commit records one history step.
+    PreviewBegin {
+        label: String,
+    },
+    /// `command: null` reverts to the state at preview-begin.
+    PreviewSet {
+        command: Option<Box<Command>>,
+    },
+    PreviewCommit,
+    PreviewCancel,
+}
+
+fn double_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 fn yes() -> bool {
@@ -447,18 +470,66 @@ fn white() -> Rgba {
 }
 
 impl Command {
-    /// Commands allowed while a brush stroke or liquify session is open.
-    pub fn allowed_during_session(&self) -> bool {
+    pub fn is_stroke_session(&self) -> bool {
         matches!(
             self,
-            Command::StrokeAdd { .. }
-                | Command::StrokeEnd
-                | Command::StrokeCancel
-                | Command::LiquifyDab { .. }
+            Command::StrokeAdd { .. } | Command::StrokeEnd | Command::StrokeCancel
+        )
+    }
+
+    pub fn is_liquify_session(&self) -> bool {
+        matches!(
+            self,
+            Command::LiquifyDab { .. }
                 | Command::LiquifyEndStroke
                 | Command::LiquifyReset
                 | Command::LiquifyCommit
                 | Command::LiquifyCancel
+        )
+    }
+
+    pub fn is_preview_session(&self) -> bool {
+        matches!(
+            self,
+            Command::PreviewSet { .. } | Command::PreviewCommit | Command::PreviewCancel
+        )
+    }
+
+    /// Commands that only touch undoable document state and can therefore
+    /// be previewed (rolled back and re-applied).
+    pub fn previewable(&self) -> bool {
+        matches!(
+            self,
+            Command::ApplyFilter { .. }
+                | Command::ApplyAdjustment { .. }
+                | Command::Fill { .. }
+                | Command::Clear { .. }
+                | Command::Gradient { .. }
+                | Command::StrokeSelection { .. }
+                | Command::Transform { .. }
+                | Command::TransformSelection { .. }
+                | Command::Move { .. }
+                | Command::MeshWarp { .. }
+                | Command::Displace { .. }
+                | Command::EditAdjustment { .. }
+                | Command::EditFill { .. }
+                | Command::SetEffects { .. }
+                | Command::SetLayerProps { .. }
+                | Command::SetMaskProps { .. }
+                | Command::SetSmartFilters { .. }
+                | Command::EditText { .. }
+                | Command::EditShape { .. }
+                | Command::ModifySelection { .. }
+                | Command::Patch { .. }
+                | Command::Repair { .. }
+                | Command::ImageSize { .. }
+                | Command::CanvasSize { .. }
+                | Command::RotateCanvas { .. }
+                | Command::CropRotated { .. }
+                | Command::Straighten { .. }
+                | Command::AddText { .. }
+                | Command::AddShape { .. }
+                | Command::AddPath { .. }
         )
     }
 }

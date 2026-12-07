@@ -1,0 +1,21 @@
+{
+  "name": "RasterVeil",
+  "short_name": "RasterVeil",
+  "description": "Professional, local-first image editor.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1e1f22",
+  "theme_color": "#1e1f22",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "file_handlers": [
+    {
+      "action": "/",
+      "accept": {
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"],
+        "application/x-rasterveil": [".rvl"]
+      }
+    }
+  ]
+}

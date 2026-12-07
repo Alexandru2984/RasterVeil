@@ -474,6 +474,127 @@ mod tests {
     }
 
     #[test]
+    fn previews_replace_each_other_and_commit_once() {
+        let mut h = EngineHost::new();
+        let doc = h
+            .create_document("P", 64, 64, None, Some(engine_core::pixel::Rgba::WHITE))
+            .expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "preview-begin", "label": "Levels"}),
+        );
+        assert!(
+            h.execute(
+                doc,
+                serde_json::from_value(json!({"cmd": "new-layer"})).expect("cmd")
+            )
+            .is_err()
+        );
+        for level in [0.2, 0.5, 0.9] {
+            exec(
+                &mut h,
+                doc,
+                json!({"cmd": "preview-set", "command": {
+                "cmd": "apply-adjustment", "id": layer,
+                "adjustment": {"type": "threshold", "level": level}}}),
+            );
+        }
+        // A non-previewable inner command is rejected and the preview kept.
+        assert!(
+            h.execute(
+                doc,
+                serde_json::from_value(json!({"cmd": "preview-set", "command": {"cmd": "undo"}}))
+                    .expect("cmd")
+            )
+            .is_err()
+        );
+        exec(&mut h, doc, json!({"cmd": "preview-commit"}));
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["history"]["labels"], json!(["Levels"]));
+        assert_eq!(info["session"], json!("none"));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "preview-begin", "label": "Invert"}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "preview-set", "command": {
+            "cmd": "apply-adjustment", "id": layer, "adjustment": {"type": "invert"}}}),
+        );
+        exec(&mut h, doc, json!({"cmd": "preview-cancel"}));
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"],
+            json!(["Levels"])
+        );
+        let c = h.sample_color(doc, 10, 10, 0, true, None).expect("sample");
+        assert!(c[0] > 0.99, "{c:?}");
+        // Previewing a new layer and cancelling restores the layer focus.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "preview-begin", "label": "Type"}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "preview-set", "command": {"cmd": "add-shape",
+            "shape": {"type": "rectangle", "x": 1.0, "y": 1.0, "w": 10.0, "h": 10.0},
+            "fill": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}, "stroke": null}}),
+        );
+        assert_ne!(h.info(doc).expect("info")["activeLayer"], layer);
+        exec(&mut h, doc, json!({"cmd": "preview-set", "command": null}));
+        assert_eq!(
+            h.info(doc).expect("info")["layers"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(1)
+        );
+        exec(&mut h, doc, json!({"cmd": "preview-cancel"}));
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["activeLayer"], layer);
+        assert_eq!(info["layers"].as_array().map(|a| a.len()), Some(1));
+    }
+
+    #[test]
+    fn double_option_fields_distinguish_null_from_absent() {
+        use super::commands::Command;
+        let c: Command =
+            serde_json::from_value(json!({"cmd": "edit-text", "id": 1, "box_width": null}))
+                .expect("parse");
+        assert!(matches!(
+            c,
+            Command::EditText {
+                box_width: Some(None),
+                ..
+            }
+        ));
+        let c: Command =
+            serde_json::from_value(json!({"cmd": "edit-text", "id": 1})).expect("parse");
+        assert!(matches!(
+            c,
+            Command::EditText {
+                box_width: None,
+                ..
+            }
+        ));
+        let c: Command =
+            serde_json::from_value(json!({"cmd": "edit-shape", "id": 1, "fill": null}))
+                .expect("parse");
+        assert!(matches!(
+            c,
+            Command::EditShape {
+                fill: Some(None),
+                stroke: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn invalid_commands_fail_cleanly() {
         let mut h = EngineHost::new();
         let doc = h.create_document("X", 10, 10, None, None).expect("doc");

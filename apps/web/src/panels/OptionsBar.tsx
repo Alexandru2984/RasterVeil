@@ -1,0 +1,373 @@
+import { BLEND_MODES, type BlendMode, type CombineMode } from "@rasterveil/wasm-bridge";
+import { Check as CheckIcon, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTools, type BrushOptions, type ToolOptions } from "../state/tools";
+import { brushKey } from "../tools/paint";
+import { cancelTransform, commitTransform, setTransformParams, useTransformUi } from "../tools/move";
+import { cancelCrop, commitCrop, useCropUi } from "../tools/crop";
+import { endLiquify, resetLiquify, useLiquifyUi } from "../tools/retouch";
+import { toolLabel } from "../tools";
+import { TOOL_ICONS } from "./Toolbar";
+import { Button, Check, NumberInput, Segmented, Select } from "../ui/controls";
+import { useEffect, useState } from "react";
+import { engine } from "../engine/client";
+import type { FaceInfo } from "@rasterveil/wasm-bridge";
+
+export const BLEND_OPTIONS = BLEND_MODES.map((m) => [m, m.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())] as const);
+
+function Num({ label, value, onChange, min, max, step = 1, decimals = 0, unit, scale = 1, width = "w-14" }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; decimals?: number; unit?: string; scale?: number; width?: string }) {
+  return (
+    <label className="flex items-center gap-1.5 text-[11px] text-muted">
+      {label}
+      <NumberInput ariaLabel={label} className={width} value={value * scale} min={min * scale} max={max * scale} step={step * scale} decimals={decimals} unit={unit} onChange={(v) => onChange(v / scale)} />
+      <input
+        type="range"
+        aria-hidden
+        tabIndex={-1}
+        className="w-16 accent-accent"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.currentTarget.value))}
+      />
+    </label>
+  );
+}
+
+const Sep = () => <span className="mx-1 h-5 w-px bg-line" />;
+
+function Group({ children }: { children: ReactNode }) {
+  return <div className="flex items-center gap-3">{children}</div>;
+}
+
+function BrushControls({ k, blend }: { k: "brush" | "eraser" | "clone" | "heal" | "spotHeal" | "retouch" | "tone"; blend?: boolean }) {
+  const o = useTools((s) => s.options[k]) as BrushOptions;
+  const set = (p: Partial<BrushOptions>) => useTools.getState().setOptions(k, p as Partial<ToolOptions[typeof k]>);
+  return (
+    <Group>
+      <Num label="Size" value={o.size} onChange={(size) => set({ size })} min={1} max={2500} unit="px" />
+      <Num label="Hardness" value={o.hardness} onChange={(hardness) => set({ hardness })} min={0} max={1} step={0.01} scale={100} unit="%" />
+      <Num label="Opacity" value={o.opacity} onChange={(opacity) => set({ opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+      <Num label="Flow" value={o.flow} onChange={(flow) => set({ flow })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+      <Num label="Smoothing" value={o.smoothing} onChange={(smoothing) => set({ smoothing })} min={0} max={1} step={0.01} scale={100} unit="%" />
+      {blend && (
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          Mode
+          <Select<BlendMode> ariaLabel="Blend mode" value={o.blendMode} onChange={(blendMode) => set({ blendMode })} options={BLEND_OPTIONS} />
+        </label>
+      )}
+      <Check label="Pressure size" checked={o.pressureSize} onChange={(pressureSize) => set({ pressureSize })} title="Pen pressure controls size" />
+      <Check label="Pressure opacity" checked={o.pressureOpacity} onChange={(pressureOpacity) => set({ pressureOpacity })} title="Pen pressure controls opacity" />
+      <details className="relative text-[11px] text-muted">
+        <summary className="cursor-pointer select-none hover:text-fg">Tip…</summary>
+        <div className="absolute left-0 top-6 z-30 grid w-64 gap-2 rounded border border-line bg-panel p-3 shadow-xl">
+          <Num label="Angle" value={o.angle} onChange={(angle) => set({ angle })} min={-180} max={180} unit="°" />
+          <Num label="Roundness" value={o.roundness} onChange={(roundness) => set({ roundness })} min={0.05} max={1} step={0.01} scale={100} unit="%" />
+          <Num label="Spacing" value={o.spacing} onChange={(spacing) => set({ spacing })} min={0.01} max={2} step={0.01} scale={100} unit="%" />
+          <Num label="Size jitter" value={o.sizeJitter} onChange={(sizeJitter) => set({ sizeJitter })} min={0} max={1} step={0.01} scale={100} unit="%" />
+          <Num label="Scatter" value={o.scatter} onChange={(scatter) => set({ scatter })} min={0} max={5} step={0.05} scale={100} unit="%" />
+        </div>
+      </details>
+    </Group>
+  );
+}
+
+function ModeControl({ value, onChange }: { value: CombineMode; onChange: (m: CombineMode) => void }) {
+  return (
+    <Segmented<CombineMode>
+      ariaLabel="Selection mode"
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: "replace", label: "New", title: "New selection" },
+        { value: "add", label: "Add", title: "Add to selection (Shift)" },
+        { value: "subtract", label: "Sub", title: "Subtract from selection (Alt)" },
+        { value: "intersect", label: "Int", title: "Intersect with selection (Shift+Alt)" },
+      ]}
+    />
+  );
+}
+
+function FontSelect() {
+  const family = useTools((s) => s.options.text.family);
+  const [faces, setFaces] = useState<FaceInfo[]>([]);
+  useEffect(() => {
+    void engine()
+      .call("fonts", {})
+      .then(setFaces)
+      .catch(() => setFaces([]));
+  }, []);
+  const families = [...new Set(faces.map((f) => f.family))].sort();
+  if (!families.includes(family)) families.unshift(family);
+  return <Select ariaLabel="Font family" value={family} onChange={(v) => useTools.getState().setOptions("text", { family: v })} options={families.map((f) => [f, f] as const)} className="w-36" />;
+}
+
+function ToolSpecific() {
+  const tool = useTools((s) => s.tool);
+  const o = useTools((s) => s.options);
+  const set = useTools((s) => s.setOptions);
+  const tf = useTransformUi();
+  const crop = useCropUi();
+  const liquify = useLiquifyUi((s) => s.active);
+  const redraw = () => window.dispatchEvent(new Event("rv-redraw"));
+
+  const k = brushKey(tool);
+  if (k) {
+    return (
+      <Group>
+        <BrushControls k={k} blend={tool === "brush"} />
+        {(tool === "clone" || tool === "heal") && (
+          <>
+            <Sep />
+            <Check label="Aligned" checked={o[tool].aligned} onChange={(aligned) => set(tool, { aligned })} />
+            <Check label="Sample all layers" checked={o[tool].sampleMerged} onChange={(sampleMerged) => set(tool, { sampleMerged })} />
+            <span className="text-[11px] text-muted">Alt-click sets the source</span>
+          </>
+        )}
+        {(tool === "blur" || tool === "sharpen" || tool === "smudge") && <Num label="Strength" value={o.retouch.strength} onChange={(strength) => set("retouch", { strength })} min={0.01} max={1} step={0.01} scale={100} unit="%" />}
+        {(tool === "dodge" || tool === "burn") && (
+          <>
+            <Select ariaLabel="Range" value={o.tone.range} onChange={(range) => set("tone", { range })} options={[["shadows", "Shadows"], ["midtones", "Midtones"], ["highlights", "Highlights"]]} />
+            <Num label="Exposure" value={o.tone.exposure} onChange={(exposure) => set("tone", { exposure })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+          </>
+        )}
+        {tool === "sponge" && <Segmented ariaLabel="Sponge mode" value={o.tone.saturate ? "sat" : "desat"} onChange={(v) => set("tone", { saturate: v === "sat" })} options={[{ value: "desat", label: "Desaturate" }, { value: "sat", label: "Saturate" }]} />}
+      </Group>
+    );
+  }
+  switch (tool) {
+    case "marquee-rect":
+    case "marquee-ellipse":
+      return (
+        <Group>
+          <ModeControl value={o.marquee.mode} onChange={(mode) => set("marquee", { mode })} />
+          <Num label="Feather" value={o.marquee.feather} onChange={(feather) => set("marquee", { feather })} min={0} max={250} step={0.5} decimals={1} unit="px" />
+          {tool === "marquee-ellipse" && <Check label="Anti-alias" checked={o.marquee.antiAlias} onChange={(antiAlias) => set("marquee", { antiAlias })} />}
+          <Select
+            ariaLabel="Aspect ratio"
+            value={String(o.marquee.fixedRatio ?? "free")}
+            onChange={(v) => set("marquee", { fixedRatio: v === "free" ? null : Number(v) })}
+            options={[["free", "Free"], ["1", "1:1"], [String(4 / 3), "4:3"], [String(3 / 2), "3:2"], [String(16 / 9), "16:9"]]}
+          />
+        </Group>
+      );
+    case "lasso":
+    case "polygon-lasso":
+      return (
+        <Group>
+          <ModeControl value={o.lasso.mode} onChange={(mode) => set("lasso", { mode })} />
+          <Num label="Feather" value={o.lasso.feather} onChange={(feather) => set("lasso", { feather })} min={0} max={250} step={0.5} decimals={1} unit="px" />
+          <Check label="Anti-alias" checked={o.lasso.antiAlias} onChange={(antiAlias) => set("lasso", { antiAlias })} />
+          {tool === "polygon-lasso" && <span className="text-[11px] text-muted">Click to add points · double-click or Enter to close · Backspace removes a point</span>}
+        </Group>
+      );
+    case "magic-wand":
+      return (
+        <Group>
+          <ModeControl value={o.wand.mode} onChange={(mode) => set("wand", { mode })} />
+          <Num label="Tolerance" value={o.wand.tolerance} onChange={(tolerance) => set("wand", { tolerance })} min={0} max={255} />
+          <Check label="Anti-alias" checked={o.wand.antiAlias} onChange={(antiAlias) => set("wand", { antiAlias })} />
+          <Check label="Contiguous" checked={o.wand.contiguous} onChange={(contiguous) => set("wand", { contiguous })} />
+          <Check label="Sample all layers" checked={o.wand.sampleMerged} onChange={(sampleMerged) => set("wand", { sampleMerged })} />
+        </Group>
+      );
+    case "bucket":
+      return (
+        <Group>
+          <Num label="Tolerance" value={o.bucket.tolerance} onChange={(tolerance) => set("bucket", { tolerance })} min={0} max={255} />
+          <Num label="Opacity" value={o.bucket.opacity} onChange={(opacity) => set("bucket", { opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+          <Select<BlendMode> ariaLabel="Blend mode" value={o.bucket.blendMode} onChange={(blendMode) => set("bucket", { blendMode })} options={BLEND_OPTIONS} />
+          <Check label="Anti-alias" checked={o.bucket.antiAlias} onChange={(antiAlias) => set("bucket", { antiAlias })} />
+          <Check label="Contiguous" checked={o.bucket.contiguous} onChange={(contiguous) => set("bucket", { contiguous })} />
+          <Check label="All layers" checked={o.bucket.sampleMerged} onChange={(sampleMerged) => set("bucket", { sampleMerged })} />
+        </Group>
+      );
+    case "gradient":
+      return (
+        <Group>
+          <Select
+            ariaLabel="Gradient"
+            value={o.gradient.preset}
+            onChange={(preset) => set("gradient", { preset })}
+            options={[["fg-bg", "Foreground to background"], ["fg-transparent", "Foreground to transparent"], ["black-white", "Black, white"], ["spectrum", "Spectrum"]]}
+          />
+          <Segmented
+            ariaLabel="Gradient shape"
+            value={o.gradient.shape}
+            onChange={(shape) => set("gradient", { shape })}
+            options={[
+              { value: "linear", label: "Lin", title: "Linear" },
+              { value: "radial", label: "Rad", title: "Radial" },
+              { value: "angle", label: "Ang", title: "Angle" },
+              { value: "reflected", label: "Ref", title: "Reflected" },
+              { value: "diamond", label: "Dia", title: "Diamond" },
+            ]}
+          />
+          <Num label="Opacity" value={o.gradient.opacity} onChange={(opacity) => set("gradient", { opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+          <Select<BlendMode> ariaLabel="Blend mode" value={o.gradient.blendMode} onChange={(blendMode) => set("gradient", { blendMode })} options={BLEND_OPTIONS} />
+          <Check label="Reverse" checked={o.gradient.reverse} onChange={(reverse) => set("gradient", { reverse })} />
+          <Check label="Dither" checked={o.gradient.dither} onChange={(dither) => set("gradient", { dither })} />
+        </Group>
+      );
+    case "eyedropper":
+      return (
+        <Group>
+          <Select ariaLabel="Sample size" value={String(o.eyedropper.radius)} onChange={(v) => set("eyedropper", { radius: Number(v) })} options={[["0", "Point sample"], ["1", "3 × 3 average"], ["2", "5 × 5 average"], ["5", "11 × 11 average"], ["15", "31 × 31 average"]]} />
+          <Check label="Sample all layers" checked={o.eyedropper.merged} onChange={(merged) => set("eyedropper", { merged })} />
+          <span className="text-[11px] text-muted">Alt-click sets the background color</span>
+        </Group>
+      );
+    case "crop":
+      return (
+        <Group>
+          <Select
+            ariaLabel="Aspect ratio"
+            value={String(o.crop.ratio ?? "free")}
+            onChange={(v) => set("crop", { ratio: v === "free" ? null : Number(v) })}
+            options={[["free", "Ratio: free"], ["1", "1:1"], [String(4 / 3), "4:3"], [String(3 / 2), "3:2"], [String(16 / 9), "16:9"], [String(3 / 4), "3:4"], [String(2 / 3), "2:3"], [String(9 / 16), "9:16"]]}
+          />
+          <Check label="Delete cropped pixels" checked={o.crop.deleteCropped} onChange={(deleteCropped) => set("crop", { deleteCropped })} />
+          {crop.active && (
+            <>
+              <span className="text-[11px] tabular-nums text-muted">
+                {crop.w} × {crop.h} px
+              </span>
+              <Button onClick={() => cancelCrop()}>
+                <X size={13} /> Cancel
+              </Button>
+              <Button variant="primary" onClick={() => void commitCrop()}>
+                <CheckIcon size={13} /> Crop
+              </Button>
+            </>
+          )}
+        </Group>
+      );
+    case "transform":
+      return (
+        <Group>
+          {tf.active && !tf.free && (
+            <>
+              <Num label="W" value={tf.sx} onChange={(sx) => setTransformParams({ sx }, redraw)} min={0.01} max={20} step={0.01} scale={100} unit="%" decimals={1} />
+              <Num label="H" value={tf.sy} onChange={(sy) => setTransformParams({ sy }, redraw)} min={0.01} max={20} step={0.01} scale={100} unit="%" decimals={1} />
+              <Num label="Angle" value={(tf.rot * 180) / Math.PI} onChange={(d) => setTransformParams({ rot: (d * Math.PI) / 180 }, redraw)} min={-180} max={180} step={0.1} decimals={1} unit="°" />
+            </>
+          )}
+          {tf.free && <span className="text-[11px] text-muted">Distort mode (Ctrl-drag corners)</span>}
+          <span className="text-[11px] text-muted">Drag corners to scale (Shift: free ratio, Alt: from center) · drag outside to rotate · Ctrl-drag a corner to distort</span>
+          <Button
+            onClick={() =>
+              void cancelTransform().then(() => useTools.getState().setTool("move"))
+            }
+          >
+            <X size={13} /> Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void commitTransform().then(() => useTools.getState().setTool("move"))}>
+            <CheckIcon size={13} /> Apply
+          </Button>
+        </Group>
+      );
+    case "text":
+      return (
+        <Group>
+          <FontSelect />
+          <Num label="Size" value={o.text.size} onChange={(size) => set("text", { size })} min={1} max={2000} decimals={1} step={0.5} unit="px" />
+          <Segmented ariaLabel="Alignment" value={o.text.align} onChange={(align) => set("text", { align })} options={[{ value: "left", label: "L" }, { value: "center", label: "C" }, { value: "right", label: "R" }]} />
+          <Check label="Bold" checked={o.text.bold} onChange={(bold) => set("text", { bold })} />
+          <Check label="Italic" checked={o.text.italic} onChange={(italic) => set("text", { italic })} />
+          <Num label="Leading" value={o.text.lineHeight} onChange={(lineHeight) => set("text", { lineHeight })} min={0.5} max={4} step={0.05} decimals={2} />
+          <Num label="Tracking" value={o.text.tracking} onChange={(tracking) => set("text", { tracking })} min={-50} max={200} step={0.5} decimals={1} unit="px" />
+        </Group>
+      );
+    case "shape-rect":
+    case "shape-ellipse":
+    case "shape-polygon":
+    case "shape-line":
+      return (
+        <Group>
+          {tool !== "shape-line" ? (
+            <>
+              <Check label="Fill (foreground)" checked={o.shape.fill} onChange={(fill) => set("shape", { fill })} />
+              <Check label="Stroke (background)" checked={o.shape.stroke} onChange={(stroke) => set("shape", { stroke })} />
+              <Num label="Stroke width" value={o.shape.strokeWidth} onChange={(strokeWidth) => set("shape", { strokeWidth })} min={0.5} max={500} step={0.5} decimals={1} unit="px" />
+            </>
+          ) : (
+            <Num label="Weight" value={o.shape.lineWidth} onChange={(lineWidth) => set("shape", { lineWidth })} min={0.5} max={500} step={0.5} decimals={1} unit="px" />
+          )}
+          {tool === "shape-rect" && <Num label="Radius" value={o.shape.radius} onChange={(radius) => set("shape", { radius })} min={0} max={2000} unit="px" />}
+          {tool === "shape-polygon" && (
+            <>
+              <Num label="Sides" value={o.shape.sides} onChange={(sides) => set("shape", { sides })} min={3} max={100} />
+              <Check label="Star" checked={o.shape.star} onChange={(star) => set("shape", { star })} />
+            </>
+          )}
+        </Group>
+      );
+    case "pen":
+      return (
+        <Group>
+          <Segmented ariaLabel="Pen mode" value={o.pen.mode} onChange={(mode) => set("pen", { mode })} options={[{ value: "shape", label: "Shape" }, { value: "selection", label: "Selection" }]} />
+          <span className="text-[11px] text-muted">Click to add points, drag to curve · click the first point or press Enter to finish · Esc cancels</span>
+        </Group>
+      );
+    case "liquify":
+      return (
+        <Group>
+          <Select
+            ariaLabel="Liquify tool"
+            value={o.liquify.tool}
+            onChange={(t) => set("liquify", { tool: t })}
+            options={[
+              ["forward-warp", "Forward Warp"],
+              ["reconstruct", "Reconstruct"],
+              ["smooth", "Smooth"],
+              ["twirl-clockwise", "Twirl Clockwise"],
+              ["twirl-counter-clockwise", "Twirl Counter-clockwise"],
+              ["pucker", "Pucker"],
+              ["bloat", "Bloat"],
+              ["push-left", "Push Left"],
+            ]}
+          />
+          <Num label="Size" value={o.liquify.size} onChange={(size) => set("liquify", { size })} min={5} max={2000} unit="px" />
+          <Num label="Density" value={o.liquify.density} onChange={(density) => set("liquify", { density })} min={0} max={1} step={0.01} scale={100} unit="%" />
+          <Num label="Rate" value={o.liquify.rate} onChange={(rate) => set("liquify", { rate })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+          <Num label="Pressure" value={o.liquify.pressure} onChange={(pressure) => set("liquify", { pressure })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+          {liquify && (
+            <>
+              <Button onClick={() => void resetLiquify()}>Reset</Button>
+              <Button onClick={() => void endLiquify(false).then(() => useTools.getState().setTool("move"))}>
+                <X size={13} /> Cancel
+              </Button>
+              <Button variant="primary" onClick={() => void endLiquify(true).then(() => useTools.getState().setTool("move"))}>
+                <CheckIcon size={13} /> Apply
+              </Button>
+            </>
+          )}
+        </Group>
+      );
+    case "patch":
+      return <span className="text-[11px] text-muted">Draw around the area to repair, then drag the selection onto clean texture.</span>;
+    case "move":
+      return <span className="text-[11px] text-muted">Drag to move the selected layers (or the selected pixels) · arrow keys nudge by 1 px (Shift: 10 px) · drag from the rulers to add guides</span>;
+    case "hand":
+      return <span className="text-[11px] text-muted">Drag to pan · hold Space with any tool</span>;
+    case "zoom":
+      return <span className="text-[11px] text-muted">Click to zoom in · Alt-click to zoom out · drag left/right to zoom continuously</span>;
+    default:
+      return null;
+  }
+}
+
+export function OptionsBar() {
+  const tool = useTools((s) => s.tool);
+  const Icon = TOOL_ICONS[tool];
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-3 overflow-x-auto border-b border-line bg-panel px-3" aria-label="Tool options">
+      <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-fg">
+        <Icon size={14} /> {toolLabel(tool)}
+      </span>
+      <Sep />
+      <ToolSpecific />
+    </div>
+  );
+}

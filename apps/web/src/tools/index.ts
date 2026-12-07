@@ -1,0 +1,131 @@
+import type { ToolId } from "../state/tools";
+import { cropTool } from "./crop";
+import { moveTool, transformTool } from "./move";
+import { handTool, zoomTool } from "./navigation";
+import {
+  blurTool,
+  brushTool,
+  bucketTool,
+  burnTool,
+  cloneTool,
+  dodgeTool,
+  eraserTool,
+  eyedropperTool,
+  gradientTool,
+  healTool,
+  sharpenTool,
+  smudgeTool,
+  spongeTool,
+  spotHealTool,
+} from "./paint";
+import { liquifyTool, patchTool } from "./retouch";
+import { lassoTool, magicWandTool, marqueeEllipseTool, marqueeRectTool, polygonLassoTool } from "./selection";
+import type { Tool } from "./types";
+import { ellipseShapeTool, lineShapeTool, penTool, polygonShapeTool, rectShapeTool, textTool } from "./vector";
+
+export const TOOLS: Record<ToolId, Tool> = {
+  move: moveTool,
+  transform: transformTool,
+  "marquee-rect": marqueeRectTool,
+  "marquee-ellipse": marqueeEllipseTool,
+  lasso: lassoTool,
+  "polygon-lasso": polygonLassoTool,
+  "magic-wand": magicWandTool,
+  crop: cropTool,
+  eyedropper: eyedropperTool,
+  "spot-heal": spotHealTool,
+  heal: healTool,
+  patch: patchTool,
+  brush: brushTool,
+  clone: cloneTool,
+  eraser: eraserTool,
+  gradient: gradientTool,
+  bucket: bucketTool,
+  blur: blurTool,
+  sharpen: sharpenTool,
+  smudge: smudgeTool,
+  dodge: dodgeTool,
+  burn: burnTool,
+  sponge: spongeTool,
+  text: textTool,
+  pen: penTool,
+  "shape-rect": rectShapeTool,
+  "shape-ellipse": ellipseShapeTool,
+  "shape-polygon": polygonShapeTool,
+  "shape-line": lineShapeTool,
+  hand: handTool,
+  zoom: zoomTool,
+  liquify: liquifyTool,
+};
+
+export interface ToolGroup {
+  tools: { id: ToolId; label: string; key: string }[];
+}
+
+/** Toolbar layout: one slot per group; the first tool is the default. */
+export const TOOL_GROUPS: ToolGroup[] = [
+  { tools: [{ id: "move", label: "Move", key: "V" }, { id: "transform", label: "Free Transform", key: "Ctrl+T" }] },
+  {
+    tools: [
+      { id: "marquee-rect", label: "Rectangular Marquee", key: "M" },
+      { id: "marquee-ellipse", label: "Elliptical Marquee", key: "M" },
+    ],
+  },
+  {
+    tools: [
+      { id: "lasso", label: "Lasso", key: "L" },
+      { id: "polygon-lasso", label: "Polygonal Lasso", key: "L" },
+    ],
+  },
+  { tools: [{ id: "magic-wand", label: "Magic Wand", key: "W" }] },
+  { tools: [{ id: "crop", label: "Crop", key: "C" }] },
+  { tools: [{ id: "eyedropper", label: "Eyedropper", key: "I" }] },
+  {
+    tools: [
+      { id: "spot-heal", label: "Spot Healing Brush", key: "J" },
+      { id: "heal", label: "Healing Brush", key: "J" },
+      { id: "patch", label: "Patch", key: "J" },
+    ],
+  },
+  { tools: [{ id: "brush", label: "Brush", key: "B" }] },
+  { tools: [{ id: "clone", label: "Clone Stamp", key: "S" }] },
+  { tools: [{ id: "eraser", label: "Eraser", key: "E" }] },
+  {
+    tools: [
+      { id: "gradient", label: "Gradient", key: "G" },
+      { id: "bucket", label: "Paint Bucket", key: "G" },
+    ],
+  },
+  {
+    tools: [
+      { id: "blur", label: "Blur", key: "R" },
+      { id: "sharpen", label: "Sharpen", key: "R" },
+      { id: "smudge", label: "Smudge", key: "R" },
+    ],
+  },
+  {
+    tools: [
+      { id: "dodge", label: "Dodge", key: "O" },
+      { id: "burn", label: "Burn", key: "O" },
+      { id: "sponge", label: "Sponge", key: "O" },
+    ],
+  },
+  { tools: [{ id: "pen", label: "Pen", key: "P" }] },
+  { tools: [{ id: "text", label: "Type", key: "T" }] },
+  {
+    tools: [
+      { id: "shape-rect", label: "Rectangle", key: "U" },
+      { id: "shape-ellipse", label: "Ellipse", key: "U" },
+      { id: "shape-polygon", label: "Polygon", key: "U" },
+      { id: "shape-line", label: "Line", key: "U" },
+    ],
+  },
+  { tools: [{ id: "liquify", label: "Liquify", key: "Shift+Ctrl+X" }] },
+  { tools: [{ id: "hand", label: "Hand", key: "H" }] },
+  { tools: [{ id: "zoom", label: "Zoom", key: "Z" }] },
+];
+
+export function toolLabel(id: ToolId): string {
+  for (const g of TOOL_GROUPS) for (const t of g.tools) if (t.id === id) return t.label;
+  return id;
+}

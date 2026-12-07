@@ -1,0 +1,295 @@
+// TypeScript mirror of crates/engine-wasm/src/commands.rs.
+// Every command is a JSON object tagged by "cmd" (kebab-case).
+
+import type {
+  Adjustment,
+  BitDepth,
+  BlendMode,
+  FillContent,
+  Filter,
+  GradientFill,
+  IRect,
+  LayerEffect,
+  LayerId,
+  Locks,
+  PathCmd,
+  Rgba,
+  SmartFilter,
+  StrokeStyle,
+  TextStyle,
+} from "./types";
+
+export type Target = "pixels" | "mask";
+export type Resample = "nearest" | "bilinear" | "bicubic" | "lanczos3";
+export type CombineMode = "replace" | "add" | "subtract" | "intersect";
+export type StrokeLocation = "inside" | "center" | "outside";
+export type NewMask = "reveal-all" | "hide-all" | "reveal-selection" | "hide-selection" | "from-transparency";
+export type Anchor = "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right";
+export type ToneRange = "shadows" | "midtones" | "highlights";
+export type LiquifyTool =
+  | "forward-warp"
+  | "twirl-clockwise"
+  | "twirl-counter-clockwise"
+  | "pucker"
+  | "bloat"
+  | "push-left"
+  | "reconstruct"
+  | "smooth";
+
+export interface FillOptions {
+  opacity: number;
+  blend_mode: BlendMode;
+  preserve_transparency?: boolean;
+}
+
+export type FillSourceSpec = { type: "color"; color: Rgba } | { type: "pattern"; id: number; offset?: [number, number] };
+
+export interface BrushTip {
+  /** Diameter in document pixels. */
+  diameter: number;
+  /** 0 (soft) – 1 (hard). */
+  hardness: number;
+  roundness?: number;
+  /** Degrees. */
+  angle?: number;
+  /** Fraction of the diameter. */
+  spacing?: number;
+}
+
+export interface BrushDynamics {
+  pressure_size?: boolean;
+  pressure_opacity?: boolean;
+  pressure_flow?: boolean;
+  min_size?: number;
+  size_jitter?: number;
+  angle_jitter?: number;
+  opacity_jitter?: number;
+  scatter?: number;
+  tilt_angle?: boolean;
+}
+
+export type StrokeKind =
+  | { type: "paint" }
+  | { type: "erase" }
+  | { type: "clone"; offset: [number, number]; sample_merged?: boolean }
+  | { type: "heal"; offset: [number, number]; sample_merged?: boolean }
+  | { type: "spot-heal" }
+  | { type: "dodge"; range: ToneRange; exposure: number }
+  | { type: "burn"; range: ToneRange; exposure: number }
+  | { type: "sponge"; saturate: boolean }
+  | { type: "blur"; strength: number }
+  | { type: "sharpen"; strength: number }
+  | { type: "smudge"; strength: number };
+
+export interface StrokeParams {
+  tip: BrushTip;
+  dynamics?: BrushDynamics;
+  opacity: number;
+  flow: number;
+  color: Rgba;
+  background?: Rgba;
+  blend_mode?: BlendMode;
+  kind: StrokeKind;
+  target?: Target;
+  smoothing?: number;
+  seed?: number;
+}
+
+export interface StrokePoint {
+  x: number;
+  y: number;
+  pressure?: number;
+  tilt_x?: number;
+  tilt_y?: number;
+}
+
+export type SelectShape =
+  | { type: "rect"; x: number; y: number; w: number; h: number }
+  | { type: "ellipse"; x: number; y: number; w: number; h: number }
+  | { type: "polygon"; points: [number, number][] };
+
+export type Modify =
+  | { type: "feather"; radius: number }
+  | { type: "expand"; pixels: number }
+  | { type: "contract"; pixels: number }
+  | { type: "border"; width: number }
+  | { type: "smooth"; radius: number };
+
+export type Rotation = { type: "cw90" } | { type: "ccw90" } | { type: "r180" } | { type: "arbitrary"; degrees: number };
+
+export type ShapeSpec =
+  | { type: "rectangle"; x: number; y: number; w: number; h: number; radius?: number }
+  | { type: "ellipse"; x: number; y: number; w: number; h: number }
+  | { type: "polygon"; cx: number; cy: number; radius: number; sides: number; inner_ratio?: number; rotation?: number }
+  | { type: "line"; x1: number; y1: number; x2: number; y2: number; width: number };
+
+export interface LiquifyBrush {
+  size: number;
+  density: number;
+  rate: number;
+  pressure: number;
+}
+
+export interface LayerProps {
+  name?: string;
+  visible?: boolean;
+  opacity?: number;
+  fill_opacity?: number;
+  blend_mode?: BlendMode;
+  locks?: Locks;
+  clipped?: boolean;
+  pass_through?: boolean;
+  expanded?: boolean;
+}
+
+export interface MaskProps {
+  enabled?: boolean;
+  linked?: boolean;
+  density?: number;
+  feather?: number;
+}
+
+/** Row-major 3×3 homography mapping document → document coordinates. */
+export type Matrix3 = [number, number, number, number, number, number, number, number, number];
+
+export type Command =
+  // history
+  | { cmd: "undo" }
+  | { cmd: "redo" }
+  | { cmd: "jump-history"; index: number }
+  | { cmd: "clear-history" }
+  | { cmd: "mark-saved" }
+  // document
+  | { cmd: "rename-document"; name: string }
+  | { cmd: "set-dpi"; dpi: number }
+  | { cmd: "set-depth"; depth: BitDepth }
+  | { cmd: "add-guide"; horizontal: boolean; position: number }
+  | { cmd: "remove-guide"; index: number }
+  | { cmd: "clear-guides" }
+  // layer structure
+  | { cmd: "new-layer"; name?: string | null; above?: LayerId | null }
+  | { cmd: "new-group"; name?: string | null; above?: LayerId | null }
+  | { cmd: "add-adjustment-layer"; adjustment: Adjustment; above?: LayerId | null }
+  | { cmd: "edit-adjustment"; id: LayerId; adjustment: Adjustment }
+  | { cmd: "add-fill-layer"; fill: FillContent; above?: LayerId | null }
+  | { cmd: "edit-fill"; id: LayerId; fill: FillContent }
+  | { cmd: "delete-layers"; ids: LayerId[] }
+  | { cmd: "duplicate-layers"; ids: LayerId[] }
+  | { cmd: "move-layer"; id: LayerId; parent: LayerId | null; index: number }
+  | { cmd: "group-layers"; ids: LayerId[]; name?: string | null }
+  | { cmd: "ungroup"; id: LayerId }
+  | { cmd: "set-layer-props"; id: LayerId; props: LayerProps }
+  | { cmd: "set-active-layer"; id: LayerId | null }
+  | { cmd: "set-selected-layers"; ids: LayerId[] }
+  | { cmd: "set-effects"; id: LayerId; effects: LayerEffect[]; enabled: boolean }
+  | { cmd: "add-mask"; id: LayerId; kind: NewMask }
+  | { cmd: "delete-mask"; id: LayerId; apply: boolean }
+  | { cmd: "set-mask-props"; id: LayerId; props: MaskProps }
+  | { cmd: "rasterize"; id: LayerId }
+  | { cmd: "merge-down"; id: LayerId }
+  | { cmd: "merge-visible" }
+  | { cmd: "flatten"; matte: Rgba }
+  | { cmd: "stamp-visible" }
+  | { cmd: "layer-via"; id: LayerId; cut: boolean }
+  // pixel operations
+  | { cmd: "apply-filter"; id: LayerId; target?: Target; filter: Filter }
+  | { cmd: "apply-adjustment"; id: LayerId; target?: Target; adjustment: Adjustment }
+  | { cmd: "fill"; id: LayerId; target?: Target; source: FillSourceSpec; options?: FillOptions }
+  | { cmd: "clear"; id: LayerId; target?: Target; background: Rgba }
+  | { cmd: "stroke-selection"; id: LayerId; width: number; color: Rgba; location: StrokeLocation; options?: FillOptions }
+  | {
+      cmd: "bucket-fill";
+      id: LayerId;
+      x: number;
+      y: number;
+      source: FillSourceSpec;
+      tolerance: number;
+      contiguous: boolean;
+      anti_alias: boolean;
+      sample_merged: boolean;
+      options?: FillOptions;
+    }
+  | { cmd: "gradient"; id: LayerId; target?: Target; gradient: GradientFill; options?: FillOptions }
+  // brush strokes
+  | { cmd: "stroke-begin"; layer: LayerId; params: StrokeParams }
+  | { cmd: "stroke-add"; points: StrokePoint[] }
+  | { cmd: "stroke-end" }
+  | { cmd: "stroke-cancel" }
+  // selection
+  | { cmd: "select"; shape: SelectShape; mode?: CombineMode; anti_alias?: boolean; feather?: number }
+  | { cmd: "select-all" }
+  | { cmd: "deselect" }
+  | { cmd: "reselect" }
+  | { cmd: "invert-selection" }
+  | { cmd: "modify-selection"; op: Modify }
+  | {
+      cmd: "magic-wand";
+      layer: LayerId | null;
+      x: number;
+      y: number;
+      tolerance: number;
+      contiguous: boolean;
+      anti_alias: boolean;
+      sample_merged: boolean;
+      mode?: CombineMode;
+    }
+  | { cmd: "color-range"; color: [number, number, number]; fuzziness: number; mode?: CombineMode }
+  | { cmd: "load-selection"; id: LayerId; from_mask: boolean; mode?: CombineMode }
+  | { cmd: "transform-selection"; matrix: Matrix3 }
+  // transforms
+  | { cmd: "transform"; ids: LayerId[]; matrix: Matrix3; filter?: Resample }
+  | { cmd: "move"; ids: LayerId[]; dx: number; dy: number }
+  | { cmd: "flip-layers"; ids: LayerId[]; horizontal: boolean }
+  // canvas
+  | { cmd: "crop"; rect: IRect; delete_cropped?: boolean }
+  | { cmd: "crop-rotated"; cx: number; cy: number; width: number; height: number; angle: number; filter?: Resample; delete_cropped?: boolean }
+  | { cmd: "straighten"; angle: number; filter?: Resample }
+  | { cmd: "canvas-size"; width: number; height: number; anchor?: Anchor; extension?: Rgba }
+  | { cmd: "image-size"; width: number; height: number; filter?: Resample; dpi?: number | null }
+  | { cmd: "rotate-canvas"; rotation: Rotation; filter?: Resample }
+  | { cmd: "flip-canvas"; horizontal: boolean }
+  | { cmd: "reveal-all" }
+  // vector, text, smart objects
+  | { cmd: "add-text"; text: string; style: TextStyle; origin: [number, number]; box_width: number | null; above?: LayerId | null }
+  | {
+      cmd: "edit-text";
+      id: LayerId;
+      text?: string | null;
+      style?: TextStyle | null;
+      origin?: [number, number] | null;
+      /** Omit to keep; `null` to make point text; a number for box text. */
+      box_width?: number | null;
+    }
+  | { cmd: "add-shape"; name?: string | null; shape: ShapeSpec; fill: Rgba | null; stroke: StrokeStyle | null; above?: LayerId | null }
+  | { cmd: "add-path"; name?: string | null; path: PathCmd[]; fill: Rgba | null; stroke: StrokeStyle | null; above?: LayerId | null }
+  /** For fill/stroke: omit to keep, `null` to remove. */
+  | { cmd: "edit-shape"; id: LayerId; path?: PathCmd[] | null; fill?: Rgba | null; stroke?: StrokeStyle | null }
+  | { cmd: "path-to-selection"; path: PathCmd[]; mode?: CombineMode }
+  | { cmd: "convert-to-smart-object"; id: LayerId }
+  | { cmd: "set-smart-filters"; id: LayerId; filters: SmartFilter[] }
+  // retouching and distortion
+  | { cmd: "patch"; id: LayerId; dx: number; dy: number }
+  | { cmd: "repair"; id: LayerId }
+  | { cmd: "liquify-begin"; layer: LayerId }
+  | { cmd: "liquify-dab"; tool: LiquifyTool; x: number; y: number; brush: LiquifyBrush }
+  | { cmd: "liquify-end-stroke" }
+  | { cmd: "liquify-reset" }
+  | { cmd: "liquify-commit" }
+  | { cmd: "liquify-cancel" }
+  | { cmd: "mesh-warp"; id: LayerId; src: IRect; cols: number; rows: number; points: [number, number][]; filter?: Resample }
+  | { cmd: "displace"; id: LayerId; map: LayerId; scale_x: number; scale_y: number; filter?: Resample }
+  // live previews: each preview-set replaces the previous; commit = one history step
+  | { cmd: "preview-begin"; label: string }
+  /** `command: null` reverts to the state at preview-begin. */
+  | { cmd: "preview-set"; command: Command | null }
+  | { cmd: "preview-commit" }
+  | { cmd: "preview-cancel" };
+
+export type CommandName = Command["cmd"];
+
+/** Commands accepted while the corresponding session is open. */
+export const SESSION_COMMANDS: Readonly<Record<"stroke" | "liquify" | "preview", ReadonlySet<CommandName>>> = {
+  stroke: new Set<CommandName>(["stroke-add", "stroke-end", "stroke-cancel"]),
+  liquify: new Set<CommandName>(["liquify-dab", "liquify-end-stroke", "liquify-reset", "liquify-commit", "liquify-cancel"]),
+  preview: new Set<CommandName>(["preview-set", "preview-commit", "preview-cancel"]),
+};

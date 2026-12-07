@@ -1,0 +1,20 @@
+{
+  "name": "@rasterveil/wasm-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed protocol between the RasterVeil UI and the WebAssembly engine worker.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pkg": "./pkg/engine_wasm.js",
+    "./pkg/wasm": "./pkg/engine_wasm_bg.wasm"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "echo 'linted via apps/web'",
+    "test": "echo 'no tests'"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

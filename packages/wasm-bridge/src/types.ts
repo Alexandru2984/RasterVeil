@@ -1,0 +1,397 @@
+// TypeScript mirror of the engine's serialized data model.
+// Keep in sync with crates/engine-* serde definitions (field names are
+// snake_case where the Rust structs serialize them that way).
+
+export type LayerId = number;
+export type BitDepth = "u8" | "u16" | "f32";
+
+export interface Rgba {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+export interface IRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const BLEND_MODES = [
+  "normal",
+  "dissolve",
+  "darken",
+  "multiply",
+  "color-burn",
+  "linear-burn",
+  "darker-color",
+  "lighten",
+  "screen",
+  "color-dodge",
+  "linear-dodge",
+  "lighter-color",
+  "overlay",
+  "soft-light",
+  "hard-light",
+  "vivid-light",
+  "linear-light",
+  "pin-light",
+  "hard-mix",
+  "difference",
+  "exclusion",
+  "subtract",
+  "divide",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+
+/** Separators in blend mode menus (index after which a divider is shown). */
+export const BLEND_MODE_GROUPS: readonly number[] = [1, 6, 11, 18, 22];
+
+export interface Locks {
+  transparency: boolean;
+  pixels: boolean;
+  position: boolean;
+  all: boolean;
+}
+
+export interface ColorStop {
+  pos: number;
+  color: [number, number, number];
+  midpoint?: number;
+}
+
+export interface OpacityStop {
+  pos: number;
+  opacity: number;
+  midpoint?: number;
+}
+
+export interface Gradient {
+  color_stops: ColorStop[];
+  opacity_stops: OpacityStop[];
+  interpolation?: "perceptual" | "linear";
+}
+
+export type GradientShape = "linear" | "radial" | "angle" | "reflected" | "diamond";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface GradientFill {
+  gradient: Gradient;
+  shape: GradientShape;
+  start: Point;
+  end: Point;
+  reverse?: boolean;
+  dither?: boolean;
+}
+
+export interface LevelsChannel {
+  in_black: number;
+  in_white: number;
+  gamma: number;
+  out_black: number;
+  out_white: number;
+}
+
+export interface Curve {
+  points: [number, number][];
+}
+
+export interface ToneShift {
+  cyan_red: number;
+  magenta_green: number;
+  yellow_blue: number;
+}
+
+export interface BwWeights {
+  reds: number;
+  yellows: number;
+  greens: number;
+  cyans: number;
+  blues: number;
+  magentas: number;
+}
+
+type Quad = [number, number, number, number];
+
+export type Adjustment =
+  | { type: "brightness-contrast"; brightness: number; contrast: number }
+  | { type: "exposure"; exposure: number; offset: number; gamma: number }
+  | { type: "gamma"; gamma: number }
+  | { type: "levels"; master: LevelsChannel; red: LevelsChannel; green: LevelsChannel; blue: LevelsChannel }
+  | { type: "curves"; master: Curve; red: Curve; green: Curve; blue: Curve }
+  | { type: "hue-saturation"; hue: number; saturation: number; lightness: number; colorize: boolean }
+  | { type: "vibrance"; vibrance: number; saturation: number }
+  | { type: "color-balance"; shadows: ToneShift; midtones: ToneShift; highlights: ToneShift; preserve_luminosity: boolean }
+  | { type: "white-balance"; temperature: number; tint: number }
+  | { type: "channel-mixer"; matrix: [Quad, Quad, Quad]; monochrome: boolean }
+  | { type: "black-white"; weights: BwWeights; tint: [number, number, number] | null }
+  | { type: "invert" }
+  | { type: "threshold"; level: number }
+  | { type: "posterize"; levels: number }
+  | { type: "gradient-map"; gradient: Gradient; reverse: boolean }
+  | { type: "photo-filter"; color: [number, number, number]; density: number; preserve_luminosity: boolean }
+  | {
+      type: "selective-color";
+      reds: Quad;
+      yellows: Quad;
+      greens: Quad;
+      cyans: Quad;
+      blues: Quad;
+      magentas: Quad;
+      whites: Quad;
+      neutrals: Quad;
+      blacks: Quad;
+      absolute: boolean;
+    }
+  | { type: "lut3d"; size: number; data: number[] };
+
+export type AdjustmentType = Adjustment["type"];
+
+export type Filter =
+  | { type: "gaussian-blur"; radius: number }
+  | { type: "box-blur"; radius: number }
+  | { type: "motion-blur"; angle: number; distance: number }
+  | { type: "spin-blur"; center: [number, number]; angle: number }
+  | { type: "zoom-blur"; center: [number, number]; amount: number }
+  | { type: "surface-blur"; radius: number; threshold: number }
+  | { type: "bilateral"; radius: number; sigma_space: number; sigma_range: number }
+  | { type: "median"; radius: number }
+  | { type: "sharpen"; amount: number }
+  | { type: "unsharp-mask"; amount: number; radius: number; threshold: number }
+  | { type: "high-pass"; radius: number }
+  | { type: "add-noise"; amount: number; distribution: "uniform" | "gaussian"; monochromatic: boolean; seed: number }
+  | { type: "salt-pepper"; density: number; seed: number }
+  | { type: "emboss"; angle: number; height: number; amount: number }
+  | { type: "pixelate"; size: number }
+  | { type: "edge-detect"; operator: "sobel" | "prewitt" | "laplacian" }
+  | { type: "canny"; sigma: number; low: number; high: number }
+  | { type: "solarize" }
+  | { type: "oil-paint"; radius: number; levels: number }
+  | { type: "color-halftone"; cell: number }
+  | { type: "dither"; levels: number; method: "ordered" | "floyd-steinberg" }
+  | { type: "morphology"; op: "erode" | "dilate" | "open" | "close" | "gradient"; radius: number }
+  | { type: "frequency-low-pass"; radius: number }
+  | { type: "frequency-high-pass"; radius: number }
+  | { type: "twirl"; center: [number, number]; radius: number; angle: number }
+  | { type: "pinch"; center: [number, number]; radius: number; amount: number }
+  | { type: "wave"; amplitude: number; wavelength: number; horizontal: boolean }
+  | { type: "polar-coordinates" }
+  | { type: "lens-correction"; k1: number; k2: number; scale: number }
+  | { type: "shadows-highlights"; shadows: number; highlights: number; radius: number };
+
+export type FilterType = Filter["type"];
+
+export type StrokePosition = "outside" | "inside" | "center";
+type Rgb = [number, number, number];
+
+export type LayerEffect =
+  | { type: "drop-shadow"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; angle: number; distance: number; spread: number; size: number }
+  | { type: "inner-shadow"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; angle: number; distance: number; choke: number; size: number }
+  | { type: "outer-glow"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; spread: number; size: number }
+  | { type: "inner-glow"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; choke: number; size: number }
+  | { type: "stroke"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; size: number; position: StrokePosition }
+  | { type: "color-overlay"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode }
+  | { type: "gradient-overlay"; enabled: boolean; gradient: Gradient; shape: GradientShape; angle: number; opacity: number; blend_mode: BlendMode; reverse: boolean }
+  | {
+      type: "bevel-emboss";
+      enabled: boolean;
+      depth: number;
+      size: number;
+      angle: number;
+      altitude: number;
+      highlight_color: Rgb;
+      highlight_opacity: number;
+      shadow_color: Rgb;
+      shadow_opacity: number;
+    }
+  | { type: "satin"; enabled: boolean; color: Rgb; opacity: number; blend_mode: BlendMode; angle: number; distance: number; size: number; invert: boolean };
+
+export type EffectType = LayerEffect["type"];
+
+export type FillContent = { type: "solid"; color: Rgba } | ({ type: "gradient" } & GradientFill);
+
+export type TextAlign = "left" | "center" | "right";
+
+export interface TextStyle {
+  font_family: string;
+  font_size: number;
+  color: Rgba;
+  line_height: number;
+  letter_spacing: number;
+  align: TextAlign;
+  bold: boolean;
+  italic: boolean;
+  baseline_shift: number;
+}
+
+export type PathCmd =
+  | { op: "move-to"; x: number; y: number }
+  | { op: "line-to"; x: number; y: number }
+  | { op: "quad-to"; x1: number; y1: number; x: number; y: number }
+  | { op: "cubic-to"; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+  | { op: "close" };
+
+export interface StrokeStyle {
+  color: Rgba;
+  width: number;
+  join?: "miter" | "round" | "bevel";
+  cap?: "butt" | "round" | "square";
+  dash?: number[];
+}
+
+export interface Affine {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+export interface SmartFilter {
+  filter: Filter;
+  enabled: boolean;
+  opacity: number;
+  blend_mode: BlendMode;
+}
+
+export type LayerKind = "raster" | "group" | "adjustment" | "fill" | "text" | "shape" | "smart-object";
+
+export interface LayerInfo {
+  id: LayerId;
+  name: string;
+  kind: LayerKind;
+  visible: boolean;
+  opacity: number;
+  fillOpacity: number;
+  blendMode: BlendMode;
+  locks: Locks;
+  clipped: boolean;
+  background: boolean;
+  effects: LayerEffect[];
+  effectsEnabled: boolean;
+  revision: number;
+  mask: { enabled: boolean; linked: boolean; density: number; feather: number } | null;
+  bounds: IRect | null;
+  children?: LayerId[];
+  passThrough?: boolean;
+  expanded?: boolean;
+  adjustment?: Adjustment;
+  fill?: FillContent;
+  text?: { text: string; style: TextStyle; origin: [number, number]; boxWidth: number | null };
+  shape?: { path: PathCmd[]; fill: Rgba | null; fillRule: "non-zero" | "even-odd"; stroke: StrokeStyle | null };
+  smart?: {
+    sourceName: string;
+    sourceWidth: number;
+    sourceHeight: number;
+    transform: Affine;
+    interpolation: string;
+    filters: SmartFilter[];
+  };
+}
+
+export interface MemoryStats {
+  raster_tiles: number;
+  mask_tiles: number;
+  working_buffers: number;
+  composite_cache: number;
+  decoded: number;
+  total: number;
+  peak: number;
+  budget: number;
+}
+
+export interface DocInfo {
+  id: number;
+  name: string;
+  width: number;
+  height: number;
+  depth: BitDepth;
+  dpi: number;
+  colorSpace: string;
+  hasIccProfile: boolean;
+  sourceFormat: string | null;
+  modified: boolean;
+  root: LayerId[];
+  layers: LayerInfo[];
+  activeLayer: LayerId | null;
+  selectedLayers: LayerId[];
+  structureRevision: number;
+  selection: { active: boolean; bounds: IRect | null; revision: number; canReselect: boolean };
+  history: { labels: string[]; cursor: number; canUndo: boolean; canRedo: boolean; bytes: number };
+  guides: { horizontal: boolean; position: number }[];
+  session: "none" | "stroke" | "liquify" | "preview";
+  memory: MemoryStats;
+  derivedWarnings: { layer: LayerId; message: string }[];
+}
+
+/** Engine view state (device pixels). Mirrors `engine_render::ViewState`. */
+export interface ViewState {
+  center_x: number;
+  center_y: number;
+  zoom: number;
+  rotation: number;
+  width: number;
+  height: number;
+  checker_size?: number;
+  checker_light?: [number, number, number];
+  checker_dark?: [number, number, number];
+  workspace?: [number, number, number];
+}
+
+export interface Histogram {
+  red: number[];
+  green: number[];
+  blue: number[];
+  luminance: number[];
+  alpha: number[];
+  count: number;
+  level: number;
+}
+
+export interface FaceInfo {
+  family: string;
+  style: string;
+  weight: number;
+  italic: boolean;
+}
+
+export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "unknown";
+
+export interface EncodeOptions {
+  format: ImageFormat;
+  quality?: number;
+  depth?: BitDepth | null;
+  background?: Rgba;
+  flatten_alpha?: boolean;
+  compression?: number;
+  embed_icc?: boolean;
+}
+
+export interface ExportOptions extends EncodeOptions {
+  region?: IRect | null;
+  layers?: LayerId[] | null;
+  scale?: number | null;
+}
+
+export interface CommandResult<T = unknown> {
+  ok: boolean;
+  value: T;
+  warnings: string[];
+  dirty: IRect | null;
+}
+
+export interface EngineErrorPayload {
+  code: string;
+  message: string;
+}
