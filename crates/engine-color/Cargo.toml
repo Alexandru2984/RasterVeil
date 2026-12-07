@@ -1,0 +1,17 @@
+[package]
+name = "engine-color"
+description = "Color science for RasterVeil: transfer functions, color models, color spaces and conversions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

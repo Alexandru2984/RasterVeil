@@ -1,0 +1,9 @@
+[build]
+# The development host also runs unrelated production services; keep
+# parallel compilation bounded so builds never starve them.
+jobs = 6
+
+[target.wasm32-unknown-unknown]
+# WebAssembly SIMD is supported by every browser that also supports WebGPU or
+# OffscreenCanvas workers, which are our baseline (see docs/architecture/browser-support.md).
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext"]

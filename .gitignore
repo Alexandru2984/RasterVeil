@@ -1,0 +1,35 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Generated WebAssembly bindings
+apps/web/src/engine/pkg/
+packages/wasm-bridge/pkg/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+infra/secrets/
+
+# Runtime data
+/data/
+/backups/
+*.log
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp

@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/engine-core",
+    "crates/engine-color",
+    "crates/engine-filters",
+    "crates/engine-document",
+    "crates/engine-render",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "UNLICENSED"
+publish = false
+repository = "https://github.com/Alexandru2984/RasterVeil"
+
+[workspace.dependencies]
+engine-core = { path = "crates/engine-core" }
+engine-color = { path = "crates/engine-color" }
+engine-document = { path = "crates/engine-document" }
+engine-render = { path = "crates/engine-render" }
+engine-filters = { path = "crates/engine-filters" }
+engine-selection = { path = "crates/engine-selection" }
+engine-tools = { path = "crates/engine-tools" }
+engine-codecs = { path = "crates/engine-codecs" }
+engine-project = { path = "crates/engine-project" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rustc-hash = "2"
+proptest = "1.12"
+criterion = { version = "0.8", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = false
+
+# Profile used for the browser engine bundle: full LTO, single codegen unit.
+[profile.wasm-release]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# Native benchmarking profile keeps symbols for profilers.
+[profile.bench]
+inherits = "release"
+debug = true

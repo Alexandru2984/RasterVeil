@@ -1,0 +1,21 @@
+[package]
+name = "engine-filters"
+description = "Pixel processing algorithms for RasterVeil: adjustments, convolution filters, generators and morphology."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-color.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustfft = { version = "6.4", default-features = false }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
