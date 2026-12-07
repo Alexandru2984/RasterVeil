@@ -271,6 +271,28 @@ impl LiquifySession {
         Ok(out)
     }
 
+    pub fn layer(&self) -> LayerId {
+        self.layer
+    }
+
+    /// Writes the warped pixels of `rect` into the layer. Must run inside
+    /// an open transaction (used for live preview while the session lasts).
+    pub fn write(&self, doc: &mut Document, rect: IRect, filter: Filter) -> EngineResult<()> {
+        let rect = rect.intersect(&self.region);
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let buf = self.render(rect, filter)?;
+        let l = doc.layer_mut(self.layer)?;
+        let r = l
+            .raster_mut()
+            .ok_or(EngineError::UnsupportedLayerKind("layer has no pixels"))?;
+        let off = r.offset;
+        r.pixels.write_from(&buf, rect, off);
+        doc.mark_dirty(rect);
+        Ok(())
+    }
+
     /// Writes the result to the layer as one undo step.
     pub fn commit(self, doc: &mut Document) -> EngineResult<()> {
         let region = self.region;

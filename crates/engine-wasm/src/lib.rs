@@ -1,0 +1,502 @@
+//! WebAssembly bindings for the RasterVeil engine.
+//!
+//! The JavaScript side talks to [`Engine`] from a Web Worker. Structured
+//! data crosses the boundary as JSON strings; pixel data as byte arrays.
+//! Rendered frames are written into an engine-owned framebuffer that
+//! JavaScript reads directly from linear memory (one copy into ImageData).
+//!
+//! Errors are thrown as JavaScript `Error`s whose message is a JSON object
+//! `{"code": "...", "message": "..."}`.
+
+pub mod commands;
+pub mod host;
+pub mod info;
+
+use engine_core::error::EngineError;
+use engine_core::geom::IRect;
+use engine_core::ids::LayerId;
+use engine_core::memory::MemoryTracker;
+use engine_core::pixel::{BitDepth, Rgba};
+use engine_render::ViewState;
+use host::{EngineHost, ExportOptions};
+use serde_json::json;
+use wasm_bindgen::prelude::*;
+
+fn js_err(e: EngineError) -> JsError {
+    JsError::new(&json!({"code": e.code(), "message": e.to_string()}).to_string())
+}
+
+fn parse<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, JsError> {
+    serde_json::from_str(s).map_err(|e| {
+        JsError::new(
+            &json!({"code": "invalid_parameter", "message": format!("invalid request: {e}")})
+                .to_string(),
+        )
+    })
+}
+
+fn to_json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "null".into())
+}
+
+/// Binary payload plus JSON metadata (e.g. export warnings).
+#[wasm_bindgen]
+pub struct BinaryResult {
+    bytes: Vec<u8>,
+    meta: String,
+}
+
+#[wasm_bindgen]
+impl BinaryResult {
+    /// Moves the bytes out (subsequent calls return an empty array).
+    #[wasm_bindgen(js_name = takeBytes)]
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+
+    pub fn meta(&self) -> String {
+        self.meta.clone()
+    }
+}
+
+#[wasm_bindgen]
+pub struct Engine {
+    host: EngineHost,
+    frame: Vec<u8>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen]
+impl Engine {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Engine {
+        Engine {
+            host: EngineHost::new(),
+            frame: Vec::new(),
+        }
+    }
+
+    pub fn version() -> String {
+        env!("CARGO_PKG_VERSION").to_string()
+    }
+
+    /// Sets the global memory budget in bytes (0 = unlimited).
+    #[wasm_bindgen(js_name = setMemoryBudget)]
+    pub fn set_memory_budget(&mut self, bytes: f64) {
+        MemoryTracker::set_budget(if bytes.is_finite() && bytes > 0.0 {
+            bytes as u64
+        } else {
+            0
+        });
+    }
+
+    #[wasm_bindgen(js_name = memoryStats)]
+    pub fn memory_stats(&self) -> String {
+        to_json(&MemoryTracker::stats())
+    }
+
+    /// `depth`: "u8" | "u16" | "f32"; `background`: JSON color or "null".
+    #[wasm_bindgen(js_name = createDocument)]
+    pub fn create_document(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        depth: &str,
+        background: &str,
+    ) -> Result<u32, JsError> {
+        let depth: BitDepth = parse(&format!("\"{depth}\""))?;
+        let bg: Option<Rgba> = parse(background)?;
+        self.host
+            .create_document(name, width, height, Some(depth), bg)
+            .map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = openImage)]
+    pub fn open_image(&mut self, bytes: &[u8], name: &str) -> Result<String, JsError> {
+        let (id, warnings) = self.host.open_image(bytes, name).map_err(js_err)?;
+        Ok(json!({"doc": id, "warnings": warnings}).to_string())
+    }
+
+    #[wasm_bindgen(js_name = importLayer)]
+    pub fn import_layer(
+        &mut self,
+        doc: u32,
+        bytes: &[u8],
+        name: &str,
+        smart: bool,
+    ) -> Result<String, JsError> {
+        let (id, warnings) = self
+            .host
+            .import_layer(doc, bytes, name, smart)
+            .map_err(js_err)?;
+        Ok(json!({"layer": id, "warnings": warnings}).to_string())
+    }
+
+    #[wasm_bindgen(js_name = openProject)]
+    pub fn open_project(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        let (id, warnings) = self.host.open_project(bytes).map_err(js_err)?;
+        Ok(json!({"doc": id, "warnings": warnings}).to_string())
+    }
+
+    #[wasm_bindgen(js_name = saveProject)]
+    pub fn save_project(&mut self, doc: u32) -> Result<Vec<u8>, JsError> {
+        self.host.save_project(doc).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = closeDocument)]
+    pub fn close_document(&mut self, doc: u32) -> Result<(), JsError> {
+        self.host.close_document(doc).map_err(js_err)
+    }
+
+    /// Executes a JSON command (see `commands.rs`); returns a JSON result.
+    pub fn execute(&mut self, doc: u32, command: &str) -> Result<String, JsError> {
+        let cmd: commands::Command = parse(command)?;
+        let r = self.host.execute(doc, cmd).map_err(js_err)?;
+        Ok(to_json(&r))
+    }
+
+    pub fn info(&self, doc: u32) -> Result<String, JsError> {
+        self.host.info(doc).map(|v| v.to_string()).map_err(js_err)
+    }
+
+    /// Renders into the internal framebuffer; read it with
+    /// `framePtr()`/`frameLen()`. Returns JSON render statistics.
+    pub fn render(&mut self, doc: u32, view: &str) -> Result<String, JsError> {
+        let view: ViewState = parse(view)?;
+        view.validate().map_err(js_err)?;
+        let len = view.width as usize * view.height as usize * 4;
+        if self.frame.len() != len {
+            self.frame = vec![0u8; len];
+        }
+        let stats = self
+            .host
+            .render(doc, &view, &mut self.frame)
+            .map_err(js_err)?;
+        Ok(to_json(&stats))
+    }
+
+    #[wasm_bindgen(js_name = framePtr)]
+    pub fn frame_ptr(&self) -> *const u8 {
+        self.frame.as_ptr()
+    }
+
+    #[wasm_bindgen(js_name = frameLen)]
+    pub fn frame_len(&self) -> usize {
+        self.frame.len()
+    }
+
+    /// RGBA8 thumbnail: 8-byte header (width, height as u32 LE) + pixels.
+    #[wasm_bindgen(js_name = layerThumbnail)]
+    pub fn layer_thumbnail(
+        &self,
+        doc: u32,
+        layer: f64,
+        size: u32,
+        mask: bool,
+    ) -> Result<Vec<u8>, JsError> {
+        let (w, h, data) = self
+            .host
+            .layer_thumbnail(doc, LayerId(layer as u64), size, mask)
+            .map_err(js_err)?;
+        let mut out = Vec::with_capacity(8 + data.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&data);
+        Ok(out)
+    }
+
+    #[wasm_bindgen(js_name = thumbnailPng)]
+    pub fn thumbnail_png(&mut self, doc: u32, size: u32) -> Result<Vec<u8>, JsError> {
+        self.host.thumbnail_png(doc, size).map_err(js_err)
+    }
+
+    /// Encodes the composite; `options` is JSON (`ExportOptions`).
+    pub fn export(&mut self, doc: u32, options: &str) -> Result<BinaryResult, JsError> {
+        let opts: ExportOptions = parse(options)?;
+        let enc = self.host.export(doc, &opts).map_err(js_err)?;
+        let meta = json!({"mime": enc.mime, "warnings": enc.warnings, "size": enc.bytes.len()})
+            .to_string();
+        Ok(BinaryResult {
+            bytes: enc.bytes,
+            meta,
+        })
+    }
+
+    pub fn histogram(&mut self, doc: u32) -> Result<String, JsError> {
+        self.host
+            .histogram(doc)
+            .map(|h| to_json(&h))
+            .map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = sampleColor)]
+    pub fn sample_color(
+        &self,
+        doc: u32,
+        x: i32,
+        y: i32,
+        radius: i32,
+        merged: bool,
+        layer: Option<f64>,
+    ) -> Result<String, JsError> {
+        let c = self
+            .host
+            .sample_color(doc, x, y, radius, merged, layer.map(|l| LayerId(l as u64)))
+            .map_err(js_err)?;
+        Ok(to_json(&c))
+    }
+
+    /// Flat list of segments `[x0, y0, x1, y1, …]`, or `undefined` when the
+    /// outline is too complex to draw (callers then show bounds only).
+    #[wasm_bindgen(js_name = selectionOutline)]
+    pub fn selection_outline(
+        &self,
+        doc: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) -> Result<Option<Vec<i32>>, JsError> {
+        self.host
+            .selection_outline(doc, IRect::new(x, y, w, h))
+            .map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = registerFont)]
+    pub fn register_font(&mut self, bytes: Vec<u8>) -> Result<String, JsError> {
+        self.host
+            .register_font(bytes)
+            .map(|f| to_json(&f))
+            .map_err(js_err)
+    }
+
+    pub fn fonts(&self) -> String {
+        to_json(&self.host.fonts.faces())
+    }
+
+    #[wasm_bindgen(js_name = registerPattern)]
+    pub fn register_pattern(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<u32, JsError> {
+        self.host
+            .register_pattern(width, height, rgba)
+            .map_err(js_err)
+    }
+
+    /// Identifies a file from its first bytes.
+    pub fn sniff(bytes: &[u8]) -> String {
+        to_json(&engine_codecs::sniff(bytes))
+    }
+
+    #[wasm_bindgen(js_name = projectThumbnail)]
+    pub fn project_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+        engine_project::read_thumbnail(bytes).ok().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host::EngineHost;
+    use serde_json::json;
+
+    fn exec(h: &mut EngineHost, doc: u32, v: serde_json::Value) -> serde_json::Value {
+        let cmd =
+            serde_json::from_value(v.clone()).unwrap_or_else(|e| panic!("bad command {v}: {e}"));
+        let r = h
+            .execute(doc, cmd)
+            .unwrap_or_else(|e| panic!("command {v} failed: {e}"));
+        serde_json::to_value(&r).expect("json")
+    }
+
+    #[test]
+    fn end_to_end_editing_session() {
+        let mut h = EngineHost::new();
+        let doc = h
+            .create_document(
+                "Untitled",
+                300,
+                200,
+                None,
+                Some(engine_core::pixel::Rgba::WHITE),
+            )
+            .expect("doc");
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["layers"].as_array().map(|a| a.len()), Some(1));
+        assert_eq!(info["modified"], json!(false));
+        let layer =
+            exec(&mut h, doc, json!({"cmd": "new-layer", "name": "Paint"}))["value"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "stroke-begin", "layer": layer, "params": {
+                "tip": {"diameter": 12.0, "hardness": 0.8},
+                "opacity": 1.0, "flow": 1.0,
+                "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0},
+                "kind": {"type": "paint"}
+            }}),
+        );
+        // Other commands are rejected while the stroke is open.
+        assert!(
+            h.execute(
+                doc,
+                serde_json::from_value(json!({"cmd": "select-all"})).expect("cmd")
+            )
+            .is_err()
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "stroke-add", "points": [{"x": 10.0, "y": 10.0}, {"x": 200.0, "y": 150.0, "pressure": 0.5}]}),
+        );
+        exec(&mut h, doc, json!({"cmd": "stroke-end"}));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 50.0, "y": 50.0, "w": 100.0, "h": 80.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "apply-filter", "id": layer, "filter": {"type": "gaussian-blur", "radius": 3.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "add-adjustment-layer", "adjustment": {"type": "invert"}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "add-shape", "shape": {"type": "ellipse", "x": 20.0, "y": 20.0, "w": 60.0, "h": 40.0},
+            "fill": {"r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "rotate-canvas", "rotation": {"type": "cw90"}}),
+        );
+        let info = h.info(doc).expect("info");
+        assert_eq!(
+            (info["width"].as_u64(), info["height"].as_u64()),
+            (Some(200), Some(300))
+        );
+        assert_eq!(info["modified"], json!(true));
+        let labels = info["history"]["labels"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
+        assert!(labels >= 6, "{info}");
+        // Render a frame.
+        let view = engine_render::ViewState::fit(200, 300, 160, 120);
+        let mut out = vec![0u8; 160 * 120 * 4];
+        h.render(doc, &view, &mut out).expect("render");
+        assert!(out.chunks_exact(4).any(|p| p != [40, 40, 40, 255]));
+        // Save, reopen, export.
+        let bytes = h.save_project(doc).expect("save");
+        let (doc2, warnings) = h.open_project(&bytes).expect("open");
+        assert!(warnings.is_empty());
+        let i2 = h.info(doc2).expect("info");
+        assert_eq!(
+            i2["layers"].as_array().map(|a| a.len()),
+            info["layers"].as_array().map(|a| a.len())
+        );
+        let opts: super::ExportOptions =
+            serde_json::from_value(json!({"format": "png"})).expect("opts");
+        let png = h.export(doc2, &opts).expect("export");
+        assert_eq!(engine_codecs::sniff(&png.bytes), engine_codecs::Format::Png);
+        let (doc3, _) = h.open_image(&png.bytes, "exported.png").expect("reopen");
+        assert_eq!(h.info(doc3).expect("info")["width"], json!(200));
+        // Undo everything.
+        for _ in 0..labels {
+            exec(&mut h, doc, json!({"cmd": "undo"}));
+        }
+        assert_eq!(
+            h.info(doc).expect("info")["layers"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn liquify_session_is_one_step_and_cancellable() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("L", 128, 128, None, None).expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.2, "g": 0.4, "b": 0.6, "a": 1.0}}}),
+        );
+        let n = h.info(doc).expect("info")["history"]["labels"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
+        exec(&mut h, doc, json!({"cmd": "liquify-begin", "layer": layer}));
+        for i in 0..5 {
+            exec(
+                &mut h,
+                doc,
+                json!({"cmd": "liquify-dab", "tool": "bloat", "x": 64.0 + i as f64, "y": 64.0,
+                "brush": {"size": 50.0, "density": 0.5, "rate": 0.8, "pressure": 1.0}}),
+            );
+        }
+        exec(&mut h, doc, json!({"cmd": "liquify-cancel"}));
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(n)
+        );
+        exec(&mut h, doc, json!({"cmd": "liquify-begin", "layer": layer}));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "liquify-dab", "tool": "pucker", "x": 64.0, "y": 64.0,
+            "brush": {"size": 50.0, "density": 0.5, "rate": 0.8, "pressure": 1.0}}),
+        );
+        exec(&mut h, doc, json!({"cmd": "liquify-commit"}));
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(n + 1)
+        );
+    }
+
+    #[test]
+    fn invalid_commands_fail_cleanly() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("X", 10, 10, None, None).expect("doc");
+        let bad = [
+            json!({"cmd": "set-layer-props", "id": 1, "props": {"opacity": 2.0}}),
+            json!({"cmd": "apply-filter", "id": 999, "filter": {"type": "gaussian-blur", "radius": 1.0}}),
+            json!({"cmd": "image-size", "width": 0, "height": 10}),
+            json!({"cmd": "stroke-add", "points": []}),
+            json!({"cmd": "crop", "rect": {"x": 0, "y": 0, "w": 0, "h": 0}}),
+        ];
+        for b in bad {
+            let cmd = serde_json::from_value(b.clone()).expect("parse");
+            assert!(h.execute(doc, cmd).is_err(), "{b}");
+        }
+        assert!(
+            serde_json::from_value::<super::commands::Command>(json!({"cmd": "format-hard-drive"}))
+                .is_err()
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(0)
+        );
+    }
+}

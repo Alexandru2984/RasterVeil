@@ -12,6 +12,7 @@ members = [
     "crates/engine-project",
     "crates/engine-vector",
     "crates/engine-text",
+    "crates/engine-wasm",
 ]
 
 [workspace.package]

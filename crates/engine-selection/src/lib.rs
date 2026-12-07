@@ -15,6 +15,9 @@ use engine_filters::morph::distance_transform;
 use serde::{Deserialize, Serialize};
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
+/// Fill rule used by [`rasterize_path`].
+pub use tiny_skia::FillRule as PathFillRule;
+
 const CHUNK: i32 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

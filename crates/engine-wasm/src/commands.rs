@@ -1,0 +1,464 @@
+//! Typed editing commands accepted by [`crate::host::EngineHost::execute`].
+//!
+//! Commands are JSON objects tagged by `"cmd"` (kebab-case). Every command
+//! validates its input; failures leave the document unchanged. The
+//! TypeScript mirror lives in `packages/wasm-bridge/src/commands.ts`.
+
+use engine_core::blend::BlendMode;
+use engine_core::geom::IRect;
+use engine_core::ids::LayerId;
+use engine_core::pixel::{BitDepth, Rgba};
+use engine_document::effects::LayerEffect;
+use engine_document::layer::{FillContent, Locks, PathCmd, SmartFilter, StrokeStyle, TextStyle};
+use engine_filters::resample::Filter as Resample;
+use engine_filters::{Adjustment, Filter, GradientFill};
+use engine_selection::CombineMode;
+use engine_tools::brush::{StrokeParams, StrokePoint};
+use engine_tools::canvas::{Anchor, Rotation};
+use engine_tools::fill::{FillOptions, StrokeLocation};
+use engine_tools::layers::NewMask;
+use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
+use engine_tools::region::Target;
+use engine_tools::select::{Modify, SelectShape};
+use engine_vector::ShapeSpec;
+use serde::Deserialize;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum FillSourceSpec {
+    Color {
+        color: Rgba,
+    },
+    /// A pattern registered with `register_pattern`.
+    Pattern {
+        id: u32,
+        #[serde(default)]
+        offset: (i32, i32),
+    },
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct LayerProps {
+    pub name: Option<String>,
+    pub visible: Option<bool>,
+    pub opacity: Option<f32>,
+    pub fill_opacity: Option<f32>,
+    pub blend_mode: Option<BlendMode>,
+    pub locks: Option<Locks>,
+    pub clipped: Option<bool>,
+    pub pass_through: Option<bool>,
+    pub expanded: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct MaskProps {
+    pub enabled: Option<bool>,
+    pub linked: Option<bool>,
+    pub density: Option<f32>,
+    pub feather: Option<f32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "kebab-case")]
+pub enum Command {
+    // ---- history
+    Undo,
+    Redo,
+    JumpHistory {
+        index: usize,
+    },
+    ClearHistory,
+    MarkSaved,
+
+    // ---- document
+    RenameDocument {
+        name: String,
+    },
+    SetDpi {
+        dpi: f64,
+    },
+    SetDepth {
+        depth: BitDepth,
+    },
+    AddGuide {
+        horizontal: bool,
+        position: f64,
+    },
+    RemoveGuide {
+        index: usize,
+    },
+    ClearGuides,
+
+    // ---- layer structure
+    NewLayer {
+        name: Option<String>,
+        above: Option<LayerId>,
+    },
+    NewGroup {
+        name: Option<String>,
+        above: Option<LayerId>,
+    },
+    AddAdjustmentLayer {
+        adjustment: Adjustment,
+        above: Option<LayerId>,
+    },
+    EditAdjustment {
+        id: LayerId,
+        adjustment: Adjustment,
+    },
+    AddFillLayer {
+        fill: FillContent,
+        above: Option<LayerId>,
+    },
+    EditFill {
+        id: LayerId,
+        fill: FillContent,
+    },
+    DeleteLayers {
+        ids: Vec<LayerId>,
+    },
+    DuplicateLayers {
+        ids: Vec<LayerId>,
+    },
+    MoveLayer {
+        id: LayerId,
+        parent: Option<LayerId>,
+        index: usize,
+    },
+    GroupLayers {
+        ids: Vec<LayerId>,
+        name: Option<String>,
+    },
+    Ungroup {
+        id: LayerId,
+    },
+    SetLayerProps {
+        id: LayerId,
+        props: LayerProps,
+    },
+    SetActiveLayer {
+        id: Option<LayerId>,
+    },
+    SetSelectedLayers {
+        ids: Vec<LayerId>,
+    },
+    SetEffects {
+        id: LayerId,
+        effects: Vec<LayerEffect>,
+        enabled: bool,
+    },
+    AddMask {
+        id: LayerId,
+        kind: NewMask,
+    },
+    DeleteMask {
+        id: LayerId,
+        apply: bool,
+    },
+    SetMaskProps {
+        id: LayerId,
+        props: MaskProps,
+    },
+    Rasterize {
+        id: LayerId,
+    },
+    MergeDown {
+        id: LayerId,
+    },
+    MergeVisible,
+    Flatten {
+        matte: Rgba,
+    },
+    StampVisible,
+    LayerVia {
+        id: LayerId,
+        cut: bool,
+    },
+
+    // ---- pixel operations
+    ApplyFilter {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        filter: Filter,
+    },
+    ApplyAdjustment {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        adjustment: Adjustment,
+    },
+    Fill {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        source: FillSourceSpec,
+        #[serde(default)]
+        options: FillOptions,
+    },
+    Clear {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        background: Rgba,
+    },
+    StrokeSelection {
+        id: LayerId,
+        width: u32,
+        color: Rgba,
+        location: StrokeLocation,
+        #[serde(default)]
+        options: FillOptions,
+    },
+    BucketFill {
+        id: LayerId,
+        x: i32,
+        y: i32,
+        source: FillSourceSpec,
+        tolerance: u8,
+        contiguous: bool,
+        anti_alias: bool,
+        sample_merged: bool,
+        #[serde(default)]
+        options: FillOptions,
+    },
+    Gradient {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        gradient: GradientFill,
+        #[serde(default)]
+        options: FillOptions,
+    },
+
+    // ---- brush strokes (begin → add* → end/cancel)
+    StrokeBegin {
+        layer: LayerId,
+        params: StrokeParams,
+    },
+    StrokeAdd {
+        points: Vec<StrokePoint>,
+    },
+    StrokeEnd,
+    StrokeCancel,
+
+    // ---- selection
+    Select {
+        shape: SelectShape,
+        #[serde(default)]
+        mode: CombineMode,
+        #[serde(default = "yes")]
+        anti_alias: bool,
+        #[serde(default)]
+        feather: f32,
+    },
+    SelectAll,
+    Deselect,
+    Reselect,
+    InvertSelection,
+    ModifySelection {
+        op: Modify,
+    },
+    MagicWand {
+        layer: Option<LayerId>,
+        x: i32,
+        y: i32,
+        tolerance: u8,
+        contiguous: bool,
+        anti_alias: bool,
+        sample_merged: bool,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    ColorRange {
+        color: [u8; 3],
+        fuzziness: f32,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    LoadSelection {
+        id: LayerId,
+        from_mask: bool,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    TransformSelection {
+        matrix: [f64; 9],
+    },
+
+    // ---- transforms
+    Transform {
+        ids: Vec<LayerId>,
+        matrix: [f64; 9],
+        #[serde(default)]
+        filter: Resample,
+    },
+    Move {
+        ids: Vec<LayerId>,
+        dx: f64,
+        dy: f64,
+    },
+    FlipLayers {
+        ids: Vec<LayerId>,
+        horizontal: bool,
+    },
+
+    // ---- canvas
+    Crop {
+        rect: IRect,
+        #[serde(default = "yes")]
+        delete_cropped: bool,
+    },
+    CropRotated {
+        cx: f64,
+        cy: f64,
+        width: u32,
+        height: u32,
+        angle: f64,
+        #[serde(default)]
+        filter: Resample,
+        #[serde(default = "yes")]
+        delete_cropped: bool,
+    },
+    Straighten {
+        angle: f64,
+        #[serde(default)]
+        filter: Resample,
+    },
+    CanvasSize {
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        anchor: Anchor,
+        #[serde(default = "white")]
+        extension: Rgba,
+    },
+    ImageSize {
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        filter: Resample,
+        dpi: Option<f64>,
+    },
+    RotateCanvas {
+        rotation: Rotation,
+        #[serde(default)]
+        filter: Resample,
+    },
+    FlipCanvas {
+        horizontal: bool,
+    },
+    RevealAll,
+
+    // ---- vector, text, smart objects
+    AddText {
+        text: String,
+        style: TextStyle,
+        origin: (f32, f32),
+        box_width: Option<f32>,
+        above: Option<LayerId>,
+    },
+    EditText {
+        id: LayerId,
+        text: Option<String>,
+        style: Option<TextStyle>,
+        origin: Option<(f32, f32)>,
+        box_width: Option<Option<f32>>,
+    },
+    AddShape {
+        name: Option<String>,
+        shape: ShapeSpec,
+        fill: Option<Rgba>,
+        stroke: Option<StrokeStyle>,
+        above: Option<LayerId>,
+    },
+    AddPath {
+        name: Option<String>,
+        path: Vec<PathCmd>,
+        fill: Option<Rgba>,
+        stroke: Option<StrokeStyle>,
+        above: Option<LayerId>,
+    },
+    EditShape {
+        id: LayerId,
+        path: Option<Vec<PathCmd>>,
+        fill: Option<Option<Rgba>>,
+        stroke: Option<Option<StrokeStyle>>,
+    },
+    PathToSelection {
+        path: Vec<PathCmd>,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    ConvertToSmartObject {
+        id: LayerId,
+    },
+    SetSmartFilters {
+        id: LayerId,
+        filters: Vec<SmartFilter>,
+    },
+
+    // ---- retouching and distortion
+    Patch {
+        id: LayerId,
+        dx: i32,
+        dy: i32,
+    },
+    Repair {
+        id: LayerId,
+    },
+    LiquifyBegin {
+        layer: LayerId,
+    },
+    LiquifyDab {
+        tool: LiquifyTool,
+        x: f64,
+        y: f64,
+        brush: LiquifyBrush,
+    },
+    LiquifyEndStroke,
+    LiquifyReset,
+    LiquifyCommit,
+    LiquifyCancel,
+    MeshWarp {
+        id: LayerId,
+        src: IRect,
+        cols: usize,
+        rows: usize,
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        filter: Resample,
+    },
+    Displace {
+        id: LayerId,
+        map: LayerId,
+        scale_x: f32,
+        scale_y: f32,
+        #[serde(default)]
+        filter: Resample,
+    },
+}
+
+fn yes() -> bool {
+    true
+}
+fn white() -> Rgba {
+    Rgba::WHITE
+}
+
+impl Command {
+    /// Commands allowed while a brush stroke or liquify session is open.
+    pub fn allowed_during_session(&self) -> bool {
+        matches!(
+            self,
+            Command::StrokeAdd { .. }
+                | Command::StrokeEnd
+                | Command::StrokeCancel
+                | Command::LiquifyDab { .. }
+                | Command::LiquifyEndStroke
+                | Command::LiquifyReset
+                | Command::LiquifyCommit
+                | Command::LiquifyCancel
+        )
+    }
+}

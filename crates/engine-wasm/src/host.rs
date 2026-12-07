@@ -1,0 +1,1363 @@
+//! Platform-independent engine host: owns documents, caches, fonts and
+//! interactive sessions, and executes [`Command`]s. The wasm-bindgen layer
+//! in `lib.rs` is a thin wrapper around this type, so everything here is
+//! testable natively.
+
+use crate::commands::{Command, FillSourceSpec};
+use crate::info;
+use engine_core::error::{EngineError, EngineResult};
+use engine_core::geom::{Homography, IRect, Point};
+use engine_core::ids::LayerId;
+use engine_core::memory::MemoryTracker;
+use engine_core::pixel::{BitDepth, Rgba};
+use engine_document::layer::{FillContent, Layer, LayerKind, RasterContent};
+use engine_document::{Document, Guide};
+use engine_render::{CompositeCache, ViewState};
+use engine_text::FontRegistry;
+use engine_tools::brush::Stroke;
+use engine_tools::fill::{FillSource, Pattern};
+use engine_tools::liquify::LiquifySession;
+use rustc_hash::FxHashMap;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+enum Session {
+    Stroke(Stroke),
+    Liquify(LiquifySession),
+}
+
+pub struct DocState {
+    pub doc: Document,
+    pub cache: CompositeCache,
+    session: Option<Session>,
+    /// Warnings produced while refreshing derived layers (font fallback…).
+    pub derived_warnings: Vec<(LayerId, String)>,
+}
+
+#[derive(Default)]
+pub struct EngineHost {
+    docs: FxHashMap<u32, DocState>,
+    next_doc: u32,
+    pub fonts: FontRegistry,
+    patterns: FxHashMap<u32, Pattern>,
+    next_pattern: u32,
+}
+
+#[derive(Serialize)]
+pub struct CommandResult {
+    pub ok: bool,
+    /// Value produced by the command (e.g. a new layer id).
+    pub value: Value,
+    pub warnings: Vec<String>,
+    /// Document rectangle that changed (for overlays); `null` if none.
+    pub dirty: Option<IRect>,
+}
+
+fn depth_or_default(d: Option<BitDepth>) -> BitDepth {
+    d.unwrap_or(BitDepth::U8)
+}
+
+fn to_h(m: &[f64; 9]) -> Homography {
+    Homography { m: *m }
+}
+
+impl EngineHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn insert_doc(&mut self, doc: Document) -> u32 {
+        self.next_doc += 1;
+        let id = self.next_doc;
+        self.docs.insert(
+            id,
+            DocState {
+                doc,
+                cache: CompositeCache::default(),
+                session: None,
+                derived_warnings: Vec::new(),
+            },
+        );
+        id
+    }
+
+    pub fn doc(&self, id: u32) -> EngineResult<&DocState> {
+        self.docs.get(&id).ok_or(EngineError::DocumentNotFound(id))
+    }
+
+    pub fn doc_mut(&mut self, id: u32) -> EngineResult<&mut DocState> {
+        self.docs
+            .get_mut(&id)
+            .ok_or(EngineError::DocumentNotFound(id))
+    }
+
+    pub fn document_ids(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.docs.keys().copied().collect();
+        v.sort();
+        v
+    }
+
+    /// New document with a background layer (`None` = transparent).
+    pub fn create_document(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        depth: Option<BitDepth>,
+        background: Option<Rgba>,
+    ) -> EngineResult<u32> {
+        let mut doc = Document::new(name, width, height, depth_or_default(depth))?;
+        doc.transact("New Document", |d| {
+            let id = d.alloc_id();
+            let mut rc = RasterContent::new(d.depth());
+            let name = if let Some(bg) = background {
+                let canvas = d.canvas_rect();
+                let mut y = 0;
+                while y < canvas.h {
+                    let h = 1024.min(canvas.h - y);
+                    let mut b = engine_core::buffer::ImageBuf::new(IRect::new(0, y, canvas.w, h))?;
+                    b.fill(bg.premultiplied());
+                    rc.pixels.write_from(&b, b.rect, (0, 0));
+                    y += 1024;
+                }
+                "Background"
+            } else {
+                "Layer 1"
+            };
+            let mut l = Layer::new(id, name, LayerKind::Raster(rc));
+            if background.is_some() {
+                l.background = true;
+                l.locks.position = true;
+            }
+            d.insert_above(l, None)?;
+            d.active_layer = Some(id);
+            Ok(())
+        })?;
+        doc.clear_history();
+        doc.mark_saved();
+        Ok(self.insert_doc(doc))
+    }
+
+    /// Opens a raster image as a new document.
+    pub fn open_image(&mut self, bytes: &[u8], name: &str) -> EngineResult<(u32, Vec<String>)> {
+        let img = engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?;
+        let depth = img.pixels.depth();
+        let mut doc = Document::new(name, img.width, img.height, depth)?;
+        doc.metadata.icc_profile = img.icc_profile.clone().map(std::sync::Arc::new);
+        doc.metadata.exif = img.exif.clone().map(std::sync::Arc::new);
+        doc.metadata.source_format = Some(img.format.extension().to_string());
+        let rc = decoded_to_raster(&img)?;
+        doc.transact("Open", |d| {
+            let id = d.alloc_id();
+            let mut l = Layer::new(
+                id,
+                if img.has_alpha {
+                    "Layer 0"
+                } else {
+                    "Background"
+                },
+                LayerKind::Raster(rc),
+            );
+            if !img.has_alpha {
+                l.background = true;
+                l.locks.position = true;
+            }
+            d.insert_above(l, None)?;
+            d.active_layer = Some(id);
+            Ok(())
+        })?;
+        doc.clear_history();
+        doc.mark_saved();
+        let mut warnings = img.warnings.clone();
+        if img.icc_profile.is_some() {
+            warnings.push("The image has an embedded color profile; it is preserved but not applied (pixels are shown as sRGB).".into());
+        }
+        Ok((self.insert_doc(doc), warnings))
+    }
+
+    /// Imports a raster image into an existing document as a new layer
+    /// (or a smart object when `smart` is set).
+    pub fn import_layer(
+        &mut self,
+        doc_id: u32,
+        bytes: &[u8],
+        name: &str,
+        smart: bool,
+    ) -> EngineResult<(LayerId, Vec<String>)> {
+        let img = engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?;
+        let st = self.doc_mut(doc_id)?;
+        if st.session.is_some() {
+            return Err(EngineError::InvalidParameter(
+                "finish the current operation first".into(),
+            ));
+        }
+        let mut warnings = img.warnings.clone();
+        if img.pixels.depth() != st.doc.depth() {
+            warnings.push("The image bit depth was converted to the document's bit depth.".into());
+        }
+        let rc = decoded_to_raster(&img)?;
+        let pixels = rc.pixels.converted(st.doc.depth());
+        let id = if smart {
+            engine_tools::vector::place_smart_object(
+                &mut st.doc,
+                name,
+                img.width,
+                img.height,
+                pixels,
+            )?
+        } else {
+            let above = st.doc.active_layer;
+            st.doc.transact("Place", |d| {
+                let id = d.alloc_id();
+                // Center the image on the canvas.
+                let ox = (d.width() as i32 - img.width as i32) / 2;
+                let oy = (d.height() as i32 - img.height as i32) / 2;
+                let l = Layer::new(
+                    id,
+                    name,
+                    LayerKind::Raster(RasterContent {
+                        pixels,
+                        offset: (ox, oy),
+                    }),
+                );
+                d.insert_above(l, above)?;
+                d.active_layer = Some(id);
+                Ok(id)
+            })?
+        };
+        self.refresh(doc_id);
+        Ok((id, warnings))
+    }
+
+    pub fn open_project(&mut self, bytes: &[u8]) -> EngineResult<(u32, Vec<String>)> {
+        let loaded = engine_project::load(bytes)?;
+        let id = self.insert_doc(loaded.document);
+        self.refresh(id);
+        Ok((id, loaded.warnings))
+    }
+
+    pub fn save_project(&mut self, doc_id: u32) -> EngineResult<Vec<u8>> {
+        let thumb = self.thumbnail_png(doc_id, 256).ok();
+        let st = self.doc(doc_id)?;
+        if st.session.is_some() {
+            return Err(EngineError::InvalidParameter(
+                "finish the current operation first".into(),
+            ));
+        }
+        engine_project::save(&st.doc, thumb.as_deref())
+    }
+
+    pub fn close_document(&mut self, doc_id: u32) -> EngineResult<()> {
+        self.docs
+            .remove(&doc_id)
+            .map(|_| ())
+            .ok_or(EngineError::DocumentNotFound(doc_id))
+    }
+
+    pub fn register_font(&mut self, bytes: Vec<u8>) -> EngineResult<Vec<engine_text::FaceInfo>> {
+        let faces = self.fonts.register(bytes)?;
+        // Text layers that fell back to another font may now resolve.
+        let ids: Vec<u32> = self.docs.keys().copied().collect();
+        for id in ids {
+            if let Some(st) = self.docs.get_mut(&id) {
+                let text_ids: Vec<LayerId> = st
+                    .doc
+                    .layers()
+                    .filter(|l| matches!(l.kind, LayerKind::Text(_)))
+                    .map(|l| l.id)
+                    .collect();
+                for t in text_ids {
+                    let _ = st.doc.update_derived(t, |l| {
+                        if let LayerKind::Text(tc) = &mut l.kind {
+                            tc.cache_valid = false;
+                        }
+                    });
+                }
+            }
+            self.refresh(id);
+        }
+        Ok(faces)
+    }
+
+    pub fn register_pattern(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> EngineResult<u32> {
+        let p = Pattern::new(width, height, rgba)?;
+        self.next_pattern += 1;
+        self.patterns.insert(self.next_pattern, p);
+        Ok(self.next_pattern)
+    }
+
+    fn fill_source(&self, s: &FillSourceSpec) -> EngineResult<FillSource> {
+        Ok(match s {
+            FillSourceSpec::Color { color } => FillSource::Color(*color),
+            FillSourceSpec::Pattern { id, offset } => {
+                let mut p = self
+                    .patterns
+                    .get(id)
+                    .cloned()
+                    .ok_or(EngineError::InvalidParameter("unknown pattern".into()))?;
+                p.offset = *offset;
+                FillSource::Pattern(p)
+            }
+        })
+    }
+
+    /// Rebuilds derived layer caches.
+    pub fn refresh(&mut self, doc_id: u32) {
+        let fonts = &self.fonts;
+        if let Some(st) = self.docs.get_mut(&doc_id) {
+            if !st.doc.stale_layers().is_empty() {
+                st.derived_warnings = engine_tools::vector::refresh_derived(&mut st.doc, fonts);
+            }
+        }
+    }
+
+    pub fn execute(&mut self, doc_id: u32, cmd: Command) -> EngineResult<CommandResult> {
+        let fill_source = match &cmd {
+            Command::Fill { source, .. } | Command::BucketFill { source, .. } => {
+                Some(self.fill_source(source)?)
+            }
+            _ => None,
+        };
+        let st = self
+            .docs
+            .get_mut(&doc_id)
+            .ok_or(EngineError::DocumentNotFound(doc_id))?;
+        if st.session.is_some() && !cmd.allowed_during_session() {
+            return Err(EngineError::InvalidParameter(
+                "finish the current stroke or liquify session first".into(),
+            ));
+        }
+        let mut warnings = Vec::new();
+        let value = run(st, cmd, fill_source, &mut warnings)?;
+        let canvas = st.doc.canvas_rect();
+        let pd = st.doc.peek_dirty();
+        let dirty = if pd.is_empty() {
+            None
+        } else {
+            Some(pd.bounds(canvas))
+        };
+        self.refresh(doc_id);
+        if let Some(st) = self.docs.get(&doc_id) {
+            warnings.extend(st.derived_warnings.iter().map(|(_, w)| w.clone()));
+        }
+        warnings.sort();
+        warnings.dedup();
+        Ok(CommandResult {
+            ok: true,
+            value,
+            warnings,
+            dirty,
+        })
+    }
+
+    /// Renders the view into `out` (RGBA8, `view.width × view.height`).
+    pub fn render(
+        &mut self,
+        doc_id: u32,
+        view: &ViewState,
+        out: &mut [u8],
+    ) -> EngineResult<RenderStats> {
+        let st = self.doc_mut(doc_id)?;
+        let dirty = st.doc.take_dirty();
+        st.cache.invalidate(&st.doc, &dirty)?;
+        st.cache.begin_frame();
+        let before = st.cache.tiles_composited;
+        engine_render::render_view(&st.doc, &mut st.cache, view, out)?;
+        Ok(RenderStats {
+            tiles_composited: st.cache.tiles_composited - before,
+            cache_tiles: st.cache.tile_count() as u64,
+        })
+    }
+
+    pub fn info(&self, doc_id: u32) -> EngineResult<Value> {
+        let st = self.doc(doc_id)?;
+        let session = match &st.session {
+            Some(Session::Stroke(_)) => "stroke",
+            Some(Session::Liquify(_)) => "liquify",
+            None => "none",
+        };
+        let mut v = info::document_info(&st.doc);
+        v["session"] = json!(session);
+        v["id"] = json!(doc_id);
+        v["memory"] = serde_json::to_value(MemoryTracker::stats()).unwrap_or(Value::Null);
+        v["derivedWarnings"] = json!(
+            st.derived_warnings
+                .iter()
+                .map(|(id, w)| json!({"layer": id, "message": w}))
+                .collect::<Vec<_>>()
+        );
+        Ok(v)
+    }
+
+    pub fn layer_thumbnail(
+        &self,
+        doc_id: u32,
+        layer: LayerId,
+        size: u32,
+        mask: bool,
+    ) -> EngineResult<(u32, u32, Vec<u8>)> {
+        let st = self.doc(doc_id)?;
+        let l = st
+            .doc
+            .layer(layer)
+            .ok_or(EngineError::LayerNotFound(layer.0))?;
+        let size = size.clamp(8, 512);
+        if mask {
+            engine_render::thumbs::mask_thumbnail(&st.doc, l, size)
+                .ok_or(EngineError::Noop("no mask"))
+        } else {
+            engine_render::thumbs::layer_thumbnail(&st.doc, l, size)
+        }
+    }
+
+    /// PNG thumbnail of the composite.
+    pub fn thumbnail_png(&mut self, doc_id: u32, size: u32) -> EngineResult<Vec<u8>> {
+        let st = self.doc_mut(doc_id)?;
+        let (w, h) =
+            engine_render::thumbs::fit(st.doc.width(), st.doc.height(), size.clamp(16, 1024));
+        let view = ViewState::fit(st.doc.width(), st.doc.height(), w, h);
+        let mut out = vec![0u8; (w * h * 4) as usize];
+        let dirty = st.doc.take_dirty();
+        st.cache.invalidate(&st.doc, &dirty)?;
+        st.cache.begin_frame();
+        engine_render::render_view(&st.doc, &mut st.cache, &view, &mut out)?;
+        let enc = engine_codecs::encode(
+            w,
+            h,
+            &engine_codecs::Pixels::U8(out),
+            None,
+            &engine_codecs::EncodeOptions {
+                format: engine_codecs::Format::Png,
+                quality: 90,
+                depth: Some(BitDepth::U8),
+                background: Rgba::WHITE,
+                flatten_alpha: false,
+                compression: 1,
+                embed_icc: false,
+            },
+        )?;
+        Ok(enc.bytes)
+    }
+
+    pub fn histogram(&mut self, doc_id: u32) -> EngineResult<engine_render::analysis::Histogram> {
+        let st = self.doc_mut(doc_id)?;
+        let dirty = st.doc.take_dirty();
+        st.cache.invalidate(&st.doc, &dirty)?;
+        engine_render::analysis::composite_histogram(&st.doc, &mut st.cache)
+    }
+
+    pub fn sample_color(
+        &self,
+        doc_id: u32,
+        x: i32,
+        y: i32,
+        radius: i32,
+        merged: bool,
+        layer: Option<LayerId>,
+    ) -> EngineResult<[f32; 4]> {
+        let st = self.doc(doc_id)?;
+        engine_render::analysis::sample_color(&st.doc, x, y, radius, merged, layer)
+    }
+
+    pub fn selection_outline(&self, doc_id: u32, region: IRect) -> EngineResult<Option<Vec<i32>>> {
+        let st = self.doc(doc_id)?;
+        let Some(m) = &st.doc.selection().mask else {
+            return Ok(Some(Vec::new()));
+        };
+        Ok(
+            engine_selection::outline::outline(m, region.intersect(&st.doc.canvas_rect()), 200_000)
+                .map(|s| s.into_iter().flatten().collect()),
+        )
+    }
+
+    /// Exports the flattened composite (or `layers` only, or `region`).
+    pub fn export(
+        &mut self,
+        doc_id: u32,
+        opts: &ExportOptions,
+    ) -> EngineResult<engine_codecs::Encoded> {
+        let st = self.doc_mut(doc_id)?;
+        let canvas = st.doc.canvas_rect();
+        let region = opts.region.map(|r| r.intersect(&canvas)).unwrap_or(canvas);
+        if region.is_empty() {
+            return Err(EngineError::InvalidParameter("export area is empty".into()));
+        }
+        let filter_ids;
+        let copts = match &opts.layers {
+            Some(ids) if !ids.is_empty() => {
+                filter_ids = ids.clone();
+                engine_render::CompositeOptions {
+                    filter: engine_render::LayerFilter::Only(&filter_ids),
+                    effects: true,
+                }
+            }
+            _ => engine_render::CompositeOptions::default(),
+        };
+        let mut buf = engine_render::composite_region(&st.doc, region, &copts)?;
+        let (mut w, mut h) = (region.w as u32, region.h as u32);
+        if let Some(scale) = opts.scale
+            && (scale - 1.0).abs() > 1e-6
+        {
+            if !(scale.is_finite() && (0.01..=8.0).contains(&scale)) {
+                return Err(EngineError::InvalidParameter(
+                    "export scale out of range".into(),
+                ));
+            }
+            w = ((w as f64 * scale).round() as u32).max(1);
+            h = ((h as f64 * scale).round() as u32).max(1);
+            buf = engine_filters::resample::resize(
+                &buf,
+                w,
+                h,
+                engine_filters::resample::Filter::Lanczos3,
+            )?;
+        }
+        buf.unpremultiply();
+        let pixels = match st.doc.depth() {
+            BitDepth::U8 => engine_codecs::Pixels::U8(
+                buf.data
+                    .iter()
+                    .map(|v| engine_core::pixel::f32_to_u8(*v))
+                    .collect(),
+            ),
+            BitDepth::U16 => engine_codecs::Pixels::U16(
+                buf.data
+                    .iter()
+                    .map(|v| engine_core::pixel::f32_to_u16(*v))
+                    .collect(),
+            ),
+            BitDepth::F32 => engine_codecs::Pixels::F32(buf.data.clone()),
+        };
+        let icc = st.doc.metadata.icc_profile.as_deref().map(|v| v.as_slice());
+        engine_codecs::encode(w, h, &pixels, icc, &opts.encode)
+    }
+}
+
+#[derive(Serialize)]
+pub struct RenderStats {
+    pub tiles_composited: u64,
+    pub cache_tiles: u64,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ExportOptions {
+    #[serde(flatten)]
+    pub encode: engine_codecs::EncodeOptions,
+    #[serde(default)]
+    pub region: Option<IRect>,
+    #[serde(default)]
+    pub layers: Option<Vec<LayerId>>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+fn decoded_to_raster(img: &engine_codecs::DecodedImage) -> EngineResult<RasterContent> {
+    let depth = img.pixels.depth();
+    let mut rc = RasterContent::new(depth);
+    let (w, h) = (img.width as i32, img.height as i32);
+    let mut y = 0;
+    while y < h {
+        let rows = 256.min(h - y);
+        let rect = IRect::new(0, y, w, rows);
+        let mut b = engine_core::buffer::ImageBuf::new(rect)?;
+        for (i, px) in b.data.chunks_exact_mut(4).enumerate() {
+            let p = img.pixels.get((y as usize) * w as usize + i);
+            let a = p[3].clamp(0.0, 1.0);
+            px.copy_from_slice(&[p[0] * a, p[1] * a, p[2] * a, a]);
+        }
+        rc.pixels.write_from(&b, rect, (0, 0));
+        y += rows;
+    }
+    Ok(rc)
+}
+
+fn check_unit(v: Option<f32>, what: &str) -> EngineResult<()> {
+    match v {
+        Some(x) if !(x.is_finite() && (0.0..=1.0).contains(&x)) => Err(
+            EngineError::InvalidParameter(format!("{what} must be within 0–1")),
+        ),
+        _ => Ok(()),
+    }
+}
+
+fn run(
+    st: &mut DocState,
+    cmd: Command,
+    fill_source: Option<FillSource>,
+    warnings: &mut Vec<String>,
+) -> EngineResult<Value> {
+    use engine_tools::*;
+    let doc = &mut st.doc;
+    let v = match cmd {
+        Command::Undo => json!(doc.undo()),
+        Command::Redo => json!(doc.redo()),
+        Command::JumpHistory { index } => {
+            doc.jump_to(index);
+            Value::Null
+        }
+        Command::ClearHistory => {
+            doc.clear_history();
+            Value::Null
+        }
+        Command::MarkSaved => {
+            doc.mark_saved();
+            Value::Null
+        }
+        Command::RenameDocument { name } => {
+            if name.trim().is_empty() || name.len() > 255 {
+                return Err(EngineError::InvalidParameter("invalid name".into()));
+            }
+            doc.name = name;
+            Value::Null
+        }
+        Command::SetDpi { dpi } => {
+            doc.transact("Resolution", |d| d.set_dpi(dpi))?;
+            Value::Null
+        }
+        Command::SetDepth { depth } => {
+            let rank = |d: BitDepth| match d {
+                BitDepth::U8 => 0,
+                BitDepth::U16 => 1,
+                BitDepth::F32 => 2,
+            };
+            if rank(depth) < rank(doc.depth()) {
+                warnings.push("Reducing bit depth discards precision.".into());
+            }
+            doc.transact("Bit Depth", |d| d.set_depth(depth))?;
+            Value::Null
+        }
+        Command::AddGuide {
+            horizontal,
+            position,
+        } => {
+            if !position.is_finite() || doc.guides.len() >= 1000 {
+                return Err(EngineError::InvalidParameter("invalid guide".into()));
+            }
+            doc.guides.push(Guide {
+                horizontal,
+                position,
+            });
+            Value::Null
+        }
+        Command::RemoveGuide { index } => {
+            if index < doc.guides.len() {
+                doc.guides.remove(index);
+            }
+            Value::Null
+        }
+        Command::ClearGuides => {
+            doc.guides.clear();
+            Value::Null
+        }
+        Command::NewLayer { name, above } => {
+            let above = above.or(doc.active_layer);
+            let n = name.unwrap_or_else(|| format!("Layer {}", doc.layer_count() + 1));
+            let id = doc.transact("New Layer", |d| {
+                let id = d.new_raster_layer(&n, above)?;
+                d.active_layer = Some(id);
+                Ok(id)
+            })?;
+            json!(id)
+        }
+        Command::NewGroup { name, above } => {
+            let above = above.or(doc.active_layer);
+            let n = name.unwrap_or_else(|| "Group".into());
+            let id = doc.transact("New Group", |d| {
+                let id = d.alloc_id();
+                d.insert_above(
+                    Layer::new(
+                        id,
+                        n,
+                        LayerKind::Group {
+                            children: Vec::new(),
+                            pass_through: true,
+                            expanded: true,
+                        },
+                    ),
+                    above,
+                )?;
+                d.active_layer = Some(id);
+                Ok(id)
+            })?;
+            json!(id)
+        }
+        Command::AddAdjustmentLayer { adjustment, above } => {
+            adjustment
+                .validate()
+                .map_err(EngineError::InvalidParameter)?;
+            let above = above.or(doc.active_layer);
+            let name = adjustment.kind_name().to_string();
+            let id = doc.transact(&format!("New {name} Layer"), |d| {
+                let id = d.alloc_id();
+                let mut l = Layer::new(id, name.clone(), LayerKind::Adjustment(adjustment));
+                l.mask = Some(engine_document::LayerMask::reveal_all());
+                d.insert_above(l, above)?;
+                d.active_layer = Some(id);
+                Ok(id)
+            })?;
+            json!(id)
+        }
+        Command::EditAdjustment { id, adjustment } => {
+            adjustment
+                .validate()
+                .map_err(EngineError::InvalidParameter)?;
+            doc.transact("Edit Adjustment", |d| {
+                let canvas = d.canvas_rect();
+                let l = d.layer_mut(id)?;
+                let LayerKind::Adjustment(a) = &mut l.kind else {
+                    return Err(EngineError::UnsupportedLayerKind("not an adjustment layer"));
+                };
+                *a = adjustment;
+                d.mark_dirty(canvas);
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::AddFillLayer { fill, above } => {
+            let above = above.or(doc.active_layer);
+            let id = doc.transact("New Fill Layer", |d| {
+                let id = d.alloc_id();
+                let name = match &fill {
+                    FillContent::Solid { .. } => "Color Fill",
+                    FillContent::Gradient(_) => "Gradient Fill",
+                };
+                let mut l = Layer::new(id, name, LayerKind::Fill(fill));
+                l.mask = Some(engine_document::LayerMask::reveal_all());
+                d.insert_above(l, above)?;
+                d.active_layer = Some(id);
+                Ok(id)
+            })?;
+            json!(id)
+        }
+        Command::EditFill { id, fill } => {
+            doc.transact("Edit Fill", |d| {
+                let canvas = d.canvas_rect();
+                let l = d.layer_mut(id)?;
+                let LayerKind::Fill(f) = &mut l.kind else {
+                    return Err(EngineError::UnsupportedLayerKind("not a fill layer"));
+                };
+                *f = fill;
+                d.mark_dirty(canvas);
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::DeleteLayers { ids } => {
+            doc.transact("Delete Layer", |d| {
+                for id in &ids {
+                    if d.layer(*id).is_some() {
+                        d.delete_layer(*id)?;
+                    }
+                }
+                if d.active_layer.is_some_and(|a| d.layer(a).is_none()) {
+                    d.active_layer = d.root().last().copied();
+                }
+                d.selected_layers.retain(|s| !ids.contains(s));
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::DuplicateLayers { ids } => {
+            let new_ids = doc.transact("Duplicate Layer", |d| {
+                let mut v = Vec::new();
+                for id in &ids {
+                    v.push(d.duplicate_layer(*id)?);
+                }
+                if let Some(last) = v.last() {
+                    d.active_layer = Some(*last);
+                }
+                Ok(v)
+            })?;
+            json!(new_ids)
+        }
+        Command::MoveLayer { id, parent, index } => {
+            doc.transact("Move Layer", |d| d.move_layer(id, parent, index))?;
+            Value::Null
+        }
+        Command::GroupLayers { ids, name } => {
+            let n = name.unwrap_or_else(|| "Group".into());
+            let gid = doc.transact("Group Layers", |d| {
+                let g = d.group_layers(&ids, &n)?;
+                d.active_layer = Some(g);
+                Ok(g)
+            })?;
+            json!(gid)
+        }
+        Command::Ungroup { id } => {
+            let ids = doc.transact("Ungroup Layers", |d| d.ungroup(id))?;
+            json!(ids)
+        }
+        Command::SetLayerProps { id, props } => {
+            check_unit(props.opacity, "opacity")?;
+            check_unit(props.fill_opacity, "fill opacity")?;
+            if props.name.as_ref().is_some_and(|n| n.len() > 255) {
+                return Err(EngineError::InvalidParameter("name is too long".into()));
+            }
+            doc.transact("Layer Properties", |d| {
+                let canvas = d.canvas_rect();
+                let l = d.layer_mut(id)?;
+                let before = l.affected_bounds(canvas);
+                if let Some(n) = props.name {
+                    l.name = n;
+                }
+                if let Some(v) = props.visible {
+                    l.visible = v;
+                }
+                if let Some(o) = props.opacity {
+                    l.opacity = o;
+                }
+                if let Some(o) = props.fill_opacity {
+                    l.fill_opacity = o;
+                }
+                if let Some(b) = props.blend_mode {
+                    l.blend_mode = b;
+                }
+                if let Some(k) = props.locks {
+                    l.locks = k;
+                }
+                if let Some(c) = props.clipped {
+                    if l.background && c {
+                        return Err(EngineError::UnsupportedLayerKind(
+                            "the background layer cannot be clipped",
+                        ));
+                    }
+                    l.clipped = c;
+                }
+                if let LayerKind::Group {
+                    pass_through,
+                    expanded,
+                    ..
+                } = &mut l.kind
+                {
+                    if let Some(p) = props.pass_through {
+                        *pass_through = p;
+                    }
+                    if let Some(e) = props.expanded {
+                        *expanded = e;
+                    }
+                }
+                let after = l.affected_bounds(canvas);
+                d.mark_dirty(before.union(&after).intersect(&canvas));
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::SetActiveLayer { id } => {
+            if let Some(i) = id
+                && doc.layer(i).is_none()
+            {
+                return Err(EngineError::LayerNotFound(i.0));
+            }
+            doc.active_layer = id;
+            Value::Null
+        }
+        Command::SetSelectedLayers { ids } => {
+            doc.selected_layers = ids
+                .into_iter()
+                .filter(|i| doc.layer(*i).is_some())
+                .collect();
+            Value::Null
+        }
+        Command::SetEffects {
+            id,
+            effects,
+            enabled,
+        } => {
+            if effects.len() > 32 {
+                return Err(EngineError::InvalidParameter("too many effects".into()));
+            }
+            doc.transact("Layer Style", |d| {
+                let canvas = d.canvas_rect();
+                let l = d.layer_mut(id)?;
+                let before = l.affected_bounds(canvas);
+                l.effects = effects;
+                l.effects_enabled = enabled;
+                let after = l.affected_bounds(canvas);
+                d.mark_dirty(before.union(&after).intersect(&canvas));
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::AddMask { id, kind } => {
+            layers::add_mask(doc, id, kind)?;
+            Value::Null
+        }
+        Command::DeleteMask { id, apply } => {
+            layers::delete_mask(doc, id, apply)?;
+            Value::Null
+        }
+        Command::SetMaskProps { id, props } => {
+            check_unit(props.density, "density")?;
+            if props
+                .feather
+                .is_some_and(|f| !(f.is_finite() && (0.0..=1000.0).contains(&f)))
+            {
+                return Err(EngineError::InvalidParameter(
+                    "feather must be 0–1000 px".into(),
+                ));
+            }
+            doc.transact("Mask Properties", |d| {
+                let canvas = d.canvas_rect();
+                let l = d.layer_mut(id)?;
+                let m = l
+                    .mask
+                    .as_mut()
+                    .ok_or(EngineError::Noop("layer has no mask"))?;
+                if let Some(e) = props.enabled {
+                    m.enabled = e;
+                }
+                if let Some(k) = props.linked {
+                    m.linked = k;
+                }
+                if let Some(v) = props.density {
+                    m.density = v;
+                }
+                if let Some(f) = props.feather {
+                    m.feather = f;
+                }
+                d.mark_dirty(canvas);
+                Ok(())
+            })?;
+            Value::Null
+        }
+        Command::Rasterize { id } => {
+            layers::rasterize(doc, id)?;
+            Value::Null
+        }
+        Command::MergeDown { id } => json!(layers::merge_down(doc, id)?),
+        Command::MergeVisible => json!(layers::merge_visible(doc)?),
+        Command::Flatten { matte } => json!(layers::flatten(doc, matte)?),
+        Command::StampVisible => json!(layers::stamp_visible(doc)?),
+        Command::LayerVia { id, cut } => json!(layers::layer_via(doc, id, cut)?),
+        Command::ApplyFilter { id, target, filter } => {
+            json!(apply::apply_filter(doc, id, target, &filter)?)
+        }
+        Command::ApplyAdjustment {
+            id,
+            target,
+            adjustment,
+        } => json!(apply::apply_adjustment(doc, id, target, &adjustment)?),
+        Command::Fill {
+            id,
+            target,
+            options,
+            ..
+        } => {
+            let src = fill_source.ok_or(EngineError::Noop("missing fill source"))?;
+            json!(fill::fill(doc, id, target, &src, options)?)
+        }
+        Command::Clear {
+            id,
+            target,
+            background,
+        } => json!(fill::clear(doc, id, target, background)?),
+        Command::StrokeSelection {
+            id,
+            width,
+            color,
+            location,
+            options,
+        } => json!(fill::stroke_selection(
+            doc, id, width, color, location, options
+        )?),
+        Command::BucketFill {
+            id,
+            x,
+            y,
+            tolerance,
+            contiguous,
+            anti_alias,
+            sample_merged,
+            options,
+            ..
+        } => {
+            let src = fill_source.ok_or(EngineError::Noop("missing fill source"))?;
+            let o = fill::BucketOptions {
+                tolerance,
+                contiguous,
+                anti_alias,
+                sample_merged,
+                fill: options,
+            };
+            json!(fill::bucket_fill(doc, id, x, y, &src, o)?)
+        }
+        Command::Gradient {
+            id,
+            target,
+            gradient,
+            options,
+        } => json!(fill::gradient(doc, id, target, &gradient, options)?),
+        Command::StrokeBegin { layer, params } => {
+            let s = brush::Stroke::begin(doc, layer, params)?;
+            st.session = Some(Session::Stroke(s));
+            Value::Null
+        }
+        Command::StrokeAdd { points } => {
+            if points.len() > 10_000 {
+                return Err(EngineError::InvalidParameter(
+                    "too many points in one batch".into(),
+                ));
+            }
+            let Some(Session::Stroke(s)) = st.session.as_mut() else {
+                return Err(EngineError::Noop("no active stroke"));
+            };
+            json!(s.add_points(&mut st.doc, &points)?)
+        }
+        Command::StrokeEnd => match st.session.take() {
+            Some(Session::Stroke(s)) => json!(s.end(&mut st.doc)?),
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no active stroke"));
+            }
+        },
+        Command::StrokeCancel => match st.session.take() {
+            Some(Session::Stroke(s)) => {
+                s.cancel(&mut st.doc);
+                Value::Null
+            }
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no active stroke"));
+            }
+        },
+        Command::Select {
+            shape,
+            mode,
+            anti_alias,
+            feather,
+        } => {
+            select::select_shape(doc, &shape, mode, anti_alias, feather)?;
+            Value::Null
+        }
+        Command::SelectAll => {
+            select::select_all(doc)?;
+            Value::Null
+        }
+        Command::Deselect => {
+            select::deselect(doc)?;
+            Value::Null
+        }
+        Command::Reselect => {
+            select::reselect(doc)?;
+            Value::Null
+        }
+        Command::InvertSelection => {
+            select::invert(doc)?;
+            Value::Null
+        }
+        Command::ModifySelection { op } => {
+            select::modify(doc, op)?;
+            Value::Null
+        }
+        Command::MagicWand {
+            layer,
+            x,
+            y,
+            tolerance,
+            contiguous,
+            anti_alias,
+            sample_merged,
+            mode,
+        } => {
+            let o = engine_selection::wand::WandOptions {
+                tolerance,
+                contiguous,
+                anti_alias,
+            };
+            select::magic_wand_select(doc, layer, x, y, o, sample_merged, mode)?;
+            Value::Null
+        }
+        Command::ColorRange {
+            color,
+            fuzziness,
+            mode,
+        } => {
+            select::color_range_select(doc, color, fuzziness, mode)?;
+            Value::Null
+        }
+        Command::LoadSelection {
+            id,
+            from_mask,
+            mode,
+        } => {
+            layers::selection_from_layer(doc, id, from_mask, mode)?;
+            Value::Null
+        }
+        Command::TransformSelection { matrix } => {
+            transform::transform_selection(doc, &to_h(&matrix))?;
+            Value::Null
+        }
+        Command::Transform {
+            ids,
+            matrix,
+            filter,
+        } => {
+            transform::transform(doc, &ids, &to_h(&matrix), filter)?;
+            Value::Null
+        }
+        Command::Move { ids, dx, dy } => {
+            transform::move_layers(doc, &ids, dx, dy)?;
+            Value::Null
+        }
+        Command::FlipLayers { ids, horizontal } => {
+            canvas::flip_layers(doc, &ids, horizontal)?;
+            Value::Null
+        }
+        Command::Crop {
+            rect,
+            delete_cropped,
+        } => {
+            canvas::crop(doc, rect, delete_cropped)?;
+            Value::Null
+        }
+        Command::CropRotated {
+            cx,
+            cy,
+            width,
+            height,
+            angle,
+            filter,
+            delete_cropped,
+        } => {
+            canvas::crop_rotated(
+                doc,
+                Point::new(cx, cy),
+                width,
+                height,
+                angle,
+                filter,
+                delete_cropped,
+            )?;
+            Value::Null
+        }
+        Command::Straighten { angle, filter } => {
+            canvas::straighten(doc, angle, filter)?;
+            Value::Null
+        }
+        Command::CanvasSize {
+            width,
+            height,
+            anchor,
+            extension,
+        } => {
+            canvas::resize_canvas(doc, width, height, anchor, extension)?;
+            Value::Null
+        }
+        Command::ImageSize {
+            width,
+            height,
+            filter,
+            dpi,
+        } => {
+            if width == doc.width() && height == doc.height() {
+                if let Some(d) = dpi {
+                    doc.transact("Resolution", |dd| dd.set_dpi(d))?;
+                }
+            } else {
+                doc.transact("Image Size", |d| {
+                    canvas::resize_image(d, width, height, filter)?;
+                    if let Some(x) = dpi {
+                        d.set_dpi(x)?;
+                    }
+                    Ok(())
+                })?;
+            }
+            Value::Null
+        }
+        Command::RotateCanvas { rotation, filter } => {
+            canvas::rotate_canvas(doc, rotation, filter)?;
+            Value::Null
+        }
+        Command::FlipCanvas { horizontal } => {
+            canvas::flip_canvas(doc, horizontal)?;
+            Value::Null
+        }
+        Command::RevealAll => {
+            canvas::reveal_all(doc)?;
+            Value::Null
+        }
+        Command::AddText {
+            text,
+            style,
+            origin,
+            box_width,
+            above,
+        } => {
+            let above = above.or(doc.active_layer);
+            json!(vector::add_text_layer(
+                doc, &text, style, origin, box_width, above
+            )?)
+        }
+        Command::EditText {
+            id,
+            text,
+            style,
+            origin,
+            box_width,
+        } => {
+            vector::edit_text(doc, id, text.as_deref(), style, origin, box_width)?;
+            Value::Null
+        }
+        Command::AddShape {
+            name,
+            shape,
+            fill,
+            stroke,
+            above,
+        } => {
+            let path = engine_vector::shape_path(&shape)?;
+            let above = above.or(doc.active_layer);
+            json!(vector::add_shape_layer(
+                doc,
+                name.as_deref().unwrap_or("Shape"),
+                path,
+                fill,
+                stroke,
+                above
+            )?)
+        }
+        Command::AddPath {
+            name,
+            path,
+            fill,
+            stroke,
+            above,
+        } => {
+            let above = above.or(doc.active_layer);
+            json!(vector::add_shape_layer(
+                doc,
+                name.as_deref().unwrap_or("Path"),
+                path,
+                fill,
+                stroke,
+                above
+            )?)
+        }
+        Command::EditShape {
+            id,
+            path,
+            fill,
+            stroke,
+        } => {
+            vector::edit_shape(doc, id, path, fill, stroke)?;
+            Value::Null
+        }
+        Command::PathToSelection { path, mode } => {
+            engine_vector::validate_path(&path)?;
+            let canvas = doc.canvas_rect();
+            let skia = engine_vector::to_skia(&path).ok_or(EngineError::Noop("empty path"))?;
+            let mask = engine_selection::rasterize_path(
+                &skia,
+                engine_selection::PathFillRule::Winding,
+                true,
+                canvas,
+            );
+            let current = doc.selection().mask.clone();
+            let combined = engine_selection::combine(current.as_ref(), mask, mode);
+            doc.transact("Make Selection", |d| {
+                d.set_selection(engine_document::Selection {
+                    mask: Some(combined),
+                })
+            })?;
+            Value::Null
+        }
+        Command::ConvertToSmartObject { id } => {
+            vector::convert_to_smart_object(doc, id)?;
+            Value::Null
+        }
+        Command::SetSmartFilters { id, filters } => {
+            vector::set_smart_filters(doc, id, filters)?;
+            Value::Null
+        }
+        Command::Patch { id, dx, dy } => {
+            retouch::patch(doc, id, dx, dy)?;
+            Value::Null
+        }
+        Command::Repair { id } => {
+            retouch::inpaint_diffuse(doc, id)?;
+            Value::Null
+        }
+        Command::LiquifyBegin { layer } => {
+            let s = liquify::LiquifySession::begin(doc, layer)?;
+            doc.begin("Liquify");
+            st.session = Some(Session::Liquify(s));
+            Value::Null
+        }
+        Command::LiquifyDab { tool, x, y, brush } => {
+            let Some(Session::Liquify(s)) = st.session.as_mut() else {
+                return Err(EngineError::Noop("no liquify session"));
+            };
+            let r = s.dab(tool, x, y, brush)?;
+            s.write(&mut st.doc, r, engine_filters::resample::Filter::Bilinear)?;
+            json!(r)
+        }
+        Command::LiquifyEndStroke => {
+            if let Some(Session::Liquify(s)) = st.session.as_mut() {
+                s.end_stroke();
+            }
+            Value::Null
+        }
+        Command::LiquifyReset => {
+            let Some(Session::Liquify(s)) = st.session.as_mut() else {
+                return Err(EngineError::Noop("no liquify session"));
+            };
+            s.reset();
+            let r = s.region();
+            s.write(&mut st.doc, r, engine_filters::resample::Filter::Bilinear)?;
+            Value::Null
+        }
+        Command::LiquifyCommit => match st.session.take() {
+            Some(Session::Liquify(s)) => {
+                let r = s.region();
+                if let Err(e) = s.write(&mut st.doc, r, engine_filters::resample::Filter::Bicubic) {
+                    st.doc.rollback();
+                    return Err(e);
+                }
+                st.doc.commit();
+                Value::Null
+            }
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no liquify session"));
+            }
+        },
+        Command::LiquifyCancel => match st.session.take() {
+            Some(Session::Liquify(_)) => {
+                st.doc.rollback();
+                Value::Null
+            }
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no liquify session"));
+            }
+        },
+        Command::MeshWarp {
+            id,
+            src,
+            cols,
+            rows,
+            points,
+            filter,
+        } => {
+            let pts: Vec<Point> = points.iter().map(|p| Point::new(p[0], p[1])).collect();
+            liquify::mesh_warp(doc, id, src, cols, rows, &pts, filter)?;
+            Value::Null
+        }
+        Command::Displace {
+            id,
+            map,
+            scale_x,
+            scale_y,
+            filter,
+        } => {
+            liquify::displace(doc, id, map, scale_x, scale_y, filter)?;
+            Value::Null
+        }
+    };
+    Ok(v)
+}

@@ -1,0 +1,31 @@
+[package]
+name = "engine-wasm"
+description = "WebAssembly bindings for the RasterVeil engine: typed command dispatcher, rendering, import/export and project I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-core.workspace = true
+engine-color.workspace = true
+engine-filters.workspace = true
+engine-document.workspace = true
+engine-render.workspace = true
+engine-selection.workspace = true
+engine-tools.workspace = true
+engine-vector.workspace = true
+engine-text.workspace = true
+engine-codecs.workspace = true
+engine-project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustc-hash.workspace = true
+wasm-bindgen = "=0.2.130"
+
+[lints]
+workspace = true
