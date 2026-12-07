@@ -351,37 +351,37 @@ impl Document {
     }
 
     fn touch_layer(&mut self, id: LayerId) {
-        if let Some(tx) = &mut self.tx {
-            if tx.touched.insert(id) {
-                tx.layers_before.push((id, self.layers.get(&id).cloned()));
-            }
+        if let Some(tx) = &mut self.tx
+            && tx.touched.insert(id)
+        {
+            tx.layers_before.push((id, self.layers.get(&id).cloned()));
         }
     }
 
     fn touch_root(&mut self) {
         self.structure_revision += 1;
-        if let Some(tx) = &mut self.tx {
-            if tx.root_before.is_none() {
-                tx.root_before = Some(self.root.clone());
-            }
+        if let Some(tx) = &mut self.tx
+            && tx.root_before.is_none()
+        {
+            tx.root_before = Some(self.root.clone());
         }
     }
 
     fn touch_selection(&mut self) {
         self.selection_revision += 1;
-        if let Some(tx) = &mut self.tx {
-            if tx.selection_before.is_none() {
-                tx.selection_before = Some(self.selection.clone());
-            }
+        if let Some(tx) = &mut self.tx
+            && tx.selection_before.is_none()
+        {
+            tx.selection_before = Some(self.selection.clone());
         }
     }
 
     fn touch_canvas(&mut self) {
         let props = self.canvas_props();
-        if let Some(tx) = &mut self.tx {
-            if tx.canvas_before.is_none() {
-                tx.canvas_before = Some(props);
-            }
+        if let Some(tx) = &mut self.tx
+            && tx.canvas_before.is_none()
+        {
+            tx.canvas_before = Some(props);
         }
     }
 
@@ -470,10 +470,10 @@ impl Document {
                 "duplicate layer id {id}"
             )));
         }
-        if let Some(p) = parent {
-            if !self.layers.get(&p).is_some_and(|l| l.is_group()) {
-                return Err(EngineError::UnsupportedLayerKind("parent is not a group"));
-            }
+        if let Some(p) = parent
+            && !self.layers.get(&p).is_some_and(|l| l.is_group())
+        {
+            return Err(EngineError::UnsupportedLayerKind("parent is not a group"));
         }
         self.reserve_id(id);
         layer.revision = self.next_revision();

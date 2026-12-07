@@ -14,6 +14,7 @@ pub mod filter;
 pub mod freq;
 pub mod generate;
 pub mod morph;
+pub mod resample;
 pub mod stylize;
 
 pub use adjust::{Adjustment, PreparedAdjustment};

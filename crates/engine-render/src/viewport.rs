@@ -217,7 +217,7 @@ pub fn render_view(
                 }
                 r
             };
-            let checker = if ((sx / cs) + (sy / cs)) % 2 == 0 {
+            let checker = if ((sx / cs) + (sy / cs)).is_multiple_of(2) {
                 cl
             } else {
                 cd

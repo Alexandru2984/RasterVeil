@@ -12,7 +12,7 @@ pub mod layer;
 pub mod selection;
 
 pub use dirty::DirtyRegion;
-pub use document::{DocMetadata, Document, Guide};
+pub use document::{DocMetadata, Document, Guide, validate_dimensions};
 pub use effects::LayerEffect;
 pub use layer::{FillContent, Layer, LayerKind, LayerMask, Locks, RasterContent};
 pub use selection::Selection;

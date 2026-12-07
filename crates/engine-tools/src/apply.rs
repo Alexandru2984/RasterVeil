@@ -1,0 +1,366 @@
+//! Destructive application of filters, adjustments and generated content to
+//! a layer's pixels or mask, respecting selection and locks.
+//!
+//! Work is done in chunks of [`CHUNK`]² document pixels. Each chunk reads
+//! its input (chunk + halo) from an immutable copy-on-write snapshot of the
+//! layer taken before the operation starts, so results are independent of
+//! chunk order and identical to processing the whole region at once.
+
+use crate::region::{Target, finish, selection_values};
+use engine_core::buffer::{ImageBuf, MaskBuf};
+use engine_core::error::{EngineError, EngineResult};
+use engine_core::geom::IRect;
+use engine_core::ids::LayerId;
+use engine_core::mask::MaskGrid;
+use engine_document::Document;
+use engine_document::layer::{LayerKind, Locks, RasterContent};
+use engine_filters::{Adjustment, Filter, Halo, PreparedAdjustment};
+
+pub const CHUNK: i32 = 1024;
+
+/// Source the operation reads from (snapshot taken before modification).
+#[derive(Clone)]
+pub enum PlaneSnapshot {
+    Pixels(RasterContent),
+    Mask { grid: MaskGrid, offset: (i32, i32) },
+}
+
+impl PlaneSnapshot {
+    pub fn take(
+        doc: &Document,
+        id: LayerId,
+        target: Target,
+    ) -> EngineResult<(PlaneSnapshot, Locks)> {
+        let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
+        match target {
+            Target::Pixels => {
+                if l.locks.pixels_locked() {
+                    return Err(EngineError::LayerLocked);
+                }
+                match &l.kind {
+                    LayerKind::Raster(r) => Ok((PlaneSnapshot::Pixels(r.clone()), l.locks)),
+                    LayerKind::Text(_) | LayerKind::Shape(_) | LayerKind::SmartObject(_) => {
+                        Err(EngineError::UnsupportedLayerKind(
+                            "rasterize this layer before editing its pixels",
+                        ))
+                    }
+                    _ => Err(EngineError::UnsupportedLayerKind("layer has no pixels")),
+                }
+            }
+            Target::Mask => {
+                let m = l
+                    .mask
+                    .as_ref()
+                    .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
+                Ok((
+                    PlaneSnapshot::Mask {
+                        grid: m.grid.clone(),
+                        offset: m.offset,
+                    },
+                    Locks::default(),
+                ))
+            }
+        }
+    }
+
+    /// Reads `rect` as premultiplied RGBA (masks as opaque gray).
+    pub fn read(&self, rect: IRect) -> EngineResult<ImageBuf> {
+        let mut b = ImageBuf::new(rect)?;
+        match self {
+            PlaneSnapshot::Pixels(r) => r.pixels.read_into(&mut b, r.offset),
+            PlaneSnapshot::Mask { grid, offset } => {
+                let mut m = MaskBuf::new(rect, 0.0)?;
+                grid.read_into(&mut m, *offset);
+                for (p, v) in b.data.chunks_exact_mut(4).zip(m.data.iter()) {
+                    p.copy_from_slice(&[*v, *v, *v, 1.0]);
+                }
+            }
+        }
+        Ok(b)
+    }
+
+    /// Document-space bounds of existing content (masks: the canvas when
+    /// the default value is non-zero).
+    pub fn content_bounds(&self, canvas: IRect) -> IRect {
+        match self {
+            PlaneSnapshot::Pixels(r) => r.pixels.content_bounds().translate(r.offset.0, r.offset.1),
+            PlaneSnapshot::Mask { .. } => canvas,
+        }
+    }
+}
+
+/// Writes a processed chunk back into the layer plane.
+fn write_plane(
+    doc: &mut Document,
+    id: LayerId,
+    target: Target,
+    buf: &ImageBuf,
+) -> EngineResult<()> {
+    let rect = buf.rect;
+    let l = doc.layer_mut(id)?;
+    match target {
+        Target::Pixels => {
+            let r = l
+                .raster_mut()
+                .ok_or(EngineError::UnsupportedLayerKind("layer has no pixels"))?;
+            let off = r.offset;
+            r.pixels.write_from(buf, rect, off);
+        }
+        Target::Mask => {
+            let m = l
+                .mask
+                .as_mut()
+                .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
+            // Gray value (un-premultiplied luminance of the result).
+            let data = buf
+                .data
+                .chunks_exact(4)
+                .map(|p| {
+                    if p[3] > 0.0 {
+                        (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / p[3]
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let off = m.offset;
+            m.grid.write_from(&MaskBuf { rect, data }, rect, off);
+        }
+    }
+    doc.mark_dirty(rect);
+    Ok(())
+}
+
+/// Runs `op(input, out_rect) -> output` over `region` chunk-by-chunk inside
+/// an already-open transaction.
+pub fn process_region(
+    doc: &mut Document,
+    id: LayerId,
+    target: Target,
+    region: IRect,
+    halo: Halo,
+    use_selection: bool,
+    op: &dyn Fn(&ImageBuf, IRect) -> EngineResult<ImageBuf>,
+) -> EngineResult<IRect> {
+    let (snap, locks) = PlaneSnapshot::take(doc, id, target)?;
+    let region = region.intersect(&doc.canvas_rect());
+    if region.is_empty() {
+        return Ok(region);
+    }
+    let chunks: Vec<IRect> = match halo {
+        Halo::Global => vec![region],
+        Halo::Pixels(_) => {
+            let mut v = Vec::new();
+            let mut y = region.y;
+            while y < region.bottom() {
+                let mut x = region.x;
+                while x < region.right() {
+                    v.push(IRect::new(
+                        x,
+                        y,
+                        CHUNK.min(region.right() - x),
+                        CHUNK.min(region.bottom() - y),
+                    ));
+                    x += CHUNK;
+                }
+                y += CHUNK;
+            }
+            v
+        }
+    };
+    for chunk in chunks {
+        let input = match halo {
+            Halo::Global => snap.read(region)?,
+            Halo::Pixels(h) => snap.read(chunk.inflate(h.max(0)))?,
+        };
+        let orig = if input.rect == chunk {
+            input.clone()
+        } else {
+            input.crop(chunk)?
+        };
+        let mut out = op(&input, chunk)?;
+        if out.rect != chunk {
+            return Err(EngineError::InvalidParameter(
+                "operation returned wrong region".into(),
+            ));
+        }
+        let sel = if use_selection {
+            selection_values(doc.selection(), chunk)?
+        } else {
+            None
+        };
+        finish(
+            &orig,
+            &mut out,
+            sel.as_deref(),
+            if target == Target::Pixels {
+                locks
+            } else {
+                Locks::default()
+            },
+        );
+        write_plane(doc, id, target, &out)?;
+    }
+    Ok(region)
+}
+
+/// Region a filter/adjustment should cover by default.
+pub fn default_region(doc: &Document, id: LayerId, target: Target) -> EngineResult<IRect> {
+    let canvas = doc.canvas_rect();
+    let (snap, _) = PlaneSnapshot::take(doc, id, target)?;
+    let content = snap.content_bounds(canvas).intersect(&canvas);
+    Ok(if doc.selection().is_active() {
+        doc.selection().bounds(canvas).intersect(&content)
+    } else {
+        content
+    })
+}
+
+/// Applies a filter as one undo step.
+pub fn apply_filter(
+    doc: &mut Document,
+    id: LayerId,
+    target: Target,
+    filter: &Filter,
+) -> EngineResult<IRect> {
+    filter.validate()?;
+    let region = default_region(doc, id, target)?;
+    let halo = filter.halo();
+    doc.transact(filter.name(), |d| {
+        process_region(d, id, target, region, halo, true, &|input, out| {
+            filter.apply(input, out)
+        })
+    })
+}
+
+/// Applies an adjustment destructively (Image ▸ Adjustments) as one undo step.
+pub fn apply_adjustment(
+    doc: &mut Document,
+    id: LayerId,
+    target: Target,
+    adj: &Adjustment,
+) -> EngineResult<IRect> {
+    adj.validate().map_err(EngineError::InvalidParameter)?;
+    let prepared = PreparedAdjustment::new(adj);
+    let region = default_region(doc, id, target)?;
+    doc.transact(adj.kind_name(), |d| {
+        process_region(
+            d,
+            id,
+            target,
+            region,
+            Halo::Pixels(0),
+            true,
+            &|input, out| {
+                let mut b = if input.rect == out {
+                    input.clone()
+                } else {
+                    input.crop(out)?
+                };
+                prepared.apply(&mut b);
+                Ok(b)
+            },
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_core::pixel::BitDepth;
+    use engine_document::Selection;
+
+    fn doc_with_content(w: i32, h: i32) -> (Document, LayerId) {
+        let mut doc = Document::new("t", w as u32, h as u32, BitDepth::F32).expect("doc");
+        let id = doc
+            .transact("l", |d| {
+                let id = d.new_raster_layer("L", None)?;
+                let r = IRect::new(0, 0, w, h);
+                let mut b = ImageBuf::new(r)?;
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = ((x * 13 + y * 7) % 31) as f32 / 30.0;
+                        b.set(x, y, [v, 1.0 - v, 0.5, 1.0]);
+                    }
+                }
+                let l = d.layer_mut(id)?;
+                l.raster_mut()
+                    .expect("raster")
+                    .pixels
+                    .write_from(&b, r, (0, 0));
+                Ok(id)
+            })
+            .expect("layer");
+        (doc, id)
+    }
+
+    #[test]
+    fn chunked_filter_matches_single_pass() {
+        let (mut doc, id) = doc_with_content(2300, 1100);
+        let snap = doc
+            .layer(id)
+            .and_then(|l| l.raster())
+            .cloned()
+            .expect("raster");
+        let f = Filter::GaussianBlur { radius: 4.0 };
+        apply_filter(&mut doc, id, Target::Pixels, &f).expect("apply");
+        let full = IRect::new(0, 0, 2300, 1100);
+        let mut input = ImageBuf::new(full.inflate(30)).expect("alloc");
+        snap.pixels.read_into(&mut input, (0, 0));
+        let reference = f.apply(&input, full).expect("ref");
+        let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
+        for (x, y) in [
+            (1023, 500),
+            (1024, 500),
+            (1025, 1023),
+            (2047, 1024),
+            (5, 5),
+            (2299, 1099),
+        ] {
+            let got = r.pixels.pixel(x, y);
+            let want = reference.get(x, y);
+            assert!((got.r * got.a - want[0]).abs() < 1e-4, "({x},{y})");
+        }
+        assert_eq!(doc.history().len(), 2);
+        doc.undo();
+        let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
+        assert!(r.pixels.shares_all_tiles(&snap.pixels));
+    }
+
+    #[test]
+    fn selection_limits_adjustment() {
+        let (mut doc, id) = doc_with_content(64, 64);
+        doc.transact("sel", |d| {
+            let mut m = MaskGrid::new(0);
+            m.fill_rect(IRect::new(0, 0, 32, 64), 255);
+            d.set_selection(Selection { mask: Some(m) })
+        })
+        .expect("sel");
+        let before = doc
+            .layer(id)
+            .and_then(|l| l.raster())
+            .map(|r| r.pixels.pixel(40, 10))
+            .expect("px");
+        apply_adjustment(&mut doc, id, Target::Pixels, &Adjustment::Invert).expect("invert");
+        let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
+        assert_eq!(r.pixels.pixel(40, 10), before);
+        assert!((r.pixels.pixel(10, 10).b - 0.5).abs() < 1e-5);
+        assert!((r.pixels.pixel(0, 0).r - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn locked_layer_is_rejected() {
+        let (mut doc, id) = doc_with_content(16, 16);
+        doc.transact("lock", |d| {
+            d.layer_mut(id)?.locks.all = true;
+            Ok(())
+        })
+        .expect("lock");
+        let n = doc.history().len();
+        assert!(matches!(
+            apply_adjustment(&mut doc, id, Target::Pixels, &Adjustment::Invert),
+            Err(EngineError::LayerLocked)
+        ));
+        assert_eq!(doc.history().len(), n);
+    }
+}

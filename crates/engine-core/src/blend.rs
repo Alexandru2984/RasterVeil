@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn dissolve_is_deterministic_and_binary() {
-        let src = vec![0.5f32, 0.25, 0.0, 0.5].repeat(64);
+        let src = [0.5f32, 0.25, 0.0, 0.5].repeat(64);
         let mut d1 = vec![0.0f32; 256];
         let mut d2 = vec![0.0f32; 256];
         composite_row(BlendMode::Dissolve, &mut d1, &src, 1.0, None, 0, 0, 9);

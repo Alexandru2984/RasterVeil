@@ -16,10 +16,10 @@ impl DirtyRegion {
         if self.full || r.is_empty() {
             return;
         }
-        if let Some(last) = self.rects.last_mut() {
-            if last.contains_rect(&r) {
-                return;
-            }
+        if let Some(last) = self.rects.last_mut()
+            && last.contains_rect(&r)
+        {
+            return;
         }
         self.rects.push(r);
         if self.rects.len() > MAX_RECTS {

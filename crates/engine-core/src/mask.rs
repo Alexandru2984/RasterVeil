@@ -184,6 +184,104 @@ impl MaskGrid {
         }
     }
 
+    /// Writes raw 8-bit values for `rect` (row-major, `rect.w` per row),
+    /// combining with existing values through `op(old, new)`.
+    pub fn write_u8(&mut self, rect: IRect, data: &[u8], op: impl Fn(u8, u8) -> u8) {
+        if rect.is_empty() || data.len() < rect.area() as usize {
+            return;
+        }
+        let default = self.default;
+        let rw = rect.w as usize;
+        let mut touched = Vec::new();
+        for c in tiles_in_rect(rect) {
+            let tr = c.rect();
+            let r = tr.intersect(&rect);
+            if r.is_empty() {
+                continue;
+            }
+            if !self.tiles.contains_key(&c) {
+                // Avoid allocating when the result stays uniform default.
+                let mut changes = false;
+                'scan: for y in r.y..r.bottom() {
+                    let so = (y - rect.y) as usize * rw + (r.x - rect.x) as usize;
+                    for v in &data[so..so + r.w as usize] {
+                        if op(default, *v) != default {
+                            changes = true;
+                            break 'scan;
+                        }
+                    }
+                }
+                if !changes {
+                    continue;
+                }
+            }
+            let tile = Arc::make_mut(
+                self.tiles
+                    .entry(c)
+                    .or_insert_with(|| Arc::new(MaskTile::filled(default))),
+            );
+            for y in r.y..r.bottom() {
+                let so = (y - rect.y) as usize * rw + (r.x - rect.x) as usize;
+                let to = (y - tr.y) as usize * TILE_SIZE as usize + (r.x - tr.x) as usize;
+                for i in 0..r.w as usize {
+                    tile.data[to + i] = op(tile.data[to + i], data[so + i]);
+                }
+            }
+            touched.push(c);
+        }
+        for c in touched {
+            if self.tiles.get(&c).is_some_and(|t| t.is_uniform(default)) {
+                self.tiles.remove(&c);
+            }
+        }
+    }
+
+    /// Reads raw 8-bit values for `rect` (row-major).
+    pub fn read_u8(&self, rect: IRect) -> Vec<u8> {
+        let mut out = vec![self.default; rect.area() as usize];
+        let rw = rect.w as usize;
+        for c in tiles_in_rect(rect) {
+            let Some(tile) = self.tiles.get(&c) else {
+                continue;
+            };
+            let tr = c.rect();
+            let r = tr.intersect(&rect);
+            for y in r.y..r.bottom() {
+                let so = (y - tr.y) as usize * TILE_SIZE as usize + (r.x - tr.x) as usize;
+                let o = (y - rect.y) as usize * rw + (r.x - rect.x) as usize;
+                out[o..o + r.w as usize].copy_from_slice(&tile.data[so..so + r.w as usize]);
+            }
+        }
+        out
+    }
+
+    /// Combines two masks pixel-wise: `op(self, other)`.
+    pub fn combine(&self, other: &MaskGrid, op: impl Fn(u8, u8) -> u8) -> MaskGrid {
+        let default = op(self.default, other.default);
+        let mut out = MaskGrid::new(default);
+        let mut coords: Vec<TileCoord> = self
+            .tiles
+            .keys()
+            .chain(other.tiles.keys())
+            .copied()
+            .collect();
+        coords.sort_by_key(|c| (c.ty, c.tx));
+        coords.dedup();
+        for c in coords {
+            let r = c.rect();
+            let a = self.read_u8(r);
+            let b = other.read_u8(r);
+            let data: Vec<u8> = a.iter().zip(b.iter()).map(|(x, y)| op(*x, *y)).collect();
+            if data.iter().all(|v| *v == default) {
+                continue;
+            }
+            if let Some(t) = MaskTile::from_vec(data) {
+                out.tiles.insert(c, Arc::new(t));
+            }
+        }
+        out
+    }
+
     /// Sets every pixel inside `rect` to `v`.
     pub fn fill_rect(&mut self, rect: IRect, v: u8) {
         let default = self.default;

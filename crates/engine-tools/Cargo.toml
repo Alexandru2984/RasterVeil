@@ -1,0 +1,24 @@
+[package]
+name = "engine-tools"
+description = "Editing operations for RasterVeil: brush engine, retouching, fills, gradients, transforms, layer operations and filter application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-color.workspace = true
+engine-filters.workspace = true
+engine-document.workspace = true
+engine-render.workspace = true
+engine-selection.workspace = true
+serde.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

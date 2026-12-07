@@ -171,10 +171,10 @@ pub fn layer_content(
         | LayerKind::Text(_)
         | LayerKind::Shape(_)
         | LayerKind::SmartObject(_) => {
-            if let Some(r) = layer.pixel_content() {
-                if r.bounds().intersects(&rect) {
-                    r.pixels.read_into(&mut buf, r.offset);
-                }
+            if let Some(r) = layer.pixel_content()
+                && r.bounds().intersects(&rect)
+            {
+                r.pixels.read_into(&mut buf, r.offset);
             }
         }
         LayerKind::Fill(FillContent::Solid { color }) => render_solid(&mut buf, *color),
@@ -199,7 +199,7 @@ fn scale_by_mask(buf: &mut ImageBuf, factor: f32, mask: Option<&[f32]>) {
     }
 }
 
-fn render_layer(
+pub fn render_layer(
     doc: &Document,
     layer: &Layer,
     backdrop: &mut ImageBuf,

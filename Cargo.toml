@@ -6,6 +6,8 @@ members = [
     "crates/engine-filters",
     "crates/engine-document",
     "crates/engine-render",
+    "crates/engine-selection",
+    "crates/engine-tools",
 ]
 
 [workspace.package]

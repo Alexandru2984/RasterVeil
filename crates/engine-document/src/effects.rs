@@ -140,6 +140,26 @@ impl LayerEffect {
         }
     }
 
+    /// Scales pixel-based sizes (used when resampling the image).
+    pub fn scale(&mut self, k: f32) {
+        if !(k.is_finite() && k > 0.0) {
+            return;
+        }
+        match self {
+            LayerEffect::DropShadow { distance, size, .. }
+            | LayerEffect::InnerShadow { distance, size, .. }
+            | LayerEffect::Satin { distance, size, .. } => {
+                *distance *= k;
+                *size *= k;
+            }
+            LayerEffect::OuterGlow { size, .. }
+            | LayerEffect::InnerGlow { size, .. }
+            | LayerEffect::Stroke { size, .. }
+            | LayerEffect::BevelEmboss { size, .. } => *size *= k,
+            LayerEffect::ColorOverlay { .. } | LayerEffect::GradientOverlay { .. } => {}
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             LayerEffect::DropShadow { .. } => "Drop Shadow",
