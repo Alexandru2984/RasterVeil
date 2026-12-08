@@ -148,8 +148,6 @@ impl HistogramTicket {
 /// An offscreen frame in flight (RGBA8, rows padded to 256 bytes).
 pub struct FrameTicket {
     readback: Readback,
-    /// Kept until the read-back completes (the copy reads from it).
-    _texture: wgpu::Texture,
     width: u32,
     height: u32,
     pub stats: RenderStats,
@@ -358,7 +356,6 @@ impl GpuRenderer {
         self.work.offscreen_frames += 1;
         Ok(FrameTicket {
             readback,
-            _texture: texture,
             width: view.width,
             height: view.height,
             stats,

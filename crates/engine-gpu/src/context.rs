@@ -121,6 +121,11 @@ impl GpuContext {
         } else {
             wgpu::Backends::VULKAN
         };
+        // Debug builds enable object labels (VK_EXT_debug_utils) by default.
+        // Naming objects while other threads create devices crashes inside
+        // the Vulkan stack (seen with lavapipe in parallel tests), so labels
+        // are opt-in natively: WGPU_DEBUG=1. Browsers ignore these flags.
+        desc.flags = desc.flags.difference(wgpu::InstanceFlags::DEBUG).with_env();
         let instance = wgpu::Instance::new(desc);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
