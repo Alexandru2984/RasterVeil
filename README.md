@@ -1,1 +1,144 @@
 # RasterVeil
+
+RasterVeil is a professional, local-first image editor that runs in the browser. Its pixel engine is written in Rust and compiled to WebAssembly. The interface is built with React and TypeScript.
+
+Images never leave the device unless the user signs in and explicitly saves a project to the cloud. The editor uses no generative AI or machine learning: every operation is a classical, deterministic image-processing algorithm.
+
+**Production:** <https://rasterveil.micutu.com>
+
+## Features
+
+### Documents
+- Tiled raster storage: 256 × 256 tiles with copy-on-write.
+- 8-bit, 16-bit and 32-bit float documents.
+- Memory accounting with a configurable budget.
+- Unlimited history within that budget, with transactional, single-step operations.
+
+### Layers
+- Layer types: raster, group, adjustment, fill (solid, gradient), text, vector shape and smart object.
+- Smart filters.
+- 27 blend modes.
+- Opacity and fill.
+- Layer masks, locks and clipping.
+
+### Layer styles
+Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradient overlay, and bevel and emboss.
+
+### Tools (32)
+- **Move and transform:** move, free transform, crop.
+- **Selection:** marquee, lasso, polygonal lasso, magic wand.
+- **Painting:** brush, eraser, clone stamp, gradient, paint bucket, eyedropper.
+- **Retouching:** spot healing, healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
+- **Vector and text:** pen, type, rectangle, ellipse, polygon, line.
+- **Other:** liquify, hand, zoom.
+
+### Adjustments
+Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color balance, white balance, black & white, photo filter, channel mixer, selective color, invert, threshold, posterize, gradient map, shadows/highlights, and 3D LUTs (`.cube`).
+
+All of them are available destructively or as adjustment layers.
+
+### Filters
+- **Blur:** Gaussian, box, motion, spin, zoom, surface, bilateral, median.
+- **Sharpen:** sharpen, unsharp mask, high pass.
+- **Noise and edges:** noise, emboss, find edges, Canny edges.
+- **Stylize:** oil paint, mosaic, halftone, dither, morphology.
+- **Frequency:** FFT low-pass and high-pass.
+- **Distort:** twirl, pinch, wave, polar coordinates, lens correction, displace.
+
+Every filter has a live preview.
+
+### Selection
+- Feather, grow, shrink, border, smooth and color range.
+- Repair fill (diffusion inpainting from the selection border) and stroke.
+
+### Color
+- Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB.
+- ICC profiles are preserved on import and can be embedded on export.
+
+### File formats
+- **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF and OpenEXR.
+- **Open through the browser decoder:** AVIF, HEIF and JPEG XL, where the browser supports them. SVG is rasterized.
+- **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP and GIF.
+- **Native project format:** `.rvl`, a versioned and checksummed container with an embedded thumbnail. See [docs/file-formats/rvl.md](docs/file-formats/rvl.md).
+
+### Persistence
+- Projects are kept in an IndexedDB library, with autosave and crash recovery.
+- Works offline through a service worker.
+
+### Optional account
+- Email verification and password reset, sent through Resend.
+- TOTP two-factor authentication with recovery codes.
+- Device sessions.
+- Cloud projects with version history, conflict detection and quotas.
+- Synced preferences.
+- Account data export and account deletion.
+
+## Repository layout
+
+```text
+crates/engine-*        Rust engine: core (tiles, blend, memory), color, filters, document
+                       (layers, history), render, selection, tools, codecs, project (.rvl),
+                       vector, text, wasm (bindings), bench (criterion benchmarks)
+packages/wasm-bridge   TypeScript types and worker protocol for the engine
+apps/web               React/TypeScript editor (Vite, Tailwind, Radix, Zustand)
+apps/api               Axum API: accounts, sessions, cloud projects, email
+fuzz/                  cargo-fuzz targets for every untrusted-input parser
+infra/                 Dockerfiles, container NGINX, host NGINX templates
+scripts/               WASM build, deploy, rollback, backup, restore, smoke test
+docs/                  architecture, ADRs, formats, security, performance, deployment
+```
+
+## Development
+
+Requirements:
+- Rust (stable), with the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version pinned in `crates/engine-wasm/Cargo.toml`.
+- Node 22 or newer, and pnpm.
+- Optional: `wasm-opt` (binaryen), and Docker for PostgreSQL.
+
+```sh
+pnpm install
+pnpm build:wasm          # or build:wasm:dev for a faster, unoptimized engine
+pnpm dev                 # http://localhost:5173 (the editor works without the API)
+```
+
+To run the API locally (development mode, email written to the log):
+
+```sh
+docker run -d --name rv-dev-db -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5432:5432 postgres:18-alpine
+APP_ENV=development DATABASE_URL=postgres://postgres:dev@127.0.0.1:5432/postgres \
+PUBLIC_APP_URL=http://localhost:5173 STORAGE_DIR=./data/storage EMAIL_TRANSPORT=log \
+EMAIL_FROM=dev@example.com TOTP_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64) \
+cargo run -p rasterveil-api
+```
+
+Vite proxies `/api` to `127.0.0.1:8080`. Set `RV_API_URL` to change the target.
+
+### Tests
+
+```sh
+cargo test --workspace                                   # engine + API unit tests
+RV_TEST_DATABASE_URL=postgres://… cargo test -p rasterveil-api   # API flows against PostgreSQL
+pnpm typecheck && pnpm lint && pnpm test                 # TypeScript checks and unit tests
+pnpm --filter @rasterveil/web test:e2e                   # Playwright (builds and serves the app)
+cargo +nightly fuzz run decode_image                     # fuzzing (see fuzz/README.md)
+cargo bench -p engine-bench                              # benchmarks
+cargo deny check && pnpm audit                           # dependency policy and advisories
+```
+
+Set `RV_E2E_BASE_URL=https://…` to run the browser tests against a deployment.
+
+## Deployment
+
+See [docs/deployment/README.md](docs/deployment/README.md): a Docker Compose stack, a host NGINX virtual host, and scripts for deploy, rollback, backup and restore.
+
+## Documentation
+
+- [Architecture overview](docs/architecture/overview.md) and the other documents in `docs/architecture/`
+- [Architecture decision records](docs/adr/)
+- [Security model](SECURITY.md) and [docs/security/](docs/security/)
+- [Performance and benchmarks](docs/performance/)
+- [Implementation status](IMPLEMENTATION_STATUS.md) and the [final implementation report](docs/FINAL_IMPLEMENTATION_REPORT.md)
+
+## License
+
+Proprietary (`UNLICENSED`). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
