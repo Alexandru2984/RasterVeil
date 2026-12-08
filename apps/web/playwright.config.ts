@@ -1,6 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// End-to-end tests run against the production build served by `vite preview`.
+// End-to-end tests run against the production build served by `vite preview`,
+// or against any deployment when RV_E2E_BASE_URL is set (e.g. the public site).
+const external = process.env.RV_E2E_BASE_URL;
+const baseURL = external ?? "http://127.0.0.1:4173";
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
@@ -10,15 +14,17 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL,
     trace: "retain-on-failure",
     viewport: { width: 1440, height: 900 },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
-  webServer: {
-    command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: external
+    ? undefined
+    : {
+        command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
+        url: "http://127.0.0.1:4173",
+        reuseExistingServer: false,
+        timeout: 60_000,
+      },
 });
