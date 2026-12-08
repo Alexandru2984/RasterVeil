@@ -21,7 +21,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 | 4. Advanced editing | Non-destructive edits on real image data | Adjustment and fill layers, live-preview filters, layer styles, vectors and text; end-to-end filter preview test |
 | 5. Professional | Advanced state preserved through save/load | `.rvl` round-trip tests at 8, 16 and 32-bit with masks and selections, shared-tile storage and forward-compatible placeholders; PSD/OpenRaster import and export; color space conversion with undo |
 | 6. Backend | Auth flows and sync work without interfering with local editing | Six PostgreSQL integration flows: registration, verification, 2FA, reset, sessions, versions, conflicts, quotas, cross-account 404s. Browser cloud round trip |
-| 7. Security and performance | Security tests pass; benchmarks documented | Fuzzing of all seven untrusted-input parsers; dependency audits clean; benchmarks and a 2.1–2.5× compositor optimization |
+| 7. Security and performance | Security tests pass; benchmarks documented | Seven fuzz targets covering every untrusted-input parser; dependency audits clean; benchmarks and a 2.1–2.5× compositor optimization |
 | 8. Deployment | Public hostname passes browser smoke tests | 12-check smoke test and public Playwright suite (headers, CSP, isolation, WebAssembly, service worker) pass. Backup restore validated in isolation |
 
 ## Verification summary (latest runs)
@@ -31,7 +31,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 | Engine unit, property and round-trip tests (`cargo test`, excluding the API) | 171 passed |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
 | Web unit tests (Vitest) | 24 passed |
-| Browser end-to-end (Playwright, Chromium) | 7 editor tests, the cloud round trip, and the deployment checks against the public site passed |
+| Browser end-to-end (Playwright, Chromium) | The 7 editor tests and the deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
 | Lints | `cargo clippy -D warnings`, `cargo fmt --check`, `tsc`, ESLint: clean |
 | Dependencies | `cargo audit`: 0 vulnerabilities (2 accepted "unmaintained" notices). `cargo deny` passes. `pnpm audit`: no vulnerabilities |
 | Fuzzing | 7 targets, 0 crashes; see `docs/security/fuzzing.md` |
