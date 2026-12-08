@@ -52,13 +52,14 @@ Every filter has a live preview.
 - Repair fill (diffusion inpainting from the selection border) and stroke.
 
 ### Color
-- Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB.
+- Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB, with undoable convert and assign (Image ▸ Color Space).
 - ICC profiles are preserved on import and can be embedded on export.
 
 ### File formats
 - **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF and OpenEXR.
+- **Layered interchange:** Photoshop PSD/PSB (open: RGB and grayscale, 8/16/32-bit, groups, masks, blend modes) and OpenRaster (open and export). Layered PSD export at 8 or 16 bits. See [docs/file-formats/psd.md](docs/file-formats/psd.md) and [docs/file-formats/ora.md](docs/file-formats/ora.md).
 - **Open through the browser decoder:** AVIF, HEIF and JPEG XL, where the browser supports them. SVG is rasterized.
-- **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP and GIF.
+- **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP, GIF, layered PSD and OpenRaster.
 - **Native project format:** `.rvl`, a versioned and checksummed container with an embedded thumbnail. See [docs/file-formats/rvl.md](docs/file-formats/rvl.md).
 
 ### Persistence
@@ -78,7 +79,8 @@ Every filter has a live preview.
 ```text
 crates/engine-*        Rust engine: core (tiles, blend, memory), color, filters, document
                        (layers, history), render, selection, tools, codecs, project (.rvl),
-                       vector, text, wasm (bindings), bench (criterion benchmarks)
+                       interchange (PSD, OpenRaster), vector, text, wasm (bindings),
+                       bench (criterion benchmarks)
 packages/wasm-bridge   TypeScript types and worker protocol for the engine
 apps/web               React/TypeScript editor (Vite, Tailwind, Radix, Zustand)
 apps/api               Axum API: accounts, sessions, cloud projects, email

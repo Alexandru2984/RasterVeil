@@ -11,6 +11,7 @@ Full ICC color management (profile parsing, perceptual intents, CMYK, display ma
 - Documents are tagged with a built-in RGB working space: sRGB, Display P3, Adobe RGB, Rec. 2020 or linear sRGB.
 - Pixel values are processed in the encoded space. Light-based operations convert explicitly.
 - Embedded ICC profiles are preserved losslessly, saved in projects, and optionally re-embedded on export, but they are **not** used to convert pixels.
+- Conversions between the built-in spaces use their exact primaries and transfer functions through CIE XYZ (D65), with relative colorimetric clipping. Image ▸ Color Space offers "convert" and "assign".
 
 ## Alternatives
 

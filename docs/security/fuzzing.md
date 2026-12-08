@@ -9,8 +9,14 @@ The targets are described in `fuzz/README.md`. All runs used cargo-fuzz 0.13.2 w
 | `project_structured` | 300 s | 1 285 962 | 2 803 / 7 807 | 456 MB | none |
 | `cube_lut` | 600 s | 23 324 144 | 288 / 1 433 | 344 MB | none |
 | `font_register` | 600 s | 854 421 | 558 / 1 108 | 445 MB | none |
+| `psd_load` | 300 s | 71 413 | 1 886 / 5 608 | 494 MB | none |
+| `psd_load` (`-max_len=65536`) | 300 s | 187 313 | 1 618 / 4 570 | 390 MB | none |
+| `ora_load` | 300 s | 204 356 | 2 472 / 6 985 | 331 MB | none |
 
 ## Observations
+
+### `psd_load` and `ora_load`
+Their seed corpora include files written by RasterVeil, by psd-tools and by Python's `zipfile` (see `fuzz/README.md`). The first `psd_load` run kept the large seeds (up to 1.3 MB), which limited it to about 240 executions per second. A second run with inputs capped at 64 KiB reached 620 per second.
 
 ### `project_load`
 Its coverage is low by design. Random mutations break the header and index CRCs, so almost every input stops at the checksum checks. That validates the checks themselves.
