@@ -116,8 +116,8 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
 export function RightDock() {
   const panels = useUi((s) => s.panels);
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-l border-line bg-panel" aria-label="Panels">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+    <aside className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-line bg-panel" aria-label="Panels">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         {PANELS.filter((p) => panels[p.id]).map((p) => (
           <div key={p.id}>{p.render()}</div>
         ))}

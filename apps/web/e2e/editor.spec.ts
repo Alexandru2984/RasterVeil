@@ -1,0 +1,101 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors.length = 0;
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    // The account API is not part of the static preview server.
+    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text())) errors.push(m.text());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "New…" })).toBeEnabled();
+});
+
+test.afterEach(() => {
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+async function newDocument(page: Page, w = 800, h = 600) {
+  await page.getByRole("button", { name: "New…" }).click();
+  const dlg = page.getByRole("dialog", { name: "New Document" });
+  await dlg.getByLabel("Width", { exact: true }).fill(String(w));
+  await dlg.getByLabel("Width", { exact: true }).press("Tab");
+  await dlg.getByLabel("Height", { exact: true }).fill(String(h));
+  await dlg.getByLabel("Height", { exact: true }).press("Tab");
+  await dlg.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("tab", { name: /Untitled/ })).toBeVisible();
+}
+
+function history(page: Page) {
+  return page.getByRole("list", { name: "History states" });
+}
+
+async function stroke(page: Page, from: [number, number], to: [number, number]) {
+  const box = await page.getByTestId("viewport").boundingBox();
+  if (!box) throw new Error("no viewport");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx + from[0], cy + from[1]);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(cx + from[0] + ((to[0] - from[0]) * i) / 10, cy + from[1] + ((to[1] - from[1]) * i) / 10);
+  await page.mouse.up();
+}
+
+test("creates a document and paints with undo/redo", async ({ page }) => {
+  await newDocument(page);
+  await expect(page.getByRole("tree", { name: "Layers" }).getByText("Background")).toBeVisible();
+  await page.keyboard.press("b");
+  await stroke(page, [-100, -50], [120, 60]);
+  await expect(history(page).getByRole("button", { name: /Brush/ })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(history(page).getByRole("button", { name: "Opened" })).toHaveAttribute("aria-current", "step");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(history(page).getByRole("button", { name: /Brush/ })).toHaveAttribute("aria-current", "step");
+});
+
+test("applies a filter through the live preview dialog", async ({ page }) => {
+  await newDocument(page, 400, 300);
+  await page.keyboard.press("b");
+  await stroke(page, [-60, 0], [60, 0]);
+  await page.getByRole("menuitem", { name: "Filter" }).click();
+  await page.getByRole("menuitem", { name: "Blur" }).click();
+  await page.getByRole("menuitem", { name: "Gaussian Blur…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Gaussian Blur" });
+  await expect(dlg.getByRole("button", { name: "OK" })).toBeEnabled();
+  await dlg.getByRole("button", { name: "OK" }).click();
+  await expect(history(page).getByRole("button", { name: "Gaussian Blur" })).toBeVisible();
+});
+
+test("adds layers and exports a PNG", async ({ page }) => {
+  await newDocument(page, 320, 240);
+  await page.keyboard.press("Control+Shift+n");
+  await expect(page.getByRole("tree", { name: "Layers" }).getByText("Layer 1")).toBeVisible();
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Export As…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Export As" });
+  const download = page.waitForEvent("download");
+  await dlg.getByRole("button", { name: "Export" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.png$/);
+  const path = await file.path();
+  const { readFileSync } = await import("node:fs");
+  const bytes = readFileSync(path);
+  expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(bytes.readUInt32BE(16)).toBe(320);
+  expect(bytes.readUInt32BE(20)).toBe(240);
+});
+
+test("saves to the local library and reopens", async ({ page }) => {
+  await newDocument(page, 200, 100);
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText(/Saved “Untitled”/)).toBeVisible();
+  await page.getByRole("tab", { name: /Untitled/ }).getByRole("button", { name: /Close/ }).click();
+  await expect(page.getByRole("button", { name: "New…" })).toBeVisible();
+  await page.getByRole("button", { name: "Projects" }).click();
+  const dlg = page.getByRole("dialog", { name: "Projects" });
+  await expect(dlg.getByText("200 × 100", { exact: false })).toBeVisible();
+  await dlg.getByRole("button", { name: "Open" }).first().click();
+  await expect(page.getByRole("tab", { name: /Untitled/ })).toBeVisible();
+});

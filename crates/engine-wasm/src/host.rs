@@ -705,7 +705,7 @@ fn run(
         }
         Command::NewLayer { name, above } => {
             let above = above.or(doc.active_layer);
-            let n = name.unwrap_or_else(|| format!("Layer {}", doc.layer_count() + 1));
+            let n = name.unwrap_or_else(|| next_layer_name(doc, "Layer"));
             let id = doc.transact("New Layer", |d| {
                 let id = d.new_raster_layer(&n, above)?;
                 d.active_layer = Some(id);
@@ -715,7 +715,7 @@ fn run(
         }
         Command::NewGroup { name, above } => {
             let above = above.or(doc.active_layer);
-            let n = name.unwrap_or_else(|| "Group".into());
+            let n = name.unwrap_or_else(|| next_layer_name(doc, "Group"));
             let id = doc.transact("New Group", |d| {
                 let id = d.alloc_id();
                 d.insert_above(
@@ -829,7 +829,7 @@ fn run(
             Value::Null
         }
         Command::GroupLayers { ids, name } => {
-            let n = name.unwrap_or_else(|| "Group".into());
+            let n = name.unwrap_or_else(|| next_layer_name(doc, "Group"));
             let gid = doc.transact("Group Layers", |d| {
                 let g = d.group_layers(&ids, &n)?;
                 d.active_layer = Some(g);
@@ -1469,4 +1469,15 @@ fn run(
         }
     };
     Ok(v)
+}
+
+/// Next unused default name such as "Layer 3": one more than the highest
+/// existing "<prefix> <n>" (the background layer does not count).
+fn next_layer_name(doc: &Document, prefix: &str) -> String {
+    let n = doc
+        .layers()
+        .filter_map(|l| l.name.strip_prefix(prefix)?.strip_prefix(' ')?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{prefix} {}", n.saturating_add(1))
 }

@@ -313,7 +313,7 @@ export function Dialog({
           onInteractOutside={(e) => !modal && e.preventDefault()}
           className={cx(
             "fixed z-50 flex max-h-[90vh] flex-col rounded-md border border-line bg-panel text-fg shadow-2xl focus:outline-none",
-            modal ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : "right-[19rem] top-16",
+            modal ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" : "right-[21rem] top-16",
             width,
           )}
         >

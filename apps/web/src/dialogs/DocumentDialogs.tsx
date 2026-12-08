@@ -457,7 +457,8 @@ export function ProjectsDialog() {
     void storageInfo().then(setStorage);
   };
   useEffect(refresh, []);
-  const openDocs = useDocs((s) => Object.values(s.docs).map((d) => d.projectId));
+  const docs = useDocs((s) => s.docs);
+  const openDocs = Object.values(docs).map((d) => d.projectId);
   return (
     <Dialog open onClose={close} title="Projects" width="w-[44rem]" footer={<Button onClick={close}>Close</Button>}>
       <div className="mb-3 flex items-center justify-between text-[11px] text-muted">

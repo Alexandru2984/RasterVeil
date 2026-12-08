@@ -91,7 +91,7 @@ export function ColorPicker({ value, onChange, alpha = false }: { value: Rgba; o
       >
         <span className="pointer-events-none absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-white shadow-[0_0_0_1px_#000]" style={{ left: `${(hsv.h / 360) * 100}%` }} />
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <span className="checker h-6 w-8 shrink-0 overflow-hidden rounded-sm border border-line">
           <span className="block h-full w-full" style={{ background: toCss(value) }} />
         </span>
@@ -122,7 +122,7 @@ export function ColorPicker({ value, onChange, alpha = false }: { value: Rgba; o
             {ch}
             <NumberInput
               ariaLabel={ch}
-              className="w-11"
+              className="w-10"
               value={rgb[i] ?? 0}
               min={0}
               max={255}

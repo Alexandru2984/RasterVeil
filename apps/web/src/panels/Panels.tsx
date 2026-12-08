@@ -19,7 +19,13 @@ export function HistoryPanel() {
   const listRef = useRef<HTMLOListElement>(null);
   const h = d?.info.history;
   useEffect(() => {
-    listRef.current?.querySelector("[aria-current=step]")?.scrollIntoView({ block: "nearest" });
+    // Scroll inside the list only (scrollIntoView would also scroll the dock).
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>("[aria-current=step]");
+    if (!list || !item) return;
+    const top = item.offsetTop - list.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + item.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + item.offsetHeight - list.clientHeight;
   }, [h?.cursor, h?.labels.length]);
   return (
     <Section title="History">
