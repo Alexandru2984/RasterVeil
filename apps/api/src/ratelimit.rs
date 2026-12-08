@@ -63,11 +63,16 @@ impl Default for Limits {
 
 impl Limits {
     fn limiter(&self, bucket: Bucket) -> Option<&Keyed> {
-        self.inner.iter().find(|(b, _)| std::mem::discriminant(b) == std::mem::discriminant(&bucket)).map(|(_, l)| l)
+        self.inner
+            .iter()
+            .find(|(b, _)| std::mem::discriminant(b) == std::mem::discriminant(&bucket))
+            .map(|(_, l)| l)
     }
 
     pub fn check(&self, bucket: Bucket, key: &str) -> AppResult<()> {
-        let Some(l) = self.limiter(bucket) else { return Ok(()) };
+        let Some(l) = self.limiter(bucket) else {
+            return Ok(());
+        };
         match l.check_key(&key.to_owned()) {
             Ok(()) => Ok(()),
             Err(not_until) => {
@@ -99,6 +104,7 @@ mod tests {
         let err = l.check(Bucket::Register, "1.2.3.4").expect_err("limited");
         assert_eq!(err.code, "rate_limited");
         assert!(err.retry_after.unwrap_or(0) >= 1);
-        l.check(Bucket::Register, "5.6.7.8").expect("other key unaffected");
+        l.check(Bucket::Register, "5.6.7.8")
+            .expect("other key unaffected");
     }
 }

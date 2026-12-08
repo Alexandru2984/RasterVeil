@@ -42,7 +42,9 @@ pub struct User {
 // Never print password hashes or security stamps.
 impl fmt::Debug for User {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("User").field("id", &self.id).finish_non_exhaustive()
+        f.debug_struct("User")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -63,11 +65,21 @@ pub const USER_COLUMNS: &str = "u.id, u.email, u.display_name, u.password_hash, 
      EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL) AS totp_enabled";
 
 pub async fn user_by_id(db: &PgPool, id: Uuid) -> sqlx::Result<Option<User>> {
-    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users u WHERE u.id = $1"))).bind(id).fetch_optional(db).await
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(format!(
+        "SELECT {USER_COLUMNS} FROM users u WHERE u.id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn user_by_email(db: &PgPool, normalized: &str) -> sqlx::Result<Option<User>> {
-    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users u WHERE u.email_normalized = $1"))).bind(normalized).fetch_optional(db).await
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(format!(
+        "SELECT {USER_COLUMNS} FROM users u WHERE u.email_normalized = $1"
+    )))
+    .bind(normalized)
+    .fetch_optional(db)
+    .await
 }
 
 /// Email identity: trimmed and lowercased. Addresses are otherwise kept as
@@ -81,10 +93,24 @@ pub fn validate_email(email: &str) -> AppResult<String> {
     let valid = e.len() <= 254
         && e.chars().all(|c| !c.is_whitespace() && !c.is_control())
         && match e.rsplit_once('@') {
-            Some((local, domain)) => !local.is_empty() && local.len() <= 64 && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !domain.contains(".."),
+            Some((local, domain)) => {
+                !local.is_empty()
+                    && local.len() <= 64
+                    && domain.contains('.')
+                    && !domain.starts_with('.')
+                    && !domain.ends_with('.')
+                    && !domain.contains("..")
+            }
             None => false,
         };
-    if valid { Ok(e.to_owned()) } else { Err(AppError::bad_request("invalid_email", "Enter a valid email address.")) }
+    if valid {
+        Ok(e.to_owned())
+    } else {
+        Err(AppError::bad_request(
+            "invalid_email",
+            "Enter a valid email address.",
+        ))
+    }
 }
 
 pub struct Credentials {
@@ -120,12 +146,21 @@ impl AuthnBackend for Backend {
     async fn authenticate(&self, creds: Credentials) -> Result<Option<User>, BackendError> {
         let user = user_by_email(&self.db, &normalize_email(&creds.email)).await?;
         // Always run one Argon2 verification so timing does not reveal accounts.
-        let ok = self.passwords.verify(&creds.password, user.as_ref().map(|u| u.password_hash.as_str())).await.map_err(|e| BackendError::Other(e.message))?;
+        let ok = self
+            .passwords
+            .verify(
+                &creds.password,
+                user.as_ref().map(|u| u.password_hash.as_str()),
+            )
+            .await
+            .map_err(|e| BackendError::Other(e.message))?;
         Ok(user.filter(|u| ok && u.status == "active"))
     }
 
     async fn get_user(&self, id: &UserId<Self>) -> Result<Option<User>, BackendError> {
-        Ok(user_by_id(&self.db, *id).await?.filter(|u| u.status == "active"))
+        Ok(user_by_id(&self.db, *id)
+            .await?
+            .filter(|u| u.status == "active"))
     }
 }
 
@@ -139,46 +174,90 @@ struct Pending {
 
 pub async fn set_pending_2fa(session: &Session, user_id: Uuid) -> AppResult<()> {
     let expires = (OffsetDateTime::now_utc() + PENDING_TTL).unix_timestamp();
-    session.insert(PENDING_KEY, Pending { user_id, expires }).await?;
+    session
+        .insert(PENDING_KEY, Pending { user_id, expires })
+        .await?;
     Ok(())
 }
 
 pub async fn take_pending_2fa(session: &Session, consume: bool) -> AppResult<Option<Uuid>> {
-    let p: Option<Pending> = if consume { session.remove(PENDING_KEY).await? } else { session.get(PENDING_KEY).await? };
-    Ok(p.filter(|p| p.expires > OffsetDateTime::now_utc().unix_timestamp()).map(|p| p.user_id))
+    let p: Option<Pending> = if consume {
+        session.remove(PENDING_KEY).await?
+    } else {
+        session.get(PENDING_KEY).await?
+    };
+    Ok(
+        p.filter(|p| p.expires > OffsetDateTime::now_utc().unix_timestamp())
+            .map(|p| p.user_id),
+    )
 }
 
 /// Logs the user in (new session id), records the device and clears any
 /// pending second-factor state.
-pub async fn complete_login(state: &AppState, auth: &AuthSession, session: &Session, user: &User, user_agent: Option<&str>) -> AppResult<()> {
+pub async fn complete_login(
+    state: &AppState,
+    auth: &AuthSession,
+    session: &Session,
+    user: &User,
+    user_agent: Option<&str>,
+) -> AppResult<()> {
     auth.login(user).await.map_err(AppError::internal)?;
     let sid = Uuid::new_v4();
     let ua = user_agent.map(|s| s.chars().take(300).collect::<String>());
-    sqlx::query("INSERT INTO user_sessions (id, user_id, user_agent) VALUES ($1, $2, $3)").bind(sid).bind(user.id).bind(ua).execute(&state.db).await?;
+    sqlx::query("INSERT INTO user_sessions (id, user_id, user_agent) VALUES ($1, $2, $3)")
+        .bind(sid)
+        .bind(user.id)
+        .bind(ua)
+        .execute(&state.db)
+        .await?;
     session.insert(SID_KEY, sid).await?;
     let _: Option<Pending> = session.remove(PENDING_KEY).await?;
-    sqlx::query("UPDATE users SET last_login_at = now() WHERE id = $1").bind(user.id).execute(&state.db).await?;
+    sqlx::query("UPDATE users SET last_login_at = now() WHERE id = $1")
+        .bind(user.id)
+        .execute(&state.db)
+        .await?;
     Ok(())
 }
 
 /// After the security stamp changed: keep this session signed in (fresh id
 /// and auth hash) and sign out every other device.
-pub async fn refresh_after_security_change(state: &AppState, auth: &AuthSession, session: &Session, current: &CurrentUser) -> AppResult<()> {
-    let user = user_by_id(&state.db, current.user.id).await?.ok_or_else(AppError::unauthorized)?;
+pub async fn refresh_after_security_change(
+    state: &AppState,
+    auth: &AuthSession,
+    session: &Session,
+    current: &CurrentUser,
+) -> AppResult<()> {
+    let user = user_by_id(&state.db, current.user.id)
+        .await?
+        .ok_or_else(AppError::unauthorized)?;
     session.cycle_id().await?;
     auth.login(&user).await.map_err(AppError::internal)?;
-    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1 AND id <> $2").bind(user.id).bind(current.session_id).execute(&state.db).await?;
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1 AND id <> $2")
+        .bind(user.id)
+        .bind(current.session_id)
+        .execute(&state.db)
+        .await?;
     Ok(())
 }
 
-pub async fn rotate_security_stamp(db: impl sqlx::PgExecutor<'_>, user_id: Uuid) -> sqlx::Result<()> {
-    sqlx::query("UPDATE users SET security_stamp = $2, updated_at = now() WHERE id = $1").bind(user_id).bind(crypto::random_bytes::<32>().to_vec()).execute(db).await?;
+pub async fn rotate_security_stamp(
+    db: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET security_stamp = $2, updated_at = now() WHERE id = $1")
+        .bind(user_id)
+        .bind(crypto::random_bytes::<32>().to_vec())
+        .execute(db)
+        .await?;
     Ok(())
 }
 
 pub async fn logout(state: &AppState, auth: &mut AuthSession, session: &Session) -> AppResult<()> {
     if let Some(sid) = session.get::<Uuid>(SID_KEY).await? {
-        sqlx::query("DELETE FROM user_sessions WHERE id = $1").bind(sid).execute(&state.db).await?;
+        sqlx::query("DELETE FROM user_sessions WHERE id = $1")
+            .bind(sid)
+            .execute(&state.db)
+            .await?;
     }
     auth.logout().await.map_err(AppError::internal)?;
     Ok(())
@@ -199,27 +278,50 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
         let state = AppState::from_ref(state);
-        let auth = AuthSession::from_request_parts(parts, &state).await.map_err(|_| AppError::internal("auth layer missing"))?;
-        let session = Session::from_request_parts(parts, &state).await.map_err(|_| AppError::internal("session layer missing"))?;
+        let auth = AuthSession::from_request_parts(parts, &state)
+            .await
+            .map_err(|_| AppError::internal("auth layer missing"))?;
+        let session = Session::from_request_parts(parts, &state)
+            .await
+            .map_err(|_| AppError::internal("session layer missing"))?;
         resolve_current(&state, auth, session).await
     }
 }
 
 /// Validates the signed-in user's device session (revocation, absolute lifetime).
-pub async fn resolve_current(state: &AppState, mut auth: AuthSession, session: Session) -> AppResult<CurrentUser> {
-    let Some(user) = auth.user().await else { return Err(AppError::unauthorized()) };
-    let sid: Option<Uuid> = session.get(SID_KEY).await?;
-    let row: Option<(OffsetDateTime, OffsetDateTime)> = match sid {
-        Some(sid) => sqlx::query_as("SELECT created_at, last_seen_at FROM user_sessions WHERE id = $1 AND user_id = $2").bind(sid).bind(user.id).fetch_optional(&state.db).await?,
-        None => None,
+pub async fn resolve_current(
+    state: &AppState,
+    mut auth: AuthSession,
+    session: Session,
+) -> AppResult<CurrentUser> {
+    let Some(user) = auth.user().await else {
+        return Err(AppError::unauthorized());
     };
+    let sid: Option<Uuid> = session.get(SID_KEY).await?;
+    let row: Option<(OffsetDateTime, OffsetDateTime)> =
+        match sid {
+            Some(sid) => sqlx::query_as(
+                "SELECT created_at, last_seen_at FROM user_sessions WHERE id = $1 AND user_id = $2",
+            )
+            .bind(sid)
+            .bind(user.id)
+            .fetch_optional(&state.db)
+            .await?,
+            None => None,
+        };
     let now = OffsetDateTime::now_utc();
     match (sid, row) {
         (Some(sid), Some((created, seen))) if now - created < SESSION_MAX_AGE => {
             if now - seen > Duration::minutes(5) {
-                sqlx::query("UPDATE user_sessions SET last_seen_at = now() WHERE id = $1").bind(sid).execute(&state.db).await?;
+                sqlx::query("UPDATE user_sessions SET last_seen_at = now() WHERE id = $1")
+                    .bind(sid)
+                    .execute(&state.db)
+                    .await?;
             }
-            Ok(CurrentUser { user, session_id: sid })
+            Ok(CurrentUser {
+                user,
+                session_id: sid,
+            })
         }
         _ => {
             // Revoked from another device, expired, or created before tracking.

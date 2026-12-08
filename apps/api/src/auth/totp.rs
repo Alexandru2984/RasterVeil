@@ -30,10 +30,20 @@ pub struct Enrollment {
 
 pub fn enrollment(secret: &[u8], account: &str) -> AppResult<Enrollment> {
     let totp = build(secret, account)?;
-    let uri = totp.to_url().map_err(|e| AppError::internal(format!("totp url: {e:?}")))?;
+    let uri = totp
+        .to_url()
+        .map_err(|e| AppError::internal(format!("totp url: {e:?}")))?;
     let code = QrCode::new(uri.as_bytes()).map_err(AppError::internal)?;
-    let qr_svg = code.render::<svg::Color<'_>>().min_dimensions(200, 200).quiet_zone(true).build();
-    Ok(Enrollment { secret_base32: Secret::from(secret).to_base32(), uri, qr_svg })
+    let qr_svg = code
+        .render::<svg::Color<'_>>()
+        .min_dimensions(200, 200)
+        .quiet_zone(true)
+        .build();
+    Ok(Enrollment {
+        secret_base32: Secret::from(secret).to_base32(),
+        uri,
+        qr_svg,
+    })
 }
 
 /// Checks a code; returns the matched time step if valid and newer than
@@ -60,7 +70,10 @@ mod tests {
         let code = totp.generate(now).to_string();
         let step = verify(&totp, &code, now, 0).expect("valid");
         assert_eq!(step, i64::try_from(now / 30).expect("fits"));
-        assert!(verify(&totp, &code, now, step).is_none(), "replay must fail");
+        assert!(
+            verify(&totp, &code, now, step).is_none(),
+            "replay must fail"
+        );
         assert!(verify(&totp, "000000x", now, 0).is_none());
         // One step of clock skew is tolerated.
         assert!(verify(&totp, &code, now + 30, 0).is_some());

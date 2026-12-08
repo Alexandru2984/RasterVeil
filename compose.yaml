@@ -1,0 +1,125 @@
+# RasterVeil production stack.
+#
+#   web  (NGINX, static app + /api proxy)  -> published on loopback only
+#   api  (Rust/Axum)                       -> internal; needs outbound HTTPS for email
+#   db   (PostgreSQL)                      -> internal network, never published
+#
+# Secrets are files under ${RASTERVEIL_SECRETS_DIR} (see docs/deployment/README.md);
+# non-secret settings come from .env (copy .env.example).
+
+name: rasterveil
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:18-alpine
+    container_name: rasterveil-db
+    environment:
+      POSTGRES_USER: rasterveil
+      POSTGRES_DB: rasterveil
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - db_password
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks:
+      - backend
+    shm_size: 128m
+    mem_limit: 1g
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rasterveil -d rasterveil"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  api:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    image: rasterveil-api:${RASTERVEIL_TAG:-latest}
+    container_name: rasterveil-api
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: production
+      BIND_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://rasterveil@db:5432/rasterveil
+      DATABASE_PASSWORD_FILE: /run/secrets/db_password
+      TOTP_ENCRYPTION_KEY_FILE: /run/secrets/totp_key
+      STORAGE_DIR: /data/storage
+      # The API port is not published: its only peers are containers on the
+      # stack's own networks (the web proxy).
+      TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    secrets:
+      - db_password
+      - totp_key
+      - resend_api_key
+    volumes:
+      - storage:/data/storage
+    networks:
+      - backend
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    pids_limit: 256
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    image: rasterveil-web:${RASTERVEIL_TAG:-latest}
+    container_name: rasterveil-web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${RASTERVEIL_HTTP_PORT:-18850}:8080"
+    networks:
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 128
+
+secrets:
+  db_password:
+    file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/db_password
+  totp_key:
+    file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/totp_key
+  resend_api_key:
+    file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/resend_api_key
+
+volumes:
+  db-data:
+  storage:
+
+networks:
+  backend:
+    internal: true
+  edge: {}

@@ -1,0 +1,43 @@
+# cargo-deny policy: advisories, licenses, duplicate crates and sources.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+ignore = [
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained (no known vulnerability); migration to a maintained shaper is tracked in docs/security/dependencies.md" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (no known vulnerability); it parses fonts the user loads locally, inside the browser sandbox" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[licenses.private]
+# The workspace's own crates are UNLICENSED and unpublished.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

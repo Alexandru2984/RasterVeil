@@ -1476,7 +1476,13 @@ fn run(
 fn next_layer_name(doc: &Document, prefix: &str) -> String {
     let n = doc
         .layers()
-        .filter_map(|l| l.name.strip_prefix(prefix)?.strip_prefix(' ')?.parse::<u32>().ok())
+        .filter_map(|l| {
+            l.name
+                .strip_prefix(prefix)?
+                .strip_prefix(' ')?
+                .parse::<u32>()
+                .ok()
+        })
         .max()
         .unwrap_or(0);
     format!("{prefix} {}", n.saturating_add(1))

@@ -34,17 +34,25 @@ pub fn thumbnail_key(project: Uuid, nonce: Uuid) -> String {
 fn validate_key(key: &str) -> AppResult<()> {
     let ok = key.split('/').count() == 3
         && key.starts_with("projects/")
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '/' | '.'))
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '/' | '.'))
         && !key.contains("..")
         && (key.ends_with(".rvl") || key.ends_with(".png"));
-    if ok { Ok(()) } else { Err(AppError::internal(format!("rejected storage key {key:?}"))) }
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::internal(format!("rejected storage key {key:?}")))
+    }
 }
 
 impl Storage {
     pub async fn open(root: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(root.join("tmp")).await?;
         fs::create_dir_all(root.join("projects")).await?;
-        Ok(Self { root: root.to_owned() })
+        Ok(Self {
+            root: root.to_owned(),
+        })
     }
 
     fn path(&self, key: &str) -> AppResult<PathBuf> {
@@ -53,7 +61,10 @@ impl Storage {
     }
 
     pub async fn writable(&self) -> bool {
-        let probe = self.root.join("tmp").join(format!("probe-{}", Uuid::new_v4()));
+        let probe = self
+            .root
+            .join("tmp")
+            .join(format!("probe-{}", Uuid::new_v4()));
         let ok = fs::write(&probe, b"ok").await.is_ok();
         let _ = fs::remove_file(&probe).await;
         ok
@@ -66,16 +77,28 @@ impl Storage {
         E: std::fmt::Display,
     {
         use futures_util::StreamExt;
-        let path = self.root.join("tmp").join(format!("upload-{}", Uuid::new_v4()));
+        let path = self
+            .root
+            .join("tmp")
+            .join(format!("upload-{}", Uuid::new_v4()));
         let mut file = fs::File::create(&path).await?;
         let mut hasher = Sha256::new();
         let mut size: u64 = 0;
         let result: AppResult<()> = async {
             while let Some(chunk) = body.next().await {
-                let chunk = chunk.map_err(|e| AppError::bad_request("upload_interrupted", format!("The upload was interrupted: {e}")))?;
+                let chunk = chunk.map_err(|e| {
+                    AppError::bad_request(
+                        "upload_interrupted",
+                        format!("The upload was interrupted: {e}"),
+                    )
+                })?;
                 size = size.saturating_add(chunk.len() as u64);
                 if size > limit {
-                    return Err(AppError::new(axum::http::StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", format!("Uploads are limited to {} MiB.", limit / (1024 * 1024))));
+                    return Err(AppError::new(
+                        axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                        "payload_too_large",
+                        format!("Uploads are limited to {} MiB.", limit / (1024 * 1024)),
+                    ));
                 }
                 hasher.update(&chunk);
                 file.write_all(&chunk).await?;
@@ -90,7 +113,11 @@ impl Storage {
             let _ = fs::remove_file(&path).await;
             return Err(e);
         }
-        Ok(StagedObject { path, size, sha256: hasher.finalize().into() })
+        Ok(StagedObject {
+            path,
+            size,
+            sha256: hasher.finalize().into(),
+        })
     }
 
     /// Moves a staged object to its final key (atomic rename on one filesystem).
@@ -108,7 +135,10 @@ impl Storage {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).await?;
         }
-        let tmp = self.root.join("tmp").join(format!("put-{}", Uuid::new_v4()));
+        let tmp = self
+            .root
+            .join("tmp")
+            .join(format!("put-{}", Uuid::new_v4()));
         fs::write(&tmp, bytes).await?;
         fs::rename(&tmp, &dest).await?;
         Ok(())
@@ -120,7 +150,13 @@ impl Storage {
 
     pub async fn open_read(&self, key: &str) -> AppResult<(fs::File, u64)> {
         let path = self.path(key)?;
-        let file = fs::File::open(&path).await.map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { AppError::not_found() } else { AppError::internal(e) })?;
+        let file = fs::File::open(&path).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                AppError::not_found()
+            } else {
+                AppError::internal(e)
+            }
+        })?;
         let len = file.metadata().await?.len();
         Ok((file, len))
     }
@@ -143,9 +179,17 @@ impl Storage {
     /// Removes temporary files older than `max_age` (interrupted uploads).
     pub async fn sweep_tmp(&self, max_age: std::time::Duration) -> usize {
         let mut removed = 0;
-        let Ok(mut dir) = fs::read_dir(self.root.join("tmp")).await else { return 0 };
+        let Ok(mut dir) = fs::read_dir(self.root.join("tmp")).await else {
+            return 0;
+        };
         while let Ok(Some(entry)) = dir.next_entry().await {
-            let old = entry.metadata().await.ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > max_age);
+            let old = entry
+                .metadata()
+                .await
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > max_age);
             if old && fs::remove_file(entry.path()).await.is_ok() {
                 removed += 1;
             }
@@ -173,10 +217,17 @@ mod tests {
     async fn stage_commit_read_delete() {
         let dir = std::env::temp_dir().join(format!("rv-storage-test-{}", Uuid::new_v4()));
         let s = Storage::open(&dir).await.expect("open");
-        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> = vec![Ok("hello ".into()), Ok("world".into())];
-        let staged = s.stage(futures_util::stream::iter(chunks), 100).await.expect("stage");
+        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            vec![Ok("hello ".into()), Ok("world".into())];
+        let staged = s
+            .stage(futures_util::stream::iter(chunks), 100)
+            .await
+            .expect("stage");
         assert_eq!(staged.size, 11);
-        assert_eq!(staged.sha256, <[u8; 32]>::from(Sha256::digest(b"hello world")));
+        assert_eq!(
+            staged.sha256,
+            <[u8; 32]>::from(Sha256::digest(b"hello world"))
+        );
         let key = version_key(Uuid::new_v4(), Uuid::new_v4());
         s.commit(&staged, &key).await.expect("commit");
         let (_, len) = s.open_read(&key).await.expect("read");
@@ -184,8 +235,15 @@ mod tests {
         s.delete(&key).await.expect("delete");
         assert!(s.open_read(&key).await.is_err());
 
-        let big: Vec<Result<axum::body::Bytes, std::io::Error>> = vec![Ok(vec![0u8; 64].into()), Ok(vec![0u8; 64].into())];
-        assert_eq!(s.stage(futures_util::stream::iter(big), 100).await.err().map(|e| e.code), Some("payload_too_large"));
+        let big: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            vec![Ok(vec![0u8; 64].into()), Ok(vec![0u8; 64].into())];
+        assert_eq!(
+            s.stage(futures_util::stream::iter(big), 100)
+                .await
+                .err()
+                .map(|e| e.code),
+            Some("payload_too_large")
+        );
         assert_eq!(s.sweep_tmp(std::time::Duration::ZERO).await, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -40,9 +40,21 @@ pub struct Mailer {
 impl Mailer {
     pub fn start(config: &Config) -> Self {
         let (tx, rx) = mpsc::channel::<Message>(256);
-        let worker = Worker { transport: config.email.clone(), from: config.email_from.clone(), reply_to: config.email_reply_to.clone(), http: reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent("rasterveil-api").build().ok() };
+        let worker = Worker {
+            transport: config.email.clone(),
+            from: config.email_from.clone(),
+            reply_to: config.email_reply_to.clone(),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("rasterveil-api")
+                .build()
+                .ok(),
+        };
         tokio::spawn(worker.run(rx));
-        Self { tx, app_url: config.public_url.clone() }
+        Self {
+            tx,
+            app_url: config.public_url.clone(),
+        }
     }
 
     fn send(&self, msg: Message) {
@@ -52,9 +64,18 @@ impl Mailer {
         }
     }
 
-    fn compose(&self, to: &str, kind: &'static str, subject: &str, paragraphs: &[&str], action: Option<(&str, &str)>) {
+    fn compose(
+        &self,
+        to: &str,
+        kind: &'static str,
+        subject: &str,
+        paragraphs: &[&str],
+        action: Option<(&str, &str)>,
+    ) {
         let mut text = String::new();
-        let mut html = String::from(r#"<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1f2023;max-width:560px">"#);
+        let mut html = String::from(
+            r#"<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1f2023;max-width:560px">"#,
+        );
         html.push_str(r#"<p style="font-weight:600;font-size:17px">RasterVeil</p>"#);
         for p in paragraphs {
             text.push_str(p);
@@ -71,8 +92,17 @@ impl Mailer {
         }
         let footer = "You received this email because of activity on your RasterVeil account. If this wasn't you, you can ignore it or secure your account by changing your password.";
         text.push_str(footer);
-        html.push_str(&format!(r#"<p style="font-size:12px;color:#666">{}</p></div>"#, escape(footer)));
-        self.send(Message { to: to.to_owned(), subject: subject.to_owned(), text, html, kind });
+        html.push_str(&format!(
+            r#"<p style="font-size:12px;color:#666">{}</p></div>"#,
+            escape(footer)
+        ));
+        self.send(Message {
+            to: to.to_owned(),
+            subject: subject.to_owned(),
+            text,
+            html,
+            kind,
+        });
     }
 
     pub fn verification(&self, to: &str, token: &str) {
@@ -102,9 +132,15 @@ impl Mailer {
 
     pub fn two_factor_changed(&self, to: &str, enabled: bool) {
         let (subject, body) = if enabled {
-            ("Two-factor authentication turned on", "Two-factor authentication is now required when signing in to your RasterVeil account. Keep your recovery codes somewhere safe.")
+            (
+                "Two-factor authentication turned on",
+                "Two-factor authentication is now required when signing in to your RasterVeil account. Keep your recovery codes somewhere safe.",
+            )
         } else {
-            ("Two-factor authentication turned off", "Two-factor authentication was turned off for your RasterVeil account. If you didn't do this, change your password right away.")
+            (
+                "Two-factor authentication turned off",
+                "Two-factor authentication was turned off for your RasterVeil account. If you didn't do this, change your password right away.",
+            )
         };
         self.compose(to, "two_factor_changed", subject, &[body], None);
     }
@@ -119,7 +155,10 @@ impl Mailer {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 struct Worker {
@@ -149,6 +188,9 @@ impl Worker {
                     tracing::info!(kind = msg.kind, to = %msg.to, subject = %msg.subject, body = %msg.text, "email (log transport)");
                 }
                 EmailTransport::Resend { api_key } => self.deliver(api_key, &msg).await,
+                EmailTransport::Disabled => {
+                    tracing::warn!(kind = msg.kind, "email not sent: delivery is disabled")
+                }
                 EmailTransport::Memory(outbox) => {
                     if let Ok(mut m) = outbox.0.lock() {
                         m.push(msg);
@@ -163,12 +205,28 @@ impl Worker {
             tracing::error!(kind = msg.kind, "email client unavailable");
             return;
         };
-        let body = ResendEmail { from: &self.from, to: [&msg.to], subject: &msg.subject, html: &msg.html, text: &msg.text, reply_to: self.reply_to.as_deref() };
+        let body = ResendEmail {
+            from: &self.from,
+            to: [&msg.to],
+            subject: &msg.subject,
+            html: &msg.html,
+            text: &msg.text,
+            reply_to: self.reply_to.as_deref(),
+        };
         // One idempotency key per message so retries never send duplicates.
-        let idem: String = random_bytes::<16>().iter().map(|b| format!("{b:02x}")).collect();
+        let idem: String = random_bytes::<16>()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let mut delay = Duration::from_millis(500);
         for attempt in 1..=4u32 {
-            let res = http.post("https://api.resend.com/emails").bearer_auth(api_key).header("Idempotency-Key", &idem).json(&body).send().await;
+            let res = http
+                .post("https://api.resend.com/emails")
+                .bearer_auth(api_key)
+                .header("Idempotency-Key", &idem)
+                .json(&body)
+                .send()
+                .await;
             match res {
                 Ok(r) if r.status().is_success() => {
                     tracing::info!(kind = msg.kind, attempt, "email sent");
@@ -177,12 +235,20 @@ impl Worker {
                 Ok(r) => {
                     let status = r.status();
                     let retryable = status.as_u16() == 429 || status.is_server_error();
-                    tracing::warn!(kind = msg.kind, attempt, status = status.as_u16(), retryable, "email delivery failed");
+                    tracing::warn!(
+                        kind = msg.kind,
+                        attempt,
+                        status = status.as_u16(),
+                        retryable,
+                        "email delivery failed"
+                    );
                     if !retryable {
                         return;
                     }
                 }
-                Err(e) => tracing::warn!(kind = msg.kind, attempt, error = %e.without_url(), "email delivery error"),
+                Err(e) => {
+                    tracing::warn!(kind = msg.kind, attempt, error = %e.without_url(), "email delivery error")
+                }
             }
             tokio::time::sleep(delay).await;
             delay *= 3;

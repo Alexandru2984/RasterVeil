@@ -78,13 +78,25 @@ pub fn recovery_code_hash(code: &str) -> [u8; 32] {
 
 pub fn validate_new_password(password: &str) -> AppResult<()> {
     if password.len() > MAX_PASSWORD_BYTES {
-        return Err(AppError::bad_request("password_too_long", format!("Passwords can be at most {MAX_PASSWORD_BYTES} bytes.")));
+        return Err(AppError::bad_request(
+            "password_too_long",
+            format!("Passwords can be at most {MAX_PASSWORD_BYTES} bytes."),
+        ));
     }
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(AppError::bad_request("password_too_short", format!("Use at least {MIN_PASSWORD_CHARS} characters.")));
+        return Err(AppError::bad_request(
+            "password_too_short",
+            format!("Use at least {MIN_PASSWORD_CHARS} characters."),
+        ));
     }
-    if password.chars().all(|c| c == password.chars().next().unwrap_or(' ')) {
-        return Err(AppError::bad_request("password_too_weak", "Choose a password that is not a single repeated character."));
+    if password
+        .chars()
+        .all(|c| c == password.chars().next().unwrap_or(' '))
+    {
+        return Err(AppError::bad_request(
+            "password_too_weak",
+            "Choose a password that is not a single repeated character.",
+        ));
     }
     Ok(())
 }
@@ -103,8 +115,14 @@ impl PasswordService {
     pub fn new(concurrency: usize) -> Result<Self, String> {
         // OWASP baseline for Argon2id: m = 19 MiB, t = 2, p = 1.
         let params = Params::new(19 * 1024, 2, 1, Some(32)).map_err(|e| e.to_string())?;
-        let mut svc = Self { params, permits: Arc::new(Semaphore::new(concurrency.max(1))), dummy: Arc::new(String::new()) };
-        let dummy = svc.hash_blocking(&base64::engine::general_purpose::STANDARD.encode(random_bytes::<24>())).map_err(|e| e.message)?;
+        let mut svc = Self {
+            params,
+            permits: Arc::new(Semaphore::new(concurrency.max(1))),
+            dummy: Arc::new(String::new()),
+        };
+        let dummy = svc
+            .hash_blocking(&base64::engine::general_purpose::STANDARD.encode(random_bytes::<24>()))
+            .map_err(|e| e.message)?;
         svc.dummy = Arc::new(dummy);
         Ok(svc)
     }
@@ -115,15 +133,25 @@ impl PasswordService {
 
     fn hash_blocking(&self, password: &str) -> AppResult<String> {
         let salt = random_bytes::<16>();
-        let hash = self.argon().hash_password_with_salt(password.as_bytes(), &salt).map_err(AppError::internal)?;
+        let hash = self
+            .argon()
+            .hash_password_with_salt(password.as_bytes(), &salt)
+            .map_err(AppError::internal)?;
         Ok(hash.to_string())
     }
 
     pub async fn hash(&self, password: &str) -> AppResult<String> {
-        let _permit = self.permits.clone().acquire_owned().await.map_err(AppError::internal)?;
+        let _permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)?;
         let svc = self.clone();
         let pw = password.to_owned();
-        tokio::task::spawn_blocking(move || svc.hash_blocking(&pw)).await.map_err(AppError::internal)?
+        tokio::task::spawn_blocking(move || svc.hash_blocking(&pw))
+            .await
+            .map_err(AppError::internal)?
     }
 
     /// Verifies against `hash`, or against a dummy hash when `None`.
@@ -131,12 +159,23 @@ impl PasswordService {
         if password.len() > MAX_PASSWORD_BYTES {
             return Ok(false);
         }
-        let _permit = self.permits.clone().acquire_owned().await.map_err(AppError::internal)?;
+        let _permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)?;
         let argon = self.argon();
         let pw = password.to_owned();
         let exists = hash.is_some();
-        let h = hash.map(str::to_owned).unwrap_or_else(|| self.dummy.as_str().to_owned());
-        let ok = tokio::task::spawn_blocking(move || argon.verify_password(pw.as_bytes(), h.as_str()).is_ok()).await.map_err(AppError::internal)?;
+        let h = hash
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.dummy.as_str().to_owned());
+        let ok = tokio::task::spawn_blocking(move || {
+            argon.verify_password(pw.as_bytes(), h.as_str()).is_ok()
+        })
+        .await
+        .map_err(AppError::internal)?;
         Ok(ok && exists)
     }
 }
@@ -157,7 +196,16 @@ impl SecretBox {
     pub fn seal(&self, plaintext: &[u8], aad: &[u8]) -> AppResult<Vec<u8>> {
         let nonce_bytes = random_bytes::<12>();
         let nonce = Nonce::try_from(&nonce_bytes[..]).map_err(AppError::internal)?;
-        let ct = self.cipher.encrypt(&nonce, aes_gcm::aead::Payload { msg: plaintext, aad }).map_err(|_| AppError::internal("encryption failed"))?;
+        let ct = self
+            .cipher
+            .encrypt(
+                &nonce,
+                aes_gcm::aead::Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .map_err(|_| AppError::internal("encryption failed"))?;
         let mut out = Vec::with_capacity(12 + ct.len());
         out.extend_from_slice(&nonce_bytes);
         out.extend_from_slice(&ct);
@@ -170,7 +218,11 @@ impl SecretBox {
         }
         let (n, ct) = sealed.split_at(12);
         let nonce = Nonce::try_from(n).map_err(AppError::internal)?;
-        self.cipher.decrypt(&nonce, aes_gcm::aead::Payload { msg: ct, aad }).map_err(|_| AppError::internal("secret decryption failed (wrong TOTP_ENCRYPTION_KEY?)"))
+        self.cipher
+            .decrypt(&nonce, aes_gcm::aead::Payload { msg: ct, aad })
+            .map_err(|_| {
+                AppError::internal("secret decryption failed (wrong TOTP_ENCRYPTION_KEY?)")
+            })
     }
 }
 
@@ -181,12 +233,23 @@ mod tests {
     #[tokio::test]
     async fn password_hash_roundtrip_and_dummy() {
         let svc = PasswordService::new(2).expect("service");
-        let h = svc.hash("correct horse battery staple").await.expect("hash");
+        let h = svc
+            .hash("correct horse battery staple")
+            .await
+            .expect("hash");
         assert!(h.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
-        assert!(svc.verify("correct horse battery staple", Some(&h)).await.expect("verify"));
+        assert!(
+            svc.verify("correct horse battery staple", Some(&h))
+                .await
+                .expect("verify")
+        );
         assert!(!svc.verify("wrong", Some(&h)).await.expect("verify"));
         assert!(!svc.verify("anything", None).await.expect("verify"));
-        assert!(!svc.verify(&"x".repeat(MAX_PASSWORD_BYTES + 1), Some(&h)).await.expect("verify"));
+        assert!(
+            !svc.verify(&"x".repeat(MAX_PASSWORD_BYTES + 1), Some(&h))
+                .await
+                .expect("verify")
+        );
     }
 
     #[test]
@@ -202,7 +265,10 @@ mod tests {
     fn recovery_codes_normalize() {
         let c = new_recovery_code();
         assert_eq!(c.len(), 19);
-        assert_eq!(recovery_code_hash(&c), recovery_code_hash(&c.to_uppercase().replace('-', " ")));
+        assert_eq!(
+            recovery_code_hash(&c),
+            recovery_code_hash(&c.to_uppercase().replace('-', " "))
+        );
     }
 
     #[test]

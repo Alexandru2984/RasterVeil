@@ -33,3 +33,6 @@ infra/secrets/
 .vscode/
 .DS_Store
 *.swp
+
+# Deployment state
+/.deploy/

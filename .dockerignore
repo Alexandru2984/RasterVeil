@@ -1,0 +1,26 @@
+# Keep the build context small and free of secrets.
+**/target
+**/node_modules
+**/dist
+**/.vite
+**/coverage
+**/playwright-report
+**/test-results
+**/*.tsbuildinfo
+packages/wasm-bridge/pkg
+apps/web/src/engine/pkg
+.git
+.github
+.idea
+.vscode
+**/.env
+**/.env.*
+!.env.example
+infra/secrets
+data
+backups
+*.log
+*.pem
+*.key
+docs
+tests

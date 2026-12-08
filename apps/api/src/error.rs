@@ -19,7 +19,13 @@ pub type AppResult<T> = Result<T, AppError>;
 
 impl AppError {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into(), details: None, retry_after: None }
+        Self {
+            status,
+            code,
+            message: message.into(),
+            details: None,
+            retry_after: None,
+        }
     }
 
     pub fn with_details(mut self, details: Value) -> Self {
@@ -32,7 +38,11 @@ impl AppError {
     }
 
     pub fn unauthorized() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in to continue.")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "Sign in to continue.",
+        )
     }
 
     pub fn forbidden(message: impl Into<String>) -> Self {
@@ -48,19 +58,31 @@ impl AppError {
     }
 
     pub fn rate_limited(retry_after: u64) -> Self {
-        let mut e = Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many attempts.");
+        let mut e = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many attempts.",
+        );
         e.retry_after = Some(retry_after.max(1));
         e
     }
 
     pub fn invalid_password() -> Self {
-        Self::new(StatusCode::FORBIDDEN, "invalid_password", "The password is incorrect.")
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "invalid_password",
+            "The password is incorrect.",
+        )
     }
 
     /// Logs the cause and returns a generic 500.
     pub fn internal(cause: impl std::fmt::Display) -> Self {
         tracing::error!(error = %cause, "internal error");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong on our side. Please try again.")
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "Something went wrong on our side. Please try again.",
+        )
     }
 
     pub fn unavailable(message: impl Into<String>) -> Self {
@@ -83,7 +105,13 @@ struct Inner<'a> {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let body = Body { error: Inner { code: self.code, message: &self.message, details: self.details.as_ref() } };
+        let body = Body {
+            error: Inner {
+                code: self.code,
+                message: &self.message,
+                details: self.details.as_ref(),
+            },
+        };
         let mut res = (self.status, axum::Json(body)).into_response();
         if let Some(s) = self.retry_after
             && let Ok(v) = HeaderValue::from_str(&s.to_string())
@@ -97,7 +125,9 @@ impl IntoResponse for AppError {
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
         match &e {
-            sqlx::Error::PoolTimedOut => Self::unavailable("The service is busy. Please try again shortly."),
+            sqlx::Error::PoolTimedOut => {
+                Self::unavailable("The service is busy. Please try again shortly.")
+            }
             _ => Self::internal(e),
         }
     }
@@ -130,7 +160,13 @@ where
             Ok(axum::Json(v)) => Ok(Json(v)),
             Err(rej) => {
                 let status = rej.status();
-                let code = if status == StatusCode::PAYLOAD_TOO_LARGE { "payload_too_large" } else if status == StatusCode::UNSUPPORTED_MEDIA_TYPE { "unsupported_media_type" } else { "invalid_body" };
+                let code = if status == StatusCode::PAYLOAD_TOO_LARGE {
+                    "payload_too_large"
+                } else if status == StatusCode::UNSUPPORTED_MEDIA_TYPE {
+                    "unsupported_media_type"
+                } else {
+                    "invalid_body"
+                };
                 Err(AppError::new(status, code, rej.body_text()))
             }
         }

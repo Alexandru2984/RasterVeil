@@ -1,8 +1,38 @@
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;
 
+/// `rasterveil-api healthcheck [addr]`: exits 0 when `/health` answers 200.
+/// Used by the container healthcheck (the runtime image has no shell or curl).
+fn healthcheck(addr: &str) -> i32 {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let Ok(addr) = addr.parse::<SocketAddr>() else {
+        return 2;
+    };
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+        return 1;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    if s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return 1;
+    }
+    let mut buf = [0u8; 16];
+    match s.read(&mut buf) {
+        Ok(n) if buf[..n].starts_with(b"HTTP/1.1 200") => 0,
+        _ => 1,
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("healthcheck") {
+        std::process::exit(healthcheck(
+            &args.next().unwrap_or_else(|| "127.0.0.1:8080".into()),
+        ));
+    }
     let config = match rasterveil_api::config::Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -10,9 +40,14 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_sessions=warn,axum_login=warn"));
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_sessions=warn,axum_login=warn"));
     if config.is_production() {
-        tracing_subscriber::fmt().with_env_filter(filter).json().with_current_span(true).init();
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .json()
+            .with_current_span(true)
+            .init();
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
@@ -36,7 +71,11 @@ async fn main() {
         }
     };
     tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), "rasterveil-api listening");
-    let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown());
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown());
     if let Err(e) = server.await {
         tracing::error!(error = %e, "server error");
         std::process::exit(1);
@@ -49,7 +88,8 @@ async fn shutdown() {
     };
     #[cfg(unix)]
     let term = async {
-        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             s.recv().await;
         }
     };

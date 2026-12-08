@@ -32,8 +32,15 @@ impl ClientIp {
 
 pub fn resolve_client_ip(state: &AppState, peer: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
     let peer = peer.unwrap_or(IpAddr::from([0, 0, 0, 0]));
-    if state.config.trusted_proxies.iter().any(|c| c.contains(peer))
-        && let Some(ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<IpAddr>().ok())
+    if state
+        .config
+        .trusted_proxies
+        .iter()
+        .any(|c| c.contains(peer))
+        && let Some(ip) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<IpAddr>().ok())
     {
         return ip;
     }
@@ -45,13 +52,18 @@ impl FromRequestParts<AppState> for ClientIp {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         // The extractor (unlike a raw extension lookup) also honours MockConnectInfo.
-        let peer = ConnectInfo::<SocketAddr>::from_request_parts(parts, state).await.ok().map(|c| c.0.ip());
+        let peer = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
+            .await
+            .ok()
+            .map(|c| c.0.ip());
         Ok(ClientIp(resolve_client_ip(state, peer, &parts.headers)))
     }
 }
 
 pub fn user_agent(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok())
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
 }
 
 /// CSRF defence for cookie-authenticated, state-changing requests:
@@ -60,7 +72,11 @@ pub fn user_agent(headers: &HeaderMap) -> Option<&str> {
 /// 2. an `Origin` header equal to the public app origin.
 ///
 /// Session cookies are additionally `SameSite=Strict`.
-pub async fn csrf_guard(State(state): State<AppState>, req: Request, next: Next) -> Result<Response, AppError> {
+pub async fn csrf_guard(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
         let h = req.headers();
         let marker = h.get("x-requested-with").and_then(|v| v.to_str().ok()) == Some("rasterveil");
@@ -78,8 +94,15 @@ pub async fn csrf_guard(State(state): State<AppState>, req: Request, next: Next)
 }
 
 /// Coarse per-IP limit for the whole API.
-pub async fn general_limit(State(state): State<AppState>, req: Request, next: Next) -> Result<Response, AppError> {
-    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+pub async fn general_limit(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
     let ip = ClientIp(resolve_client_ip(&state, peer, req.headers()));
     state.limits.check(Bucket::General, &ip.key())?;
     Ok(next.run(req).await)
@@ -90,10 +113,22 @@ pub async fn harden_response(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    h.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
     if !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }

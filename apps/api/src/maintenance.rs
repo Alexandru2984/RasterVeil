@@ -9,7 +9,12 @@ use crate::state::AppState;
 
 /// Deletes queued storage objects; failures stay queued for the next run.
 pub async fn process_deletions(state: &AppState) {
-    let keys: Vec<String> = match sqlx::query_scalar("SELECT storage_key FROM storage_deletions ORDER BY queued_at LIMIT 500").fetch_all(&state.db).await {
+    let keys: Vec<String> = match sqlx::query_scalar(
+        "SELECT storage_key FROM storage_deletions ORDER BY queued_at LIMIT 500",
+    )
+    .fetch_all(&state.db)
+    .await
+    {
         Ok(k) => k,
         Err(e) => {
             tracing::warn!(error = %e, "reading deletion queue failed");
@@ -19,10 +24,18 @@ pub async fn process_deletions(state: &AppState) {
     for key in keys {
         match state.storage.delete(&key).await {
             Ok(()) => {
-                let _ = sqlx::query("DELETE FROM storage_deletions WHERE storage_key = $1").bind(&key).execute(&state.db).await;
+                let _ = sqlx::query("DELETE FROM storage_deletions WHERE storage_key = $1")
+                    .bind(&key)
+                    .execute(&state.db)
+                    .await;
             }
             Err(_) => {
-                let _ = sqlx::query("UPDATE storage_deletions SET attempts = attempts + 1 WHERE storage_key = $1").bind(&key).execute(&state.db).await;
+                let _ = sqlx::query(
+                    "UPDATE storage_deletions SET attempts = attempts + 1 WHERE storage_key = $1",
+                )
+                .bind(&key)
+                .execute(&state.db)
+                .await;
             }
         }
     }

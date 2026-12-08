@@ -14,10 +14,10 @@ use std::time::Duration;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::{DefaultOnFailure, DefaultOnRequest, DefaultOnResponse, TraceLayer};
-use tracing::Level;
 use tower_sessions::cookie::SameSite;
 use tower_sessions::{Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::PostgresStore;
+use tracing::Level;
 use utoipa::OpenApi;
 
 use crate::auth::{Backend, SESSION_IDLE};
@@ -33,11 +33,21 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Bounded request duration; project transfers get a longer allowance.
 async fn timeout(req: Request, next: Next) -> Response {
-    let long = (req.method() == Method::POST && req.uri().path().ends_with("/versions")) || req.uri().path().ends_with("/content");
-    let limit = if long { UPLOAD_TIMEOUT } else { REQUEST_TIMEOUT };
+    let long = (req.method() == Method::POST && req.uri().path().ends_with("/versions"))
+        || req.uri().path().ends_with("/content");
+    let limit = if long {
+        UPLOAD_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    };
     match tokio::time::timeout(limit, next.run(req)).await {
         Ok(res) => res,
-        Err(_) => AppError::new(StatusCode::REQUEST_TIMEOUT, "timeout", "The request took too long.").into_response(),
+        Err(_) => AppError::new(
+            StatusCode::REQUEST_TIMEOUT,
+            "timeout",
+            "The request took too long.",
+        )
+        .into_response(),
     }
 }
 
@@ -57,7 +67,11 @@ pub fn router(state: AppState, store: PostgresStore) -> Router {
         .with_same_site(SameSite::Strict)
         .with_path("/")
         .with_expiry(Expiry::OnInactivity(SESSION_IDLE));
-    let auth_layer = AuthManagerLayerBuilder::new(Backend::new(state.db.clone(), state.passwords.clone()), session_layer).build();
+    let auth_layer = AuthManagerLayerBuilder::new(
+        Backend::new(state.db.clone(), state.passwords.clone()),
+        session_layer,
+    )
+    .build();
 
     let api = Router::new()
         .route("/auth/me", get(auth::me))
@@ -76,15 +90,32 @@ pub fn router(state: AppState, store: PostgresStore) -> Router {
         .route("/account/2fa/setup", post(account::totp_setup))
         .route("/account/2fa/enable", post(account::totp_enable))
         .route("/account/2fa/disable", post(account::totp_disable))
-        .route("/account/2fa/recovery-codes", post(account::regenerate_recovery_codes))
-        .route("/preferences", get(account::get_preferences).put(account::put_preferences))
+        .route(
+            "/account/2fa/recovery-codes",
+            post(account::regenerate_recovery_codes),
+        )
+        .route(
+            "/preferences",
+            get(account::get_preferences).put(account::put_preferences),
+        )
         .route("/sessions", get(sessions::list))
         .route("/sessions/revoke-others", post(sessions::revoke_others))
         .route("/sessions/{id}", delete(sessions::revoke))
         .route("/projects", get(projects::list).post(projects::create))
-        .route("/projects/{id}", get(projects::get).patch(projects::rename).delete(projects::delete))
-        .route("/projects/{id}/versions", get(projects::versions).post(projects::upload))
-        .route("/projects/{id}/versions/{version}/content", get(projects::download))
+        .route(
+            "/projects/{id}",
+            get(projects::get)
+                .patch(projects::rename)
+                .delete(projects::delete),
+        )
+        .route(
+            "/projects/{id}/versions",
+            get(projects::versions).post(projects::upload),
+        )
+        .route(
+            "/projects/{id}/versions/{version}/content",
+            get(projects::download),
+        )
         .route("/projects/{id}/thumbnail", get(projects::thumbnail))
         .fallback(not_found)
         .layer(auth_layer)

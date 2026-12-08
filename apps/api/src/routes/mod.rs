@@ -29,7 +29,14 @@ pub struct UserDto {
 
 impl From<&User> for UserDto {
     fn from(u: &User) -> Self {
-        Self { id: u.id, email: u.email.clone(), display_name: u.display_name.clone(), email_verified: u.email_verified_at.is_some(), totp_enabled: u.totp_enabled, created_at: rfc3339(u.created_at) }
+        Self {
+            id: u.id,
+            email: u.email.clone(),
+            display_name: u.display_name.clone(),
+            email_verified: u.email_verified_at.is_some(),
+            totp_enabled: u.totp_enabled,
+            created_at: rfc3339(u.created_at),
+        }
     }
 }
 
