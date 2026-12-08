@@ -24,6 +24,7 @@ use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::EngineResult;
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
+use engine_core::tile::{TILE_SIZE, tiles_in_rect};
 use engine_document::Document;
 use engine_document::layer::{FillContent, Layer, LayerKind, LayerMask};
 use engine_filters::adjust::PreparedAdjustment;
@@ -62,9 +63,33 @@ pub fn composite_region(
     opts: &CompositeOptions,
 ) -> EngineResult<ImageBuf> {
     let mut buf = ImageBuf::new(rect)?;
-    composite_stack(doc, doc.root(), &mut buf, opts)?;
+    if rect.area() <= 2 * TILE_AREA {
+        composite_stack(doc, doc.root(), &mut buf, opts)?;
+        return Ok(buf);
+    }
+    // Large regions are composited tile by tile: the per-layer working
+    // buffers stay small (cache friendly, and peak memory no longer scales
+    // with the region times the layer depth). Region composites are exact
+    // with respect to the whole (see `region_composite_matches_full_composite`).
+    let bw = rect.w as usize * 4;
+    for c in tiles_in_rect(rect) {
+        let part = c.rect().intersect(&rect);
+        if part.is_empty() {
+            continue;
+        }
+        let mut block = ImageBuf::new(part)?;
+        composite_stack(doc, doc.root(), &mut block, opts)?;
+        let pw = part.w as usize * 4;
+        let x0 = (part.x - rect.x) as usize * 4;
+        for (row, src) in block.data.chunks_exact(pw).enumerate() {
+            let o = (part.y - rect.y) as usize * bw + row * bw + x0;
+            buf.data[o..o + pw].copy_from_slice(src);
+        }
+    }
     Ok(buf)
 }
+
+const TILE_AREA: u64 = (TILE_SIZE as u64) * (TILE_SIZE as u64);
 
 fn included(doc: &Document, id: LayerId, opts: &CompositeOptions) -> bool {
     match opts.filter {
@@ -562,6 +587,32 @@ mod tests {
         doc.commit();
         assert!(close(px(&doc, 0, 0), [0.0, 0.0, 1.0, 1.0]));
         assert!(close(px(&doc, 3, 0), [0.0; 4]));
+    }
+
+    #[test]
+    fn tiled_composite_matches_single_block() {
+        // Larger than the tiling threshold, with layers straddling tile edges.
+        let mut doc = Document::new("t", 700, 530, BitDepth::U8).expect("doc");
+        doc.begin("setup");
+        solid_layer(
+            &mut doc,
+            "a",
+            IRect::new(-20, 30, 600, 480),
+            [0.9, 0.1, 0.3, 0.7],
+        );
+        let b = solid_layer(
+            &mut doc,
+            "b",
+            IRect::new(240, 200, 450, 320),
+            [0.1, 0.8, 0.3, 0.6],
+        );
+        doc.layer_mut(b).expect("l").blend_mode = BlendMode::SoftLight;
+        doc.commit();
+        let rect = IRect::new(3, 5, 690, 520);
+        let tiled = composite_region(&doc, rect, &CompositeOptions::default()).expect("tiled");
+        let mut block = ImageBuf::new(rect).expect("buf");
+        composite_stack(&doc, doc.root(), &mut block, &CompositeOptions::default()).expect("block");
+        assert_eq!(tiled.data, block.data);
     }
 
     #[test]

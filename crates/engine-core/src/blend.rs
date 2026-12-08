@@ -168,7 +168,7 @@ fn vivid_light(b: f32, s: f32) -> f32 {
 }
 
 /// Separable blend function `B(Cb, Cs)` on straight channel values.
-#[inline]
+#[inline(always)]
 pub fn blend_channel(mode: BlendMode, b: f32, s: f32) -> f32 {
     let r = match mode {
         BlendMode::Normal | BlendMode::Dissolve => s,
@@ -275,7 +275,7 @@ fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 }
 
 /// Full-color blend function `B(Cb, Cs)` (handles non-separable modes).
-#[inline]
+#[inline(always)]
 pub fn blend_color(mode: BlendMode, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
     match mode {
         BlendMode::Hue => set_lum(set_sat(cs, sat(cb)), lum3(cb)),
@@ -380,6 +380,10 @@ pub fn composite_row(
         }
         return;
     }
+    if mode != BlendMode::Dissolve {
+        dispatch_row(mode, &mut dst[..n * 4], &src[..n * 4], opacity, mask);
+        return;
+    }
     for i in 0..n {
         let m = mask.map_or(1.0, |m| m[i]);
         let f = opacity * m;
@@ -388,7 +392,7 @@ pub fn composite_row(
         }
         let o = i * 4;
         let mut s = [src[o] * f, src[o + 1] * f, src[o + 2] * f, src[o + 3] * f];
-        if mode == BlendMode::Dissolve {
+        {
             // Pixel is either fully shown (alpha 1, original color) or hidden.
             if s[3] > 0.0 && hash01(x0 + i as i32, y, seed) < s[3] {
                 let a = src[o + 3];
@@ -403,6 +407,112 @@ pub fn composite_row(
         let d = [dst[o], dst[o + 1], dst[o + 2], dst[o + 3]];
         let r = composite_px(mode, d, s);
         dst[o..o + 4].copy_from_slice(&r);
+    }
+}
+
+/// Per-mode dispatch: each arm instantiates [`composite_row_with`] with a
+/// constant mode, so the blend function is inlined and its `match` folded
+/// away instead of being evaluated for every pixel.
+fn dispatch_row(mode: BlendMode, dst: &mut [f32], src: &[f32], opacity: f32, mask: Option<&[f32]>) {
+    macro_rules! arms {
+        ($($m:ident),* $(,)?) => {
+            match mode {
+                BlendMode::Normal | BlendMode::Dissolve => normal_row(dst, src, opacity, mask),
+                $(BlendMode::$m => composite_row_with(dst, src, opacity, mask, |b, s| {
+                    blend_color(BlendMode::$m, b, s)
+                }),)*
+            }
+        };
+    }
+    arms!(
+        Darken,
+        Multiply,
+        ColorBurn,
+        LinearBurn,
+        DarkerColor,
+        Lighten,
+        Screen,
+        ColorDodge,
+        LinearDodge,
+        LighterColor,
+        Overlay,
+        SoftLight,
+        HardLight,
+        VividLight,
+        LinearLight,
+        PinLight,
+        HardMix,
+        Difference,
+        Exclusion,
+        Subtract,
+        Divide,
+        Hue,
+        Saturation,
+        Color,
+        Luminosity,
+    );
+}
+
+/// Source-over with opacity and mask (identical to [`composite_px`] for Normal).
+fn normal_row(dst: &mut [f32], src: &[f32], opacity: f32, mask: Option<&[f32]>) {
+    for (i, (d, s)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate() {
+        let f = opacity * mask.map_or(1.0, |m| m[i]);
+        let as_ = s[3] * f;
+        if f <= 0.0 || as_ <= 0.0 {
+            continue;
+        }
+        let k = 1.0 - as_;
+        d[0] = s[0] * f + d[0] * k;
+        d[1] = s[1] * f + d[1] * k;
+        d[2] = s[2] * f + d[2] * k;
+        d[3] = as_ + d[3] * k;
+    }
+}
+
+/// [`composite_px`] over a row with a fixed blend function.
+#[inline(always)]
+fn composite_row_with(
+    dst: &mut [f32],
+    src: &[f32],
+    opacity: f32,
+    mask: Option<&[f32]>,
+    blend: impl Fn([f32; 3], [f32; 3]) -> [f32; 3],
+) {
+    for (i, (d, s)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate() {
+        let f = opacity * mask.map_or(1.0, |m| m[i]);
+        let as_ = s[3] * f;
+        if f <= 0.0 || as_ <= 0.0 {
+            continue;
+        }
+        let sp = [s[0] * f, s[1] * f, s[2] * f];
+        let ab = d[3];
+        let k_b = 1.0 - as_;
+        if ab <= 0.0 {
+            d[0] = sp[0] + d[0] * k_b;
+            d[1] = sp[1] + d[1] * k_b;
+            d[2] = sp[2] + d[2] * k_b;
+            d[3] = as_ + ab * k_b;
+            continue;
+        }
+        let inv_ab = 1.0 / ab;
+        let inv_as = 1.0 / as_;
+        let cb = [
+            (d[0] * inv_ab).clamp(0.0, 1.0),
+            (d[1] * inv_ab).clamp(0.0, 1.0),
+            (d[2] * inv_ab).clamp(0.0, 1.0),
+        ];
+        let cs = [
+            (sp[0] * inv_as).clamp(0.0, 1.0),
+            (sp[1] * inv_as).clamp(0.0, 1.0),
+            (sp[2] * inv_as).clamp(0.0, 1.0),
+        ];
+        let bl = blend(cb, cs);
+        let k_s = 1.0 - ab;
+        let k_bl = as_ * ab;
+        d[0] = sp[0] * k_s + d[0] * k_b + k_bl * bl[0];
+        d[1] = sp[1] * k_s + d[1] * k_b + k_bl * bl[1];
+        d[2] = sp[2] * k_s + d[2] * k_b + k_bl * bl[2];
+        d[3] = as_ + ab * k_b;
     }
 }
 
@@ -451,6 +561,64 @@ mod tests {
                 approx(out, [expect[0], expect[1], expect[2], 1.0], 1e-6),
                 "{mode:?} -> {out:?}"
             );
+        }
+    }
+
+    #[test]
+    fn specialized_rows_match_per_pixel_reference() {
+        // Deterministic premultiplied pixels covering transparent, partial and opaque alpha.
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state % 1001) as f32 / 1000.0
+        };
+        let n = 512;
+        let mut px = || {
+            let a = match (next() * 4.0) as u32 {
+                0 => 0.0,
+                1 => 1.0,
+                _ => next(),
+            };
+            [next() * a, next() * a, next() * a, a]
+        };
+        let dst0: Vec<f32> = (0..n).flat_map(|_| px()).collect();
+        let src: Vec<f32> = (0..n).flat_map(|_| px()).collect();
+        let mask: Vec<f32> = (0..n)
+            .map(|i| {
+                if i % 7 == 0 {
+                    0.0
+                } else {
+                    (i % 11) as f32 / 10.0
+                }
+            })
+            .collect();
+        for mode in BlendMode::ALL {
+            if mode == BlendMode::Dissolve {
+                continue;
+            }
+            for (opacity, m) in [(1.0, None), (0.6, None), (0.8, Some(&mask[..]))] {
+                let mut fast = dst0.clone();
+                composite_row(mode, &mut fast, &src, opacity, m, 0, 0, 1);
+                let mut reference = dst0.clone();
+                for i in 0..n {
+                    let f = opacity * m.map_or(1.0, |m| m[i]);
+                    if f <= 0.0 {
+                        continue;
+                    }
+                    let o = i * 4;
+                    let s = [src[o] * f, src[o + 1] * f, src[o + 2] * f, src[o + 3] * f];
+                    let d = [
+                        reference[o],
+                        reference[o + 1],
+                        reference[o + 2],
+                        reference[o + 3],
+                    ];
+                    reference[o..o + 4].copy_from_slice(&composite_px(mode, d, s));
+                }
+                assert_eq!(fast, reference, "{mode:?} opacity {opacity}");
+            }
         }
     }
 
