@@ -11,6 +11,7 @@ import { OptionsBar } from "./panels/OptionsBar";
 import { Toolbar } from "./panels/Toolbar";
 import { useAccount } from "./state/account";
 import { autosave, initEngine, openFiles } from "./state/actions";
+import { missingFeatures, unsupportedMessage } from "./lib/support";
 import { useDocs } from "./state/docs";
 import { usePrefs } from "./state/prefs";
 import { useUi } from "./state/ui";
@@ -42,7 +43,9 @@ export function App() {
   const autosaveMinutes = usePrefs((s) => s.autosaveMinutes);
 
   useEffect(() => {
-    void initEngine();
+    const missing = missingFeatures();
+    if (missing.length) useDocs.getState().set({ fatal: unsupportedMessage(missing) });
+    else void initEngine();
     consumeEmailToken();
     void announceRecovery();
     void useAccount.getState().refresh();
@@ -101,7 +104,7 @@ export function App() {
           <div role="alertdialog" aria-labelledby="fatal-title" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70">
             <div className="max-w-md rounded-md border border-line bg-panel p-5 text-sm">
               <h2 id="fatal-title" className="mb-2 font-semibold text-danger">
-                The image engine stopped
+                {fatal.startsWith("This browser lacks") ? "Unsupported browser" : "The image engine stopped"}
               </h2>
               <p className="mb-2 text-xs text-muted">{fatal}</p>
               <p className="mb-4 text-xs">Reload to restart it. Documents with recovery snapshots can be reopened from File ▸ Projects.</p>

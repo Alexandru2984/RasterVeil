@@ -78,8 +78,17 @@ export const useUi = create<UiState>((set, get) => ({
   set: (patch) => set(patch),
 }));
 
+/** Browser storage exhaustion (IndexedDB / Cache) surfaces as a DOMException. */
+export function isQuotaError(e: unknown): boolean {
+  return e instanceof DOMException && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED");
+}
+
 export function notifyError(e: unknown, prefix?: string): void {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = isQuotaError(e)
+    ? "Browser storage is full. Your open document is unaffected — free space by deleting projects in File ▸ Projects, or export the document to a file."
+    : e instanceof Error
+      ? e.message
+      : String(e);
   const text = prefix ? `${prefix}: ${msg}` : msg;
   useUi.getState().notify("error", capitalize(text));
 }

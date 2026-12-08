@@ -295,7 +295,7 @@ export function ColorRangeDialog() {
 
 // ------------------------------------------------------------------ fill & stroke
 
-type FillSource = "foreground" | "background" | "color" | "white" | "black" | "50-gray" | "content-aware";
+type FillSource = "foreground" | "background" | "color" | "white" | "black" | "50-gray" | "repair";
 
 export function FillDialog() {
   const d = activeDoc();
@@ -307,11 +307,11 @@ export function FillDialog() {
   const [preserve, setPreserve] = useState(false);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const color = source === "foreground" ? t.foreground : source === "background" ? t.background : source === "white" ? { r: 1, g: 1, b: 1, a: 1 } : source === "black" ? { r: 0, g: 0, b: 0, a: 1 } : source === "50-gray" ? { r: 0.5, g: 0.5, b: 0.5, a: 1 } : custom;
-  const command: Command | null = !layer || !d ? null : source === "content-aware" ? { cmd: "repair", id: layer.id } : { cmd: "fill", id: layer.id, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
-  const p = useDialogPreview(source === "content-aware" ? "Content-Aware Fill" : "Fill", command, true);
+  const command: Command | null = !layer || !d ? null : source === "repair" ? { cmd: "repair", id: layer.id } : { cmd: "fill", id: layer.id, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
+  const p = useDialogPreview(source === "repair" ? "Repair Fill" : "Fill", command, true);
   if (!d || !layer) return null;
   return (
-    <Dialog open modal={false} onClose={() => void p.cancel()} title="Fill" footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (source === "content-aware" && !d.info.selection.active)} />}>
+    <Dialog open modal={false} onClose={() => void p.cancel()} title="Fill" footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (source === "repair" && !d.info.selection.active)} />}>
       <div className="grid gap-3">
         <Field label="Contents">
           <Select
@@ -325,13 +325,13 @@ export function FillDialog() {
               ["white", "White"],
               ["black", "Black"],
               ["50-gray", "50% gray"],
-              ["content-aware", "Content-aware (repair selection)"],
+              ["repair", "Repair (smooth inpainting from the edges)"],
             ]}
           />
         </Field>
         {source === "color" && <ColorPicker value={custom} onChange={(c) => setCustom(c)} />}
-        {source === "content-aware" ? (
-          <p className="text-[11px] text-muted">{d.info.selection.active ? "Reconstructs the selected area from surrounding pixels (PatchMatch-style synthesis)." : "Make a selection around the area to repair first."}</p>
+        {source === "repair" ? (
+          <p className="text-[11px] text-muted">{d.info.selection.active ? "Fills the selection smoothly from its border pixels (diffusion inpainting). Best for small defects such as dust, wires or blemishes; it does not synthesize texture." : "Make a selection around the area to repair first."}</p>
         ) : (
           <>
             <Field label="Mode">
