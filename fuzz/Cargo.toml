@@ -1,0 +1,54 @@
+[package]
+name = "rasterveil-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "UNLICENSED"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+engine-codecs = { path = "../crates/engine-codecs" }
+engine-project = { path = "../crates/engine-project" }
+engine-filters = { path = "../crates/engine-filters" }
+engine-text = { path = "../crates/engine-text" }
+
+[[bin]]
+name = "decode_image"
+path = "fuzz_targets/decode_image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_load"
+path = "fuzz_targets/project_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cube_lut"
+path = "fuzz_targets/cube_lut.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_register"
+path = "fuzz_targets/font_register.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "project_structured"
+path = "fuzz_targets/project_structured.rs"
+test = false
+doc = false
+bench = false

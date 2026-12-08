@@ -1,0 +1,21 @@
+# Fuzzing
+
+Every parser that reads untrusted bytes has a [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) target. The targets need a nightly toolchain:
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz
+cargo +nightly fuzz run decode_image -- -max_total_time=600 -rss_limit_mb=2048
+```
+
+| Target | Input | Code under test |
+|---|---|---|
+| `decode_image` | arbitrary bytes | `engine_codecs::decode` with tight limits: PNG, JPEG, WebP, GIF, BMP, TIFF, OpenEXR |
+| `project_load` | arbitrary bytes | `.rvl` container header, index, checksums; `read_thumbnail`; `load` |
+| `project_structured` | length-prefixed resources | manifest JSON, layer, mask and tile decoding behind valid checksums |
+| `cube_lut` | UTF-8 text | `.cube` 3D LUT parser |
+| `font_register` | arbitrary bytes | TrueType/OpenType font loading (user-supplied fonts) |
+
+Seed corpora were generated with the engine's own encoders: one image per format, sample projects, a LUT and a bundled font.
+
+The `corpus/`, `artifacts/` and `target/` directories are git-ignored. Recorded results are in `docs/security/fuzzing.md`.

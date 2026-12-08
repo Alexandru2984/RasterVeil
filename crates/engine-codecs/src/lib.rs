@@ -352,6 +352,21 @@ pub struct EncodeOptions {
     pub embed_icc: bool,
 }
 
+impl EncodeOptions {
+    /// Options with the same defaults as the serialized form.
+    pub fn new(format: Format) -> Self {
+        EncodeOptions {
+            format,
+            quality: default_quality(),
+            depth: None,
+            background: white(),
+            flatten_alpha: false,
+            compression: one_u8(),
+            embed_icc: false,
+        }
+    }
+}
+
 fn default_quality() -> u8 {
     90
 }
