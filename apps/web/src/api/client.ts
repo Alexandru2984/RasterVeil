@@ -212,6 +212,5 @@ export const cloud = {
       onProgress,
     }),
   download: (id: string, version: number, onProgress?: (done: number, total: number) => void) => transfer<ArrayBuffer>("GET", `/projects/${uuid(id)}/versions/${version}/content`, { responseType: "arraybuffer", onProgress }),
-  putThumbnail: (id: string, png: Uint8Array<ArrayBuffer>) => transfer<void>("PUT", `/projects/${uuid(id)}/thumbnail`, { body: png, headers: { "Content-Type": "image/png" } }).promise,
   thumbnailUrl: (id: string, updated: string) => `${BASE}/projects/${uuid(id)}/thumbnail?v=${encodeURIComponent(updated)}`,
 };

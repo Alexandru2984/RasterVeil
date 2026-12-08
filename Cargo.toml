@@ -13,6 +13,7 @@ members = [
     "crates/engine-vector",
     "crates/engine-text",
     "crates/engine-wasm",
+    "apps/api",
 ]
 
 [workspace.package]

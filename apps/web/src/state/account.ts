@@ -63,7 +63,8 @@ export async function saveToCloud(doc: number, opts: { asNew?: boolean } = {}): 
   }
   try {
     useDocs.getState().patch(doc, { busy: "Preparing upload…" });
-    const { bytes, thumbnail } = await engine().call("save-project", { doc });
+    // The thumbnail is embedded in the project; the server extracts it.
+    const { bytes } = await engine().call("save-project", { doc });
     const hash = await sha256Hex(bytes);
     let link = opts.asNew ? null : d.cloud;
     if (!link) {
@@ -77,7 +78,6 @@ export async function saveToCloud(doc: number, opts: { asNew?: boolean } = {}): 
       cloud.upload(target.id, bytes, hash, target.version, { width: d.info.width, height: d.info.height }, setTransferProgress),
     );
     useDocs.getState().patch(doc, { cloud: { id: target.id, version: v.version } });
-    if (thumbnail) await cloud.putThumbnail(target.id, thumbnail).catch(() => undefined);
     await runOn(doc, { cmd: "mark-saved" });
     useUi.getState().notify("success", `Saved “${d.info.name}” to your account (version ${v.version}).`);
     return true;

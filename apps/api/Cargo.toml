@@ -1,0 +1,53 @@
+[package]
+name = "rasterveil-api"
+description = "RasterVeil account, synchronization and email service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rasterveil-api"
+path = "src/main.rs"
+
+[dependencies]
+engine-project = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "signal", "fs", "net", "time", "sync", "io-util"] }
+tower = { version = "0.5.3", features = ["util", "limit", "timeout", "load-shed"] }
+tower-http = { version = "0.7.1", features = ["trace", "request-id", "set-header", "limit", "timeout", "catch-panic", "sensitive-headers", "propagate-header"] }
+tower-sessions = { version = "0.15.0", default-features = false, features = ["axum-core"] }
+tower-sessions-sqlx-store = { version = "0.16.0", features = ["postgres"] }
+axum-login = "0.19.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "json", "migrate", "macros", "derive"] }
+utoipa = { version = "6.0.0", features = ["uuid", "time"] }
+argon2 = "0.6.0"
+totp-rs = { version = "6.0.0", features = ["otpauth"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+aes-gcm = "0.11.1"
+sha2 = "0.11.3"
+getrandom = "0.4"
+base64 = "0.22"
+subtle = "2.6"
+uuid = { version = "1.29", features = ["v4", "v7", "serde"] }
+time = { version = "0.3.55", features = ["serde", "serde-well-known", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
+governor = "0.10.4"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http-body-util = "0.1"
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+engine-core = { workspace = true }
+engine-document = { workspace = true }
+totp-rs = { version = "6.0.0", features = ["otpauth"] }
+
+[lints]
+workspace = true
