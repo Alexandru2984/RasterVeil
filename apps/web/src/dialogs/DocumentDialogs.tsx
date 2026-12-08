@@ -303,7 +303,7 @@ export function RotateArbitraryDialog() {
   );
 }
 
-const FORMATS: { value: ImageFormat; label: string; ext: string; depths: BitDepth[]; quality: boolean; alpha: boolean }[] = [
+const FORMATS: { value: ImageFormat; label: string; ext: string; depths: BitDepth[]; quality: boolean; alpha: boolean; layered?: boolean }[] = [
   { value: "png", label: "PNG", ext: "png", depths: ["u8", "u16"], quality: false, alpha: true },
   { value: "jpeg", label: "JPEG", ext: "jpg", depths: ["u8"], quality: true, alpha: false },
   { value: "webp", label: "WebP (lossless)", ext: "webp", depths: ["u8"], quality: false, alpha: true },
@@ -311,6 +311,8 @@ const FORMATS: { value: ImageFormat; label: string; ext: string; depths: BitDept
   { value: "exr", label: "OpenEXR (32-bit float)", ext: "exr", depths: ["f32"], quality: false, alpha: true },
   { value: "bmp", label: "BMP", ext: "bmp", depths: ["u8"], quality: false, alpha: false },
   { value: "gif", label: "GIF (256 colors)", ext: "gif", depths: ["u8"], quality: false, alpha: true },
+  { value: "psd", label: "Photoshop (layered PSD)", ext: "psd", depths: [], quality: false, alpha: true, layered: true },
+  { value: "ora", label: "OpenRaster (layered ORA)", ext: "ora", depths: [], quality: false, alpha: true, layered: true },
 ];
 
 export function ExportDialog() {
@@ -328,10 +330,12 @@ export function ExportDialog() {
   if (!d) return null;
   const f = FORMATS.find((x) => x.value === format) ?? FORMATS[0];
   if (!f) return null;
-  const effDepth = f.depths.includes(depth) ? depth : (f.depths[0] ?? "u8");
-  const region = selectionOnly && d.info.selection.bounds ? d.info.selection.bounds : null;
-  const outW = Math.max(1, Math.round(((region?.w ?? d.info.width) * scale) / 100));
-  const outH = Math.max(1, Math.round(((region?.h ?? d.info.height) * scale) / 100));
+  const layered = f.layered === true;
+  const effDepth = f.depths.includes(depth) ? depth : (f.depths[0] ?? d.info.depth);
+  const region = !layered && selectionOnly && d.info.selection.bounds ? d.info.selection.bounds : null;
+  const effScale = layered ? 100 : scale;
+  const outW = Math.max(1, Math.round(((region?.w ?? d.info.width) * effScale) / 100));
+  const outH = Math.max(1, Math.round(((region?.h ?? d.info.height) * effScale) / 100));
   const go = async () => {
     setBusy(true);
     const ok = await exportImage(
@@ -339,13 +343,13 @@ export function ExportDialog() {
       {
         format,
         quality,
-        depth: effDepth,
+        depth: layered ? null : effDepth,
         background: { ...bg, a: 1 },
-        flatten_alpha: !f.alpha || flatten,
+        flatten_alpha: !layered && (!f.alpha || flatten),
         compression: 6,
         embed_icc: icc,
         region,
-        scale: scale / 100,
+        scale: layered ? null : effScale / 100,
       },
       `${baseName(name)}.${f.ext}`,
     );
@@ -389,14 +393,24 @@ export function ExportDialog() {
             </span>
           </Field>
         )}
-        <Field label="Scale">
-          <NumberInput ariaLabel="Scale" className="w-24" value={scale} min={1} max={800} unit="%" onChange={setScale} />
-        </Field>
-        <Check label="Selection area only" checked={selectionOnly} disabled={!d.info.selection.active} onChange={setSelectionOnly} />
-        {f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
-        <Check label="Embed color profile (when the document has one)" checked={icc} onChange={setIcc} />
+        {layered ? (
+          <p className="text-[11px] text-muted">
+            Keeps layers, groups, masks, blend modes, opacity and visibility at the document size
+            {format === "psd" ? ", in 8 or 16 bits per channel (32-bit documents are saved as 16-bit)" : ""}. Text, shapes and smart objects become pixels; layer styles and adjustment layers appear only in the flattened image
+            {format === "ora" ? "; OpenRaster has no masks or clipping, so masks are applied to the pixels" : ""}.
+          </p>
+        ) : (
+          <>
+          <Field label="Scale">
+            <NumberInput ariaLabel="Scale" className="w-24" value={scale} min={1} max={800} unit="%" onChange={setScale} />
+          </Field>
+          <Check label="Selection area only" checked={selectionOnly} disabled={!d.info.selection.active} onChange={setSelectionOnly} />
+          {f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
+          <Check label="Embed color profile (when the document has one)" checked={icc} onChange={setIcc} />
+          </>
+        )}
         <p className="text-[11px] text-muted">
-          Output: {outW} × {outH} px{effDepth !== d.info.depth && " · bit depth converted"}
+          Output: {outW} × {outH} px{!layered && effDepth !== d.info.depth && " · bit depth converted"}
           {format === "gif" && " · colors are quantized to a 256-color palette"}
           {format === "jpeg" && " · lossy"}
         </p>

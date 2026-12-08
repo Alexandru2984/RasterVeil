@@ -152,6 +152,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-interchange"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "engine-codecs",
+ "engine-core",
+ "engine-document",
+ "engine-render",
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "engine-project"
 version = "0.1.0"
 dependencies = [
@@ -163,6 +175,18 @@ dependencies = [
  "lz4_flex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "engine-render"
+version = "0.1.0"
+dependencies = [
+ "engine-color",
+ "engine-core",
+ "engine-document",
+ "engine-filters",
+ "rustc-hash",
+ "serde",
 ]
 
 [[package]]
@@ -501,6 +525,7 @@ version = "0.0.0"
 dependencies = [
  "engine-codecs",
  "engine-filters",
+ "engine-interchange",
  "engine-project",
  "engine-text",
  "libfuzzer-sys",

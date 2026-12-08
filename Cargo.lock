@@ -803,6 +803,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-interchange"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "engine-codecs",
+ "engine-core",
+ "engine-document",
+ "engine-render",
+ "miniz_oxide 0.8.9",
+ "proptest",
+]
+
+[[package]]
 name = "engine-project"
 version = "0.1.0"
 dependencies = [
@@ -889,6 +902,7 @@ dependencies = [
  "engine-core",
  "engine-document",
  "engine-filters",
+ "engine-interchange",
  "engine-project",
  "engine-render",
  "engine-selection",

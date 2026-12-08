@@ -1,0 +1,226 @@
+//! Export → import round trips for PSD and OpenRaster.
+
+use engine_core::blend::BlendMode;
+use engine_core::buffer::ImageBuf;
+use engine_core::geom::IRect;
+use engine_core::ids::LayerId;
+use engine_core::mask::MaskGrid;
+use engine_core::pixel::BitDepth;
+use engine_document::Document;
+use engine_document::layer::{Layer, LayerKind, LayerMask, RasterContent};
+use engine_interchange::{Limits, ora, psd};
+use engine_render::composite::{CompositeOptions, composite_region};
+
+/// Straight RGBA gradient with partial transparency over `rect`.
+fn pixels(rect: IRect, depth: BitDepth, seed: f32) -> RasterContent {
+    let mut buf = ImageBuf::new(rect).expect("buf");
+    for (i, p) in buf.data.chunks_exact_mut(4).enumerate() {
+        let x = (i % rect.w as usize) as f32 / rect.w as f32;
+        let y = (i / rect.w as usize) as f32 / rect.h as f32;
+        let a = 0.25 + 0.75 * ((x + y + seed) * 0.5).fract();
+        p.copy_from_slice(&[x * a, y * a, seed.fract() * a, a]);
+    }
+    let mut rc = RasterContent::new(depth);
+    rc.pixels.write_from(&buf, rect, (0, 0));
+    rc
+}
+
+fn add(doc: &mut Document, parent: Option<LayerId>, index: usize, mut l: Layer) -> LayerId {
+    l.id = doc.alloc_id();
+    let id = l.id;
+    doc.insert_layer(l, parent, index).expect("insert");
+    id
+}
+
+/// A document exercising groups, masks, blend modes, opacity, fill,
+/// visibility, clipping and Unicode names.
+fn sample(depth: BitDepth) -> Document {
+    let mut doc = Document::new("sample", 300, 200, depth).expect("doc");
+    doc.begin("setup");
+    let tmp = LayerId(0);
+    add(
+        &mut doc,
+        None,
+        0,
+        Layer::new(
+            tmp,
+            "Base",
+            LayerKind::Raster(pixels(IRect::new(0, 0, 300, 200), depth, 0.1)),
+        ),
+    );
+    let group = add(
+        &mut doc,
+        None,
+        1,
+        Layer::new(
+            tmp,
+            "Grüppe ✓",
+            LayerKind::Group {
+                children: vec![],
+                pass_through: false,
+                expanded: true,
+            },
+        ),
+    );
+    let mut a = Layer::new(
+        tmp,
+        "Multiply",
+        LayerKind::Raster(pixels(IRect::new(-20, 30, 180, 120), depth, 0.4)),
+    );
+    a.blend_mode = BlendMode::Multiply;
+    a.opacity = 0.6;
+    let mut grid = MaskGrid::new(255);
+    grid.fill_rect(IRect::new(0, 0, 60, 200), 0);
+    a.mask = Some(LayerMask {
+        grid,
+        offset: (0, 0),
+        enabled: true,
+        linked: true,
+        density: 1.0,
+        feather: 0.0,
+    });
+    add(&mut doc, Some(group), 0, a);
+    let mut b = Layer::new(
+        tmp,
+        "Clipped soft light",
+        LayerKind::Raster(pixels(IRect::new(100, 50, 150, 100), depth, 0.7)),
+    );
+    b.blend_mode = BlendMode::SoftLight;
+    b.clipped = true;
+    // 0.6 = 153/255 is exact in PSD, which stores opacities as bytes.
+    b.fill_opacity = 0.6;
+    add(&mut doc, Some(group), 1, b);
+    let mut hidden = Layer::new(
+        tmp,
+        "Hidden",
+        LayerKind::Raster(pixels(IRect::new(10, 10, 40, 40), depth, 0.9)),
+    );
+    hidden.visible = false;
+    add(&mut doc, None, 2, hidden);
+    doc.commit();
+    doc
+}
+
+fn names(doc: &Document, ids: &[LayerId], out: &mut Vec<String>) {
+    for id in ids {
+        let l = doc.layer(*id).expect("layer");
+        out.push(l.name.clone());
+        if let LayerKind::Group { children, .. } = &l.kind {
+            out.push("[".into());
+            names(doc, children, out);
+            out.push("]".into());
+        }
+    }
+}
+
+fn find<'a>(doc: &'a Document, name: &str) -> &'a Layer {
+    doc.layers()
+        .find(|l| l.name == name)
+        .expect("layer by name")
+}
+
+fn max_diff(a: &Document, b: &Document) -> f32 {
+    let ca = composite_region(a, a.canvas_rect(), &CompositeOptions::default()).expect("a");
+    let cb = composite_region(b, b.canvas_rect(), &CompositeOptions::default()).expect("b");
+    ca.data
+        .iter()
+        .zip(cb.data.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn psd_round_trip_preserves_structure_and_pixels() {
+    for depth in [BitDepth::U8, BitDepth::U16] {
+        let doc = sample(depth);
+        let out = psd::write(&doc).expect("write");
+        assert_eq!(&out.bytes[..4], b"8BPS");
+        let back = psd::read(&out.bytes, "back", &Limits::default())
+            .expect("read")
+            .document;
+        assert_eq!(back.depth(), depth);
+        assert_eq!((back.width(), back.height()), (300, 200));
+        let (mut n1, mut n2) = (vec![], vec![]);
+        names(&doc, doc.root(), &mut n1);
+        names(&back, back.root(), &mut n2);
+        assert_eq!(n1, n2, "layer tree");
+        let m = find(&back, "Multiply");
+        assert_eq!(m.blend_mode, BlendMode::Multiply);
+        assert!((m.opacity - 0.6).abs() < 0.003);
+        assert!(m.mask.is_some());
+        let c = find(&back, "Clipped soft light");
+        assert!(c.clipped);
+        assert_eq!(c.blend_mode, BlendMode::SoftLight);
+        assert!((c.fill_opacity - 0.6).abs() < 0.003);
+        assert!(!find(&back, "Hidden").visible);
+        let tol = if depth == BitDepth::U8 {
+            3.0 / 255.0
+        } else {
+            2e-4
+        };
+        let d = max_diff(&doc, &back);
+        assert!(d <= tol, "{depth:?}: composite differs by {d}");
+    }
+}
+
+#[test]
+fn ora_round_trip_preserves_structure_and_pixels() {
+    for depth in [BitDepth::U8, BitDepth::U16] {
+        let doc = sample(depth);
+        let out = ora::write(&doc).expect("write");
+        assert_eq!(&out.bytes[30..38], b"mimetype");
+        assert!(
+            out.warnings.iter().any(|w| w.contains("clipping")),
+            "{:?}",
+            out.warnings
+        );
+        let back = ora::read(&out.bytes, "back", &Limits::default())
+            .expect("read")
+            .document;
+        assert_eq!(back.depth(), depth);
+        let (mut n1, mut n2) = (vec![], vec![]);
+        names(&doc, doc.root(), &mut n1);
+        names(&back, back.root(), &mut n2);
+        assert_eq!(n1, n2, "layer tree");
+        assert_eq!(find(&back, "Multiply").blend_mode, BlendMode::Multiply);
+        assert!(!find(&back, "Hidden").visible);
+        // Without clipping the images differ; compare a document without it.
+        let mut unclipped = sample(depth);
+        unclipped.begin("unclip");
+        let id = find(&unclipped, "Clipped soft light").id;
+        unclipped.layer_mut(id).expect("l").clipped = false;
+        unclipped.commit();
+        let tol = if depth == BitDepth::U8 {
+            3.0 / 255.0
+        } else {
+            2e-4
+        };
+        let d = max_diff(&unclipped, &back);
+        assert!(d <= tol, "{depth:?}: composite differs by {d}");
+    }
+}
+
+#[test]
+fn malformed_input_is_rejected_without_panicking() {
+    let doc = sample(BitDepth::U8);
+    let psd_bytes = psd::write(&doc).expect("psd").bytes;
+    let ora_bytes = ora::write(&doc).expect("ora").bytes;
+    let limits = Limits::default();
+    for cut in [0, 10, 26, 40, 100, psd_bytes.len() / 2, psd_bytes.len() - 1] {
+        let _ = psd::read(&psd_bytes[..cut], "x", &limits);
+    }
+    for cut in [0, 10, 50, ora_bytes.len() / 2, ora_bytes.len() - 1] {
+        let _ = ora::read(&ora_bytes[..cut], "x", &limits);
+    }
+    let mut flipped = psd_bytes.clone();
+    for i in (30..flipped.len()).step_by(97) {
+        flipped[i] ^= 0x5a;
+    }
+    let _ = psd::read(&flipped, "x", &limits);
+    let small = Limits {
+        max_dimension: 100,
+        ..Limits::default()
+    };
+    assert!(psd::read(&psd_bytes, "x", &small).is_err());
+    assert!(ora::read(&ora_bytes, "x", &small).is_err());
+}

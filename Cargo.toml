@@ -12,6 +12,7 @@ members = [
     "crates/engine-project",
     "crates/engine-vector",
     "crates/engine-text",
+    "crates/engine-interchange",
     "crates/engine-wasm",
     "crates/engine-bench",
     "apps/api",
@@ -39,6 +40,7 @@ engine-vector = { path = "crates/engine-vector" }
 engine-text = { path = "crates/engine-text" }
 engine-codecs = { path = "crates/engine-codecs" }
 engine-project = { path = "crates/engine-project" }
+engine-interchange = { path = "crates/engine-interchange" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -22,6 +22,7 @@ engine-vector.workspace = true
 engine-text.workspace = true
 engine-codecs.workspace = true
 engine-project.workspace = true
+engine-interchange.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rustc-hash.workspace = true

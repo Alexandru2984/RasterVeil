@@ -15,7 +15,9 @@ cargo +nightly fuzz run decode_image -- -max_total_time=600 -rss_limit_mb=2048
 | `project_structured` | length-prefixed resources | manifest JSON, layer, mask and tile decoding behind valid checksums |
 | `cube_lut` | UTF-8 text | `.cube` 3D LUT parser |
 | `font_register` | arbitrary bytes | TrueType/OpenType font loading (user-supplied fonts) |
+| `psd_load` | arbitrary bytes | PSD/PSB reader: resources, layer records, tagged blocks, RLE and ZIP channels, flattened image |
+| `ora_load` | arbitrary bytes | OpenRaster reader: ZIP directory, inflate, `stack.xml`, layer PNGs |
 
-Seed corpora were generated with the engine's own encoders: one image per format, sample projects, a LUT and a bundled font.
+Seed corpora were generated with the engine's own encoders: one image per format, sample projects, a LUT and a bundled font. The PSD and ORA seeds include files written by RasterVeil, by psd-tools (raw, RLE, ZIP and ZIP-with-prediction channels, groups) and by Python's `zipfile`.
 
 The `corpus/`, `artifacts/` and `target/` directories are git-ignored. Recorded results are in `docs/security/fuzzing.md`.

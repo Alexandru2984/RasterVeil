@@ -14,6 +14,7 @@ engine-codecs = { path = "../crates/engine-codecs" }
 engine-project = { path = "../crates/engine-project" }
 engine-filters = { path = "../crates/engine-filters" }
 engine-text = { path = "../crates/engine-text" }
+engine-interchange = { path = "../crates/engine-interchange" }
 
 [[bin]]
 name = "decode_image"
@@ -49,6 +50,20 @@ debug = 1
 [[bin]]
 name = "project_structured"
 path = "fuzz_targets/project_structured.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "psd_load"
+path = "fuzz_targets/psd_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ora_load"
+path = "fuzz_targets/ora_load.rs"
 test = false
 doc = false
 bench = false

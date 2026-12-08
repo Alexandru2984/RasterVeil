@@ -1,0 +1,22 @@
+[package]
+name = "engine-interchange"
+description = "Layered interchange formats: Photoshop PSD/PSB import and PSD export, OpenRaster import and export."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-document.workspace = true
+engine-render.workspace = true
+engine-codecs.workspace = true
+miniz_oxide = "0.8"
+crc32fast = "1.5"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -156,6 +156,13 @@ impl EngineHost {
 
     /// Opens a raster image as a new document.
     pub fn open_image(&mut self, bytes: &[u8], name: &str) -> EngineResult<(u32, Vec<String>)> {
+        if let Some(imported) = read_layered(bytes, name)? {
+            let mut doc = imported.document;
+            doc.metadata.source_format = Some(engine_codecs::sniff(bytes).extension().to_string());
+            let id = self.insert_doc(doc);
+            self.refresh(id);
+            return Ok((id, imported.warnings));
+        }
         let img = engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?;
         let depth = img.pixels.depth();
         let mut doc = Document::new(name, img.width, img.height, depth)?;
@@ -200,7 +207,10 @@ impl EngineHost {
         name: &str,
         smart: bool,
     ) -> EngineResult<(LayerId, Vec<String>)> {
-        let img = engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?;
+        let img = match read_layered(bytes, name)? {
+            Some(imported) => flatten_imported(imported, engine_codecs::sniff(bytes))?,
+            None => engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?,
+        };
         let st = self.doc_mut(doc_id)?;
         if st.session.is_some() {
             return Err(EngineError::InvalidParameter(
@@ -531,6 +541,25 @@ impl EngineHost {
         opts: &ExportOptions,
     ) -> EngineResult<engine_codecs::Encoded> {
         let st = self.doc_mut(doc_id)?;
+        if let Some(layered) = layered_format(opts.encode.format) {
+            if opts.region.is_some()
+                || opts.layers.as_ref().is_some_and(|l| !l.is_empty())
+                || opts.scale.is_some_and(|s| (s - 1.0).abs() > 1e-6)
+            {
+                return Err(EngineError::InvalidParameter(
+                    "layered formats export the whole document at full size".into(),
+                ));
+            }
+            let out = match layered {
+                Layered::Psd => engine_interchange::psd::write(&st.doc)?,
+                Layered::Ora => engine_interchange::ora::write(&st.doc)?,
+            };
+            return Ok(engine_codecs::Encoded {
+                bytes: out.bytes,
+                mime: opts.encode.format.mime(),
+                warnings: out.warnings,
+            });
+        }
         let canvas = st.doc.canvas_rect();
         let region = opts.region.map(|r| r.intersect(&canvas)).unwrap_or(canvas);
         if region.is_empty() {
@@ -603,6 +632,71 @@ pub struct ExportOptions {
     pub layers: Option<Vec<LayerId>>,
     #[serde(default)]
     pub scale: Option<f64>,
+}
+
+enum Layered {
+    Psd,
+    Ora,
+}
+
+fn layered_format(f: engine_codecs::Format) -> Option<Layered> {
+    match f {
+        engine_codecs::Format::Psd => Some(Layered::Psd),
+        engine_codecs::Format::Ora => Some(Layered::Ora),
+        _ => None,
+    }
+}
+
+/// Reads PSD/PSB and OpenRaster files; `None` for other formats.
+fn read_layered(bytes: &[u8], name: &str) -> EngineResult<Option<engine_interchange::Imported>> {
+    let limits = engine_interchange::Limits::default();
+    Ok(match layered_format(engine_codecs::sniff(bytes)) {
+        Some(Layered::Psd) => Some(engine_interchange::psd::read(bytes, name, &limits)?),
+        Some(Layered::Ora) => Some(engine_interchange::ora::read(bytes, name, &limits)?),
+        None => None,
+    })
+}
+
+/// Flattens an imported layered document into a single image (for Place).
+fn flatten_imported(
+    imported: engine_interchange::Imported,
+    format: engine_codecs::Format,
+) -> EngineResult<engine_codecs::DecodedImage> {
+    let doc = imported.document;
+    let mut buf = engine_render::composite_region(
+        &doc,
+        doc.canvas_rect(),
+        &engine_render::CompositeOptions::default(),
+    )?;
+    buf.unpremultiply();
+    let pixels = match doc.depth() {
+        BitDepth::U8 => engine_codecs::Pixels::U8(
+            buf.data
+                .iter()
+                .map(|v| engine_core::pixel::f32_to_u8(*v))
+                .collect(),
+        ),
+        BitDepth::U16 => engine_codecs::Pixels::U16(
+            buf.data
+                .iter()
+                .map(|v| engine_core::pixel::f32_to_u16(*v))
+                .collect(),
+        ),
+        BitDepth::F32 => engine_codecs::Pixels::F32(buf.data.clone()),
+    };
+    let mut warnings = imported.warnings;
+    warnings.push("The layered file was flattened into one layer.".into());
+    Ok(engine_codecs::DecodedImage {
+        width: doc.width(),
+        height: doc.height(),
+        pixels,
+        format,
+        icc_profile: doc.metadata.icc_profile.as_deref().cloned(),
+        exif: None,
+        orientation: 1,
+        has_alpha: true,
+        warnings,
+    })
 }
 
 fn decoded_to_raster(img: &engine_codecs::DecodedImage) -> EngineResult<RasterContent> {

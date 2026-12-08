@@ -50,7 +50,7 @@ function isProject(bytes: ArrayBuffer): boolean {
 }
 
 /** Formats decoded natively by the engine. */
-const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr"]);
+const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr", "psd", "ora"]);
 /** Formats that fall back to the browser's own decoder (8-bit sRGB). */
 const BROWSER: ReadonlySet<ImageFormat> = new Set(["avif", "heif", "jxl", "svg"]);
 
@@ -90,8 +90,6 @@ async function readForEngine(file: File): Promise<{ bytes: ArrayBuffer; warnings
     const what = format === "svg" || format === "unknown" ? "SVG was rasterized" : `${format.toUpperCase()} was decoded by the browser`;
     return { bytes: png, warnings: [`${what} at 8 bits per channel; embedded color profiles and metadata are not preserved.`], project: false };
   }
-  if (format === "psd") throw new Error("Photoshop (PSD) files are not supported yet. Export a flattened PNG or TIFF from the source application.");
-  if (format === "ora") throw new Error("OpenRaster files are not supported yet.");
   throw new Error(`${file.name} is not a supported image format.`);
 }
 
