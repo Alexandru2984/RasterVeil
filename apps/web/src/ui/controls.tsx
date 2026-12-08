@@ -357,6 +357,9 @@ export function Segmented<T extends string>({ value, onChange, options, ariaLabe
           type="button"
           role="radio"
           aria-checked={o.value === value}
+          // Named explicitly: inside a <label> (Field), the first button
+          // would otherwise take the field's label as its name.
+          aria-label={typeof o.label === "string" ? o.label : o.title}
           key={o.value}
           title={o.title}
           onClick={() => onChange(o.value)}

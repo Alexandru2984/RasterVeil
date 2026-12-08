@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { engine, memoryBudget } from "../engine/client";
 import { formatBytes } from "../lib/format";
 import { ACTIONS, shortcutLabel, TOOL_KEYS, type Action } from "../menus/actions";
 import { useDocs } from "../state/docs";
-import { DEFAULT_PREFS, usePrefs, type CheckerTone } from "../state/prefs";
+import { DEFAULT_PREFS, rendererOverride, usePrefs, type CheckerTone } from "../state/prefs";
+import type { RendererPreference } from "@rasterveil/wasm-bridge";
 import type { ToolId } from "../state/tools";
 import { useUi } from "../state/ui";
 import { toolLabel } from "../tools";
@@ -91,9 +92,48 @@ export function ShortcutsDialog() {
   );
 }
 
+function RendererInfo() {
+  const renderer = useDocs((s) => s.renderer);
+  const [status, setStatus] = useState(renderer);
+  useEffect(() => {
+    let live = true;
+    void engine()
+      .call("renderer-state", {})
+      .then((r) => live && setStatus(r), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [renderer]);
+  if (!status) return <dd>Not started</dd>;
+  if (status.backend === "cpu") {
+    return (
+      <dd>
+        CPU tile compositor (WebAssembly)
+        {status.fallbackReason && <span className="block text-muted">{status.fallbackReason}</span>}
+      </dd>
+    );
+  }
+  const g = status.gpu;
+  return (
+    <dd>
+      WebGPU · {g?.adapter.adapter || "unknown adapter"}
+      {g?.adapter.software && " (software rasterizer)"}
+      {g && (
+        <span className="block text-muted">
+          {g.adapter.backend} · {g.adapter.deviceType}
+          {g.adapter.driver ? ` · ${g.adapter.driver}` : ""} · GPU budget {formatBytes(g.budget.arenaBytes + g.budget.cacheBytes + g.budget.stackBytes)}
+          {g.allocatedBytes !== undefined ? `, ${formatBytes(g.allocatedBytes)} allocated` : ""}
+        </span>
+      )}
+      <Button variant="ghost" className="mt-1" onClick={() => void engine().call("lose-gpu", {})}>
+        Test GPU recovery
+      </Button>
+    </dd>
+  );
+}
+
 export function AboutDialog() {
   const version = useDocs((s) => s.version);
-  const gpu = typeof navigator !== "undefined" && "gpu" in navigator;
   return (
     <Dialog open onClose={close} title="About RasterVeil" footer={<Button onClick={close}>Close</Button>}>
       <div className="grid gap-3 text-xs">
@@ -104,7 +144,7 @@ export function AboutDialog() {
           <dt className="text-muted">Engine</dt>
           <dd>{version || "not loaded"}</dd>
           <dt className="text-muted">Rendering</dt>
-          <dd>CPU tile compositor (WebAssembly){gpu ? " · WebGPU detected but not used yet" : ""}</dd>
+          <RendererInfo />
           <dt className="text-muted">Threads</dt>
           <dd>{typeof crossOriginIsolated !== "undefined" && crossOriginIsolated ? "cross-origin isolated" : "single worker"}</dd>
           <dt className="text-muted">Telemetry</dt>
@@ -195,6 +235,24 @@ export function PreferencesDialog() {
             />
           </Field>
           <p className="text-[11px] text-muted">The engine evicts render caches above this budget. Automatic uses about a third of device memory, up to {formatBytes(2.5 * 1024 ** 3)}.</p>
+        </section>
+        <section className="grid gap-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Rendering</h3>
+          <Field label="Viewport renderer">
+            <Segmented<RendererPreference>
+              ariaLabel="Viewport renderer"
+              value={p.renderer}
+              onChange={(renderer) => p.setPrefs({ renderer })}
+              options={[
+                { value: "auto", label: "WebGPU when available" },
+                { value: "cpu", label: "CPU only" },
+              ]}
+            />
+          </Field>
+          <p className="text-[11px] text-muted">
+            The WebGPU renderer composites and displays the canvas on the graphics card; layer styles and exports always use the CPU reference engine.
+            {rendererOverride() && ` The page address currently forces “${rendererOverride()}”.`}
+          </p>
         </section>
         <section className="grid gap-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Transparency</h3>

@@ -2,15 +2,15 @@
 // selection, guides, rulers and tool feedback are drawn on an overlay
 // canvas on the UI thread.
 
-import type { ViewState } from "@rasterveil/wasm-bridge";
+import type { RendererState, ViewState } from "@rasterveil/wasm-bridge";
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { engine } from "../engine/client";
+import { engine, gpuBudget } from "../engine/client";
 import { apply, docToScreen, fitView, screenToDoc, zoomAt, type ViewParams, type Vec } from "../lib/geometry";
 import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
-import { CHECKER_COLORS, usePrefs } from "../state/prefs";
+import { CHECKER_COLORS, rendererOverride, usePrefs } from "../state/prefs";
 import { TOOLS } from "../tools";
 import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../tools/move";
 import { panBy } from "../tools/navigation";
@@ -45,6 +45,9 @@ export function Viewport() {
   const showSelection = useUi((s) => s.showSelection);
   const checkerSize = usePrefs((s) => s.checkerSize);
   const checkerTone = usePrefs((s) => s.checkerTone);
+  const rendererPref = usePrefs((s) => s.renderer);
+  const renderer = rendererOverride() ?? rendererPref;
+  const canvasEpoch = useDocs((s) => s.canvasEpoch);
   const [size, setSize] = useState<Size>({ w: 0, h: 0, dpr: 1 });
   const [cursor, setCursor] = useState("default");
 
@@ -108,26 +111,37 @@ export function Viewport() {
   }, []);
 
   // ------------------------------------------------------- attach canvas
+  // The canvas element is keyed by the renderer choice and the canvas epoch:
+  // a canvas transferred to the worker (and possibly holding a WebGPU
+  // context) cannot be reused, so a change mounts a fresh element.
+  // After a canvas reset (GPU lost and not recoverable) the new canvas uses
+  // the CPU renderer.
+  const attachMode = canvasEpoch > 0 ? "cpu" : renderer;
   useEffect(() => {
     const c = canvasRef.current;
     if (!c || !ready || transferred.has(c)) return;
     transferred.add(c);
+    const attached = (r: RendererState) => useDocs.getState().set({ renderer: { backend: r.backend, gpu: r.gpu, fallbackReason: r.fallbackReason } });
     if (typeof c.transferControlToOffscreen === "function") {
       const off = c.transferControlToOffscreen();
-      void engine().call("attach-canvas", { canvas: off }, [off]);
+      engine()
+        .call("attach-canvas", { canvas: off, renderer: attachMode, gpuBudget: gpuBudget() }, [off])
+        .then(attached, () => undefined);
       return;
     }
-    // Fallback: the worker posts ImageBitmaps.
+    // Fallback: the worker posts ImageBitmaps (CPU renderer only).
     const ctx = c.getContext("bitmaprenderer");
-    void engine().call("attach-canvas", { canvas: null });
-    engine().on((ev) => {
+    engine()
+      .call("attach-canvas", { canvas: null, renderer: "cpu", gpuBudget: 0 })
+      .then(attached, () => undefined);
+    return engine().on((ev) => {
       if (ev.event === "frame" && ev.bitmap && ctx) {
         c.width = ev.bitmap.width;
         c.height = ev.bitmap.height;
         ctx.transferFromImageBitmap(ev.bitmap);
       }
     });
-  }, [ready]);
+  }, [ready, attachMode, canvasEpoch]);
 
   // ------------------------------------------------------------ view sync
   useEffect(() => {
@@ -427,7 +441,7 @@ export function Viewport() {
       onDragLeave={() => setDropping(false)}
       onDrop={onDrop}
     >
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" style={{ visibility: entry ? "visible" : "hidden" }} aria-hidden />
+      <canvas key={`${attachMode}:${canvasEpoch}`} ref={canvasRef} data-testid="render-canvas" className="absolute inset-0 h-full w-full" style={{ visibility: entry ? "visible" : "hidden" }} aria-hidden />
       <canvas
         ref={overlayRef}
         data-testid="viewport"

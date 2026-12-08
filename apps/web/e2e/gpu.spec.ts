@@ -1,0 +1,199 @@
+// WebGPU renderer end to end. Runs in the "chromium-webgpu" project, whose
+// browser is started with --enable-unsafe-webgpu: on machines without a
+// GPU Chromium provides its SwiftShader (software) WebGPU adapter, which
+// exercises the same code paths. Timings from this project say nothing
+// about GPU performance.
+
+import { expect, test, type Page } from "@playwright/test";
+
+const errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors.length = 0;
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text())) errors.push(m.text());
+  });
+});
+
+test.afterEach(() => {
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+async function open(page: Page, query = "") {
+  await page.goto(`/${query}`);
+  await expect(page.getByRole("button", { name: "New…" })).toBeEnabled();
+}
+
+const badge = (page: Page) => page.getByTestId("renderer-badge");
+
+/** Opens a generated PNG with gradients, transparency and hard edges. */
+async function openTestImage(page: Page) {
+  const b64 = await page.evaluate(async () => {
+    const c = new OffscreenCanvas(640, 480);
+    const g = c.getContext("2d")!;
+    const lg = g.createLinearGradient(0, 0, 640, 480);
+    lg.addColorStop(0, "#1d4ed8");
+    lg.addColorStop(0.5, "rgba(250, 204, 21, 0.6)");
+    lg.addColorStop(1, "#dc2626");
+    g.fillStyle = lg;
+    g.fillRect(0, 0, 640, 400);
+    g.fillStyle = "rgba(16, 185, 129, 0.5)";
+    g.beginPath();
+    g.arc(320, 240, 150, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#111827";
+    for (let i = 0; i < 640; i += 32) g.fillRect(i, 420, 16, 40);
+    const blob = await c.convertToBlob({ type: "image/png" });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let s = "";
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  await (await chooser).setFiles({ name: "gpu-test.png", mimeType: "image/png", buffer: Buffer.from(b64, "base64") });
+  await expect(page.getByRole("tab", { name: /gpu-test\.png/ })).toBeVisible();
+}
+
+async function stroke(page: Page, from: [number, number], to: [number, number]) {
+  const box = await page.getByTestId("viewport").boundingBox();
+  if (!box) throw new Error("no viewport");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx + from[0], cy + from[1]);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(cx + from[0] + ((to[0] - from[0]) * i) / 12, cy + from[1] + ((to[1] - from[1]) * i) / 12);
+  await page.mouse.up();
+}
+
+/** Screenshot of the canvas area once two consecutive captures agree. */
+async function settledFrame(page: Page): Promise<Buffer> {
+  const box = await page.getByTestId("render-canvas").boundingBox();
+  if (!box) throw new Error("no render canvas");
+  const clip = { x: Math.round(box.x), y: Math.round(box.y), width: Math.floor(box.width), height: Math.floor(box.height) };
+  let prev = await page.screenshot({ clip });
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(150);
+    const next = await page.screenshot({ clip });
+    if (next.equals(prev)) return next;
+    prev = next;
+  }
+  throw new Error("the canvas did not settle");
+}
+
+/** Pixels whose channels differ by more than `tol`, decoded in the page. */
+async function differingPixels(page: Page, a: Buffer, b: Buffer, tol: number): Promise<{ n: number; total: number; max: number }> {
+  return page.evaluate(
+    async ([a64, b64, t]) => {
+      const decode = async (s: string) => {
+        const bytes = Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        const g = c.getContext("2d")!;
+        g.drawImage(bmp, 0, 0);
+        return g.getImageData(0, 0, bmp.width, bmp.height).data;
+      };
+      const [x, y] = await Promise.all([decode(a64), decode(b64)]);
+      if (x.length !== y.length) return { n: -1, total: 0, max: 255 };
+      let n = 0;
+      let max = 0;
+      for (let i = 0; i < x.length; i += 4) {
+        const d = Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2]));
+        max = Math.max(max, d);
+        if (d > t) n++;
+      }
+      return { n, total: x.length / 4, max };
+    },
+    [a.toString("base64"), b.toString("base64"), tol] as const,
+  );
+}
+
+async function buildScene(page: Page) {
+  await openTestImage(page);
+  await page.keyboard.press("Control+Shift+n");
+  await expect(page.getByRole("tree", { name: "Layers" }).getByText("Layer 1")).toBeVisible();
+  await page.keyboard.press("b");
+  await stroke(page, [-150, -80], [150, 90]);
+  await stroke(page, [-150, 90], [150, -80]);
+  await page.getByLabel("Layer blend mode").selectOption("multiply");
+  await page.getByRole("textbox", { name: "Layer opacity" }).fill("70");
+  await page.getByRole("textbox", { name: "Layer opacity" }).press("Enter");
+}
+
+async function setRenderer(page: Page, label: "WebGPU when available" | "CPU only") {
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await page.getByRole("menuitem", { name: /Preferences/ }).click();
+  const dlg = page.getByRole("dialog", { name: "Preferences" });
+  await dlg.getByRole("radio", { name: label }).click();
+  await dlg.getByRole("button", { name: "Done" }).click();
+}
+
+test("presents through WebGPU and matches the CPU renderer", async ({ page }) => {
+  await open(page);
+  await expect(badge(page)).toHaveText("WebGPU");
+  await buildScene(page);
+  await expect(badge(page)).toHaveText("WebGPU");
+  const gpu = await settledFrame(page);
+
+  await setRenderer(page, "CPU only");
+  await expect(badge(page)).toHaveText("CPU");
+  const cpu = await settledFrame(page);
+
+  // The view is zoomed to fit (bilinear sampling): the GPU shader rounds
+  // like the CPU renderer, so at most a few pixels differ by one step.
+  const d = await differingPixels(page, gpu, cpu, 2);
+  console.log(`WebGPU vs CPU frame: ${d.n}/${d.total} pixels differ by more than 2 (max ${d.max})`);
+  expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBeLessThanOrEqual(d.total / 1000);
+
+  await setRenderer(page, "WebGPU when available");
+  await expect(badge(page)).toHaveText("WebGPU");
+  const again = await settledFrame(page);
+  expect((await differingPixels(page, gpu, again, 0)).n).toBe(0);
+});
+
+async function loseDevice(page: Page) {
+  await page.getByRole("menuitem", { name: "Help" }).click();
+  await page.getByRole("menuitem", { name: /About/ }).click();
+  const about = page.getByRole("dialog", { name: "About RasterVeil" });
+  await about.getByRole("button", { name: "Test GPU recovery" }).click();
+  await about.getByRole("button", { name: "Close" }).first().click();
+  await expect(about).toBeHidden();
+}
+
+test("recovers from a lost GPU device and falls back to the CPU", async ({ page }) => {
+  await open(page);
+  await buildScene(page);
+  await expect(badge(page)).toHaveText("WebGPU");
+  const before = await settledFrame(page);
+
+  // A device loss re-initializes WebGPU on the same canvas; the document
+  // is recomposited from the CPU-side source of truth.
+  await loseDevice(page);
+  await page.waitForTimeout(1500);
+  await expect(badge(page)).toHaveText("WebGPU");
+  const recovered = await settledFrame(page);
+  expect((await differingPixels(page, before, recovered, 0)).n).toBe(0);
+
+  // Repeated losses: after a bounded number of re-initializations the
+  // viewport gets a new canvas and continues on the CPU renderer.
+  for (let i = 0; i < 4 && (await badge(page).textContent()) !== "CPU"; i++) {
+    await loseDevice(page);
+    await page.waitForTimeout(1500);
+  }
+  await expect(badge(page)).toHaveText("CPU");
+  await expect(page.getByText(/The GPU renderer stopped/)).toBeVisible();
+  // Dismiss the notices (they overlap the canvas in the capture).
+  while ((await page.getByRole("button", { name: "Dismiss" }).count()) > 0) await page.getByRole("button", { name: "Dismiss" }).first().click();
+  const cpu = await settledFrame(page);
+  const d = await differingPixels(page, before, cpu, 2);
+  expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBeLessThanOrEqual(d.total / 1000);
+  // Editing keeps working on the CPU path.
+  await stroke(page, [-100, 0], [100, 0]);
+  await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: /Brush/ }).last()).toHaveAttribute("aria-current", "step");
+});
+
+test("the renderer=cpu address parameter forces the CPU renderer", async ({ page }) => {
+  await open(page, "?renderer=cpu");
+  await expect(badge(page)).toHaveText("CPU");
+});

@@ -25,7 +25,7 @@ Development-only tools are not distributed: Vite, TypeScript, Tailwind CSS, ESLi
 
 ## Rust crates
 
-The engine (compiled to WebAssembly) and the API link roughly 380 crates from crates.io. Every crate is permissively licensed, and `cargo deny check licenses` enforces the allow-list in `deny.toml`. Most crates are dual-licensed MIT / Apache-2.0.
+The engine (compiled to WebAssembly) and the API link roughly 450 crates from crates.io. Every crate is permissively licensed, and `cargo deny check licenses` enforces the allow-list in `deny.toml`. Most crates are dual-licensed MIT / Apache-2.0.
 
 Notable components:
 
@@ -37,7 +37,8 @@ Notable components:
 | Vector rasterization | tiny-skia | BSD-3-Clause |
 | FFT | rustfft | MIT / Apache-2.0 |
 | Compression | lz4_flex | MIT |
-| WebAssembly bindings | wasm-bindgen, js-sys, web-sys | MIT / Apache-2.0 |
+| WebAssembly bindings | wasm-bindgen, js-sys, web-sys, wasm-bindgen-futures | MIT / Apache-2.0 |
+| GPU (WebGPU, Vulkan for tests) | wgpu, wgpu-core, wgpu-hal, wgpu-types, naga, ash, gpu-allocator, bytemuck | MIT / Apache-2.0 |
 | HTTP server | axum, hyper, tokio, tower, tower-http | MIT |
 | Sessions and auth | tower-sessions, axum-login, argon2, totp-rs, aes-gcm, sha2, hmac | MIT / Apache-2.0 |
 | Database | sqlx | MIT / Apache-2.0 |

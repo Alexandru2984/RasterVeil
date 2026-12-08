@@ -1,3 +1,4 @@
+import type { RendererPreference } from "@rasterveil/wasm-bridge";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -13,6 +14,8 @@ export interface Prefs {
   checkerTone: CheckerTone;
   /** Warn before leaving the page with unsaved documents. */
   warnOnUnload: boolean;
+  /** Viewport renderer: WebGPU when available, or always the CPU. */
+  renderer: RendererPreference;
 }
 
 interface PrefsState extends Prefs {
@@ -26,7 +29,14 @@ export const DEFAULT_PREFS: Prefs = {
   checkerSize: 8,
   checkerTone: "light",
   warnOnUnload: true,
+  renderer: "auto",
 };
+
+/** The `?renderer=cpu|auto` URL parameter, which overrides the preference. */
+export function rendererOverride(): RendererPreference | null {
+  const v = new URLSearchParams(location.search).get("renderer");
+  return v === "cpu" || v === "auto" ? v : null;
+}
 
 export const CHECKER_COLORS: Record<CheckerTone, { light: [number, number, number]; dark: [number, number, number] }> = {
   light: { light: [255, 255, 255], dark: [204, 204, 204] },

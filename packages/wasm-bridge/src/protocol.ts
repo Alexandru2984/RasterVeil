@@ -20,9 +20,49 @@ import type {
   ViewState,
 } from "./types";
 
+export type RendererBackend = "webgpu" | "cpu";
+/** "auto" uses WebGPU when the browser provides a usable adapter. */
+export type RendererPreference = "auto" | "cpu";
+
 export interface RenderStats {
   tiles_composited: number;
   cache_tiles: number;
+  backend?: RendererBackend;
+  /** Set when the GPU frame was not drawn (surface outdated or occluded). */
+  skipped?: boolean;
+  /** Set when the GPU failed during this frame (the renderer was detached). */
+  gpuError?: string;
+}
+
+/** WebGPU adapter description reported by the engine. */
+export interface GpuAdapterInfo {
+  backend: string;
+  adapter: string;
+  driver: string;
+  deviceType: string;
+  /** True for software rasterizers (e.g. SwiftShader, llvmpipe). */
+  software: boolean;
+  maxTextureDimension2d: number;
+  maxStorageBufferBindingSize: number;
+  maxBufferSize: number;
+  maxComputeInvocationsPerWorkgroup: number;
+  maxComputeWorkgroupsPerDimension: number;
+}
+
+export interface GpuStatus {
+  renderer: "webgpu";
+  adapter: GpuAdapterInfo;
+  budget: { arenaBytes: number; cacheBytes: number; stackBytes: number };
+  allocatedBytes?: number;
+  cacheTiles?: number;
+  format: string;
+}
+
+export interface RendererState {
+  backend: RendererBackend;
+  gpu: GpuStatus | null;
+  /** Why the CPU renderer is used although WebGPU was allowed (null otherwise). */
+  fallbackReason: string | null;
 }
 
 export interface Thumbnail {
@@ -46,7 +86,18 @@ export interface ExecuteResult<T = unknown> extends CommandResult<T> {
 /** Request arguments and results, keyed by operation name. */
 export interface Api {
   init: { args: { memoryBudget: number }; result: { version: string } };
-  "attach-canvas": { args: { canvas: OffscreenCanvas | null }; result: { offscreen: boolean } };
+  /**
+   * Attaches the viewport canvas. With `renderer: "auto"` and a transferred
+   * canvas the worker tries WebGPU first and falls back to the CPU renderer.
+   * `gpuBudget` is the GPU memory budget in bytes.
+   */
+  "attach-canvas": {
+    args: { canvas: OffscreenCanvas | null; renderer: RendererPreference; gpuBudget: number };
+    result: { offscreen: boolean } & RendererState;
+  };
+  "renderer-state": { args: Record<string, never>; result: RendererState };
+  /** Diagnostics: destroys the GPU device as a driver reset would. */
+  "lose-gpu": { args: Record<string, never>; result: null };
   "create-document": {
     args: { name: string; width: number; height: number; depth: BitDepth; background: Rgba | null };
     result: OpenResult;
@@ -99,6 +150,13 @@ export type ResponseMessage =
 
 export type EventMessage =
   | { event: "frame"; doc: number; stats: RenderStats; ms: number; bitmap: ImageBitmap | null }
+  /** The renderer backend changed (e.g. after a GPU device loss). */
+  | ({ event: "renderer" } & RendererState)
+  /**
+   * The attached canvas holds a WebGPU context that can no longer be used:
+   * the UI must attach a new canvas (the CPU renderer needs a 2D context).
+   */
+  | { event: "canvas-reset"; reason: string }
   | { event: "fatal"; message: string };
 
 export type WorkerMessage = ResponseMessage | EventMessage;

@@ -11,8 +11,17 @@ import { usePrefs } from "./prefs";
 export async function initEngine(): Promise<void> {
   const client = engine();
   client.on((e) => {
-    if (e.event === "fatal") useDocs.getState().set({ fatal: e.message });
-    else if (e.event === "frame") useDocs.getState().set({ frame: { ms: e.ms, tiles: e.stats.tiles_composited } });
+    const docs = useDocs.getState();
+    if (e.event === "fatal") docs.set({ fatal: e.message });
+    else if (e.event === "frame") docs.set({ frame: { ms: e.ms, tiles: e.stats.tiles_composited } });
+    else if (e.event === "renderer") {
+      const { backend, gpu, fallbackReason } = e;
+      docs.set({ renderer: { backend, gpu, fallbackReason } });
+      if (fallbackReason) notifyWarnings([fallbackReason]);
+    } else if (e.event === "canvas-reset") {
+      // The viewport remounts its canvas and attaches it for the CPU path.
+      docs.set({ canvasEpoch: docs.canvasEpoch + 1 });
+    }
   });
   try {
     const { version } = await client.call("init", { memoryBudget: memoryBudget(usePrefs.getState().memoryBudgetMiB) });

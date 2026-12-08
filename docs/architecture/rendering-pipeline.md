@@ -41,7 +41,7 @@ The viewport `<canvas>` is transferred to the engine worker with `transferContro
 3. It draws a screen-space checkerboard behind the transparency.
 4. It fills the area outside the canvas with the workspace color.
 
-The output is written to an engine-owned framebuffer and copied into the `OffscreenCanvas` 2D context. Rendering is driven by `requestAnimationFrame` messages and coalesced: at most one frame is in flight.
+On the CPU path the output is written to an engine-owned framebuffer and copied into the `OffscreenCanvas` 2D context (the WebGPU path draws into the canvas' WebGPU context instead). Rendering is driven by `requestAnimationFrame` messages and coalesced: at most one frame is in flight.
 
 The overlay (selection outline, guides, rulers, tool handles, the transform box, path editing) is drawn by the UI thread on a separate canvas and in SVG, so tool feedback never waits for the engine.
 
@@ -55,6 +55,6 @@ Filter and adjustment dialogs use a *preview session*:
 
 ## GPU
 
-The engine currently composites and presents on the CPU (Rust compiled to WASM with SIMD128). The reference compositor is the source of truth, and its results are tested for correctness.
+Where the browser provides WebGPU, the viewport is composited and presented by `engine-gpu` instead. It reproduces this pipeline in compute and fragment shaders, from the same composite plan, cache layout, mip filter and sampling rules, and is tested against the CPU reference. The CPU compositor remains the source of truth and is used for exports, thumbnails, filters, layer styles and whenever WebGPU is unavailable, disabled or lost.
 
-The status of WebGPU presentation is tracked in `IMPLEMENTATION_STATUS.md`.
+See [GPU rendering](gpu-rendering.md).

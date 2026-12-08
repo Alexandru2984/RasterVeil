@@ -10,6 +10,7 @@ use engine_core::geom::{Homography, IRect, Point};
 use engine_core::ids::LayerId;
 use engine_core::memory::MemoryTracker;
 use engine_core::pixel::{BitDepth, Rgba};
+use engine_document::dirty::DirtyRegion;
 use engine_document::layer::{FillContent, Layer, LayerKind, RasterContent};
 use engine_document::{Document, Guide};
 use engine_render::{CompositeCache, ViewState};
@@ -48,12 +49,36 @@ pub struct DocState {
     session: Option<Session>,
     /// Warnings produced while refreshing derived layers (font fallback…).
     pub derived_warnings: Vec<(LayerId, String)>,
+    /// Invalidation not yet applied to the GPU composite cache.
+    pub gpu_dirty: DirtyRegion,
+}
+
+impl DocState {
+    /// Takes the document's dirty region and applies it to every composite
+    /// cache. While the GPU renderer is active the CPU cache is simply
+    /// dropped (it is only refilled by occasional thumbnails/histograms),
+    /// which avoids patching tiles on the CPU during strokes.
+    pub fn sync_dirty(&mut self, gpu_active: bool) -> EngineResult<()> {
+        let d = self.doc.take_dirty();
+        if d.is_empty() {
+            return Ok(());
+        }
+        if gpu_active {
+            self.cache.clear();
+        } else {
+            self.cache.invalidate(&self.doc, &d)?;
+        }
+        self.gpu_dirty.merge(&d);
+        Ok(())
+    }
 }
 
 #[derive(Default)]
 pub struct EngineHost {
     docs: FxHashMap<u32, DocState>,
     next_doc: u32,
+    /// Set while the GPU renderer presents the viewport.
+    pub gpu_active: bool,
     pub fonts: FontRegistry,
     patterns: FxHashMap<u32, Pattern>,
     next_pattern: u32,
@@ -92,6 +117,7 @@ impl EngineHost {
                 cache: CompositeCache::default(),
                 session: None,
                 derived_warnings: Vec::new(),
+                gpu_dirty: DirtyRegion::default(),
             },
         );
         id
@@ -420,9 +446,9 @@ impl EngineHost {
         view: &ViewState,
         out: &mut [u8],
     ) -> EngineResult<RenderStats> {
+        let gpu = self.gpu_active;
         let st = self.doc_mut(doc_id)?;
-        let dirty = st.doc.take_dirty();
-        st.cache.invalidate(&st.doc, &dirty)?;
+        st.sync_dirty(gpu)?;
         st.cache.begin_frame();
         let before = st.cache.tiles_composited;
         engine_render::render_view(&st.doc, &mut st.cache, view, out)?;
@@ -430,6 +456,24 @@ impl EngineHost {
             tiles_composited: st.cache.tiles_composited - before,
             cache_tiles: st.cache.tile_count() as u64,
         })
+    }
+
+    /// Prepares a GPU frame: applies pending invalidation and returns the
+    /// document with the region the GPU cache must drop.
+    pub fn gpu_frame(&mut self, doc_id: u32) -> EngineResult<(&Document, DirtyRegion)> {
+        let gpu = self.gpu_active;
+        let st = self.doc_mut(doc_id)?;
+        st.sync_dirty(gpu)?;
+        let dirty = std::mem::take(&mut st.gpu_dirty);
+        Ok((&st.doc, dirty))
+    }
+
+    /// Called when the GPU renderer starts with an empty cache.
+    pub fn reset_gpu_dirty(&mut self) {
+        for st in self.docs.values_mut() {
+            st.gpu_dirty = DirtyRegion::default();
+            st.cache.clear();
+        }
     }
 
     pub fn info(&self, doc_id: u32) -> EngineResult<Value> {
@@ -476,13 +520,13 @@ impl EngineHost {
 
     /// PNG thumbnail of the composite.
     pub fn thumbnail_png(&mut self, doc_id: u32, size: u32) -> EngineResult<Vec<u8>> {
+        let gpu = self.gpu_active;
         let st = self.doc_mut(doc_id)?;
         let (w, h) =
             engine_render::thumbs::fit(st.doc.width(), st.doc.height(), size.clamp(16, 1024));
         let view = ViewState::fit(st.doc.width(), st.doc.height(), w, h);
         let mut out = vec![0u8; (w * h * 4) as usize];
-        let dirty = st.doc.take_dirty();
-        st.cache.invalidate(&st.doc, &dirty)?;
+        st.sync_dirty(gpu)?;
         st.cache.begin_frame();
         engine_render::render_view(&st.doc, &mut st.cache, &view, &mut out)?;
         let enc = engine_codecs::encode(
@@ -504,9 +548,9 @@ impl EngineHost {
     }
 
     pub fn histogram(&mut self, doc_id: u32) -> EngineResult<engine_render::analysis::Histogram> {
+        let gpu = self.gpu_active;
         let st = self.doc_mut(doc_id)?;
-        let dirty = st.doc.take_dirty();
-        st.cache.invalidate(&st.doc, &dirty)?;
+        st.sync_dirty(gpu)?;
         engine_render::analysis::composite_histogram(&st.doc, &mut st.cache)
     }
 

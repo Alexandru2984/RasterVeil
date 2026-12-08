@@ -30,8 +30,10 @@ All image processing uses classical, deterministic algorithms. There is no gener
 |---|---|
 | Engine unit, property and round-trip tests (`cargo test`, excluding the API) | 171 passed |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
+| GPU compositor (`cargo test -p engine-gpu`, Mesa lavapipe) | 20 passed: plan and allocator, CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case, presentation, invalidation, budget fallback, device loss |
 | Web unit tests (Vitest) | 24 passed |
 | Browser end-to-end (Playwright, Chromium) | The 7 editor tests and the deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
+| Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 3 passed against the production build: WebGPU frames equal CPU frames (0 of 839,280 pixels differ), device-loss recovery and CPU fallback, `?renderer=cpu` |
 | Lints | `cargo clippy -D warnings`, `cargo fmt --check`, `tsc`, ESLint: clean |
 | Dependencies | `cargo audit`: 0 vulnerabilities (2 accepted "unmaintained" notices). `cargo deny` passes. `pnpm audit`: no vulnerabilities |
 | Fuzzing | 7 targets, 0 crashes; see `docs/security/fuzzing.md` |
@@ -49,8 +51,8 @@ All image processing uses classical, deterministic algorithms. There is no gener
 
 | Topic | Location |
 |---|---|
-| Architecture | `docs/architecture/` (overview, engine, document model, rendering, color, storage, authentication, infrastructure, browser support) |
-| Decisions | `docs/adr/` (11 ADRs) |
+| Architecture | `docs/architecture/` (overview, engine, document model, rendering, GPU rendering, color, storage, authentication, infrastructure, browser support) |
+| Decisions | `docs/adr/` (12 ADRs) |
 | Formats | `docs/file-formats/` (`.rvl`, PSD, OpenRaster) |
 | Security | `SECURITY.md`, `docs/security/` (fuzzing, dependencies) |
 | API | `docs/api/README.md`, and the OpenAPI document served at `/api/v1/openapi.json` |
@@ -60,7 +62,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 ## Known limitations
 
 The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
-- Rendering is CPU-only; there is no WebGPU path.
+- WebGPU composites and presents the viewport. Filters, layer styles and exports run on the single-threaded CPU reference. The GPU path is verified on software adapters only.
 - Embedded ICC profiles are kept but not applied, and there is no display color management.
 - PSD layer styles and adjustment layers are not converted.
 - Repair fill is diffusion-based; it does not synthesize texture.

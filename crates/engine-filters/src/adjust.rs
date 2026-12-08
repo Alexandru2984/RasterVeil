@@ -325,6 +325,63 @@ enum Op {
     Identity,
 }
 
+/// Read-only view of a [`PreparedAdjustment`] for other executors (the GPU
+/// compositor runs the same lookup tables and parameters in WGSL, and is
+/// tested against [`PreparedAdjustment::apply_rgb`]).
+#[derive(Clone, Copy, Debug)]
+pub enum PreparedView<'a> {
+    Identity,
+    /// Per-channel tables of [`LUT_SIZE`] entries, read with [`lut_lookup`].
+    Luts {
+        master: Option<&'a [f32]>,
+        rgb: Option<[&'a [f32]; 3]>,
+    },
+    Exposure {
+        mul: f32,
+        offset: f32,
+        inv_gamma: f32,
+    },
+    HueSat {
+        hue: f32,
+        sat: f32,
+        light: f32,
+        colorize: bool,
+    },
+    Vibrance {
+        vib: f32,
+        sat: f32,
+    },
+    ColorBalance {
+        shifts: [[f32; 3]; 3],
+        preserve: bool,
+    },
+    Matrix {
+        m: [[f32; 4]; 3],
+        mono: bool,
+    },
+    /// Weights in hue-sector order: reds, yellows, greens, cyans, blues, magentas.
+    BlackWhite {
+        weights: [f32; 6],
+        tint: Option<[f32; 3]>,
+    },
+    Threshold(f32),
+    /// Straight RGBA table indexed by luminosity.
+    GradientMap(&'a [[f32; 4]]),
+    PhotoFilter {
+        color: [f32; 3],
+        density: f32,
+        preserve: bool,
+    },
+    Selective {
+        ranges: &'a [[f32; 4]; 9],
+        absolute: bool,
+    },
+    Lut3d {
+        size: usize,
+        data: &'a [f32],
+    },
+}
+
 fn build_lut(f: impl Fn(f32) -> f32) -> Vec<f32> {
     (0..LUT_SIZE)
         .map(|i| f(i as f32 / (LUT_SIZE - 1) as f32).clamp(0.0, 1.0))
@@ -533,6 +590,68 @@ impl PreparedAdjustment {
             }
         };
         PreparedAdjustment { op }
+    }
+
+    /// The prepared tables and parameters, for executors other than [`Self::apply_rgb`].
+    pub fn view(&self) -> PreparedView<'_> {
+        match &self.op {
+            Op::Identity => PreparedView::Identity,
+            Op::Luts { master, rgb } => PreparedView::Luts {
+                master: master.as_deref(),
+                rgb: rgb
+                    .as_ref()
+                    .map(|l| [l[0].as_slice(), l[1].as_slice(), l[2].as_slice()]),
+            },
+            Op::Exposure {
+                mul,
+                offset,
+                inv_gamma,
+            } => PreparedView::Exposure {
+                mul: *mul,
+                offset: *offset,
+                inv_gamma: *inv_gamma,
+            },
+            Op::HueSat {
+                hue,
+                sat,
+                light,
+                colorize,
+            } => PreparedView::HueSat {
+                hue: *hue,
+                sat: *sat,
+                light: *light,
+                colorize: *colorize,
+            },
+            Op::Vibrance { vib, sat } => PreparedView::Vibrance {
+                vib: *vib,
+                sat: *sat,
+            },
+            Op::ColorBalance { shifts, preserve } => PreparedView::ColorBalance {
+                shifts: *shifts,
+                preserve: *preserve,
+            },
+            Op::Matrix { m, mono } => PreparedView::Matrix { m: *m, mono: *mono },
+            Op::BlackWhite { w, tint } => PreparedView::BlackWhite {
+                weights: [w.reds, w.yellows, w.greens, w.cyans, w.blues, w.magentas],
+                tint: *tint,
+            },
+            Op::Threshold(t) => PreparedView::Threshold(*t),
+            Op::GradientMap(t) => PreparedView::GradientMap(t),
+            Op::PhotoFilter {
+                color,
+                density,
+                preserve,
+            } => PreparedView::PhotoFilter {
+                color: *color,
+                density: *density,
+                preserve: *preserve,
+            },
+            Op::Selective { ranges, absolute } => PreparedView::Selective {
+                ranges,
+                absolute: *absolute,
+            },
+            Op::Lut3d { size, data } => PreparedView::Lut3d { size: *size, data },
+        }
     }
 
     /// Applies the adjustment to one straight-alpha color.

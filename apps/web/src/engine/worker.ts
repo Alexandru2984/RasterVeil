@@ -2,8 +2,15 @@
 // Engine worker: hosts the WebAssembly engine, executes requests from the
 // UI thread and renders the viewport into a transferred OffscreenCanvas
 // (or posts ImageBitmaps when OffscreenCanvas is unavailable).
+//
+// Rendering backends: WebGPU (engine-gpu, presenting into the canvas'
+// WebGPU context) when allowed and available, otherwise the CPU renderer
+// drawing through a 2D context. The GPU holds only derived data, so a lost
+// device costs nothing but a recomposite: the worker re-initializes WebGPU
+// on the same canvas, or asks the UI for a fresh canvas for the CPU path
+// (a canvas that has a WebGPU context cannot provide a 2D one).
 
-import init, { Engine, type InitOutput } from "@rasterveil/wasm-bridge/pkg";
+import init, { Engine, requestGpu, type InitOutput } from "@rasterveil/wasm-bridge/pkg";
 import wasmUrl from "@rasterveil/wasm-bridge/pkg/wasm?url";
 import {
   toErrorPayload,
@@ -12,7 +19,10 @@ import {
   type DocInfo,
   type EventMessage,
   type Op,
+  type GpuStatus,
   type RenderStats,
+  type RendererPreference,
+  type RendererState,
   type RequestMessage,
   type ResponseMessage,
   type Result,
@@ -27,6 +37,12 @@ let crashed = false;
 
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
+let gpuBudget = 0;
+let renderer: RendererState = { backend: "cpu", gpu: null, fallbackReason: null };
+/** Device re-initializations after losses; bounded to avoid a reset loop. */
+let gpuRecoveries = 0;
+const MAX_GPU_RECOVERIES = 3;
+let gpuWatch: ReturnType<typeof setInterval> | null = null;
 let viewDoc: number | null = null;
 let view: ViewState | null = null;
 let renderQueued = false;
@@ -51,6 +67,83 @@ function scheduleRender(): void {
   setTimeout(renderNow, 0);
 }
 
+function message(e: unknown): string {
+  const p = toErrorPayload(e);
+  return p.message;
+}
+
+/** Tries to present through WebGPU on the attached canvas. */
+async function startGpu(c: OffscreenCanvas): Promise<RendererState> {
+  const eng = need();
+  if (!("gpu" in navigator) || !navigator.gpu) {
+    return { backend: "cpu", gpu: null, fallbackReason: "This browser does not provide WebGPU." };
+  }
+  let handle;
+  try {
+    handle = await requestGpu();
+  } catch (e) {
+    return { backend: "cpu", gpu: null, fallbackReason: message(e) };
+  }
+  try {
+    eng.attachGpu(handle, c, gpuBudget);
+  } catch (e) {
+    handle.free();
+    return { backend: "cpu", gpu: null, fallbackReason: message(e) };
+  }
+  handle.free();
+  return { backend: "webgpu", gpu: JSON.parse(eng.gpuInfo()) as GpuStatus, fallbackReason: null };
+}
+
+function switchToCpu(c: OffscreenCanvas | null, reason: string | null): boolean {
+  engine?.detachGpu();
+  stopGpuWatch();
+  ctx = c ? c.getContext("2d", { alpha: false, desynchronized: true }) : null;
+  renderer = { backend: "cpu", gpu: null, fallbackReason: reason };
+  // A canvas that already holds a WebGPU context cannot provide a 2D one.
+  return c === null || ctx !== null;
+}
+
+function startGpuWatch(): void {
+  stopGpuWatch();
+  // Device loss is reported asynchronously; poll the engine's health flag
+  // so that an idle viewport recovers without waiting for user input.
+  gpuWatch = setInterval(() => {
+    if (engine?.gpuFailed()) scheduleRender();
+  }, 1000);
+}
+
+function stopGpuWatch(): void {
+  if (gpuWatch !== null) clearInterval(gpuWatch);
+  gpuWatch = null;
+}
+
+/** Called after the GPU renderer failed and was detached by the engine. */
+async function recoverGpu(reason: string): Promise<void> {
+  const c = canvas;
+  if (!c) return;
+  if (gpuRecoveries < MAX_GPU_RECOVERIES) {
+    gpuRecoveries++;
+    const next = await startGpu(c);
+    if (c !== canvas) return; // replaced meanwhile
+    if (next.backend === "webgpu") {
+      renderer = next;
+      startGpuWatch();
+      post({ event: "renderer", ...renderer });
+      scheduleRender();
+      return;
+    }
+  }
+  const why = `The GPU renderer stopped (${reason}); using the CPU renderer.`;
+  if (switchToCpu(c, why)) {
+    post({ event: "renderer", ...renderer });
+    scheduleRender();
+  } else {
+    canvas = null;
+    post({ event: "renderer", ...renderer });
+    post({ event: "canvas-reset", reason: why });
+  }
+}
+
 function renderNow(): void {
   renderQueued = false;
   if (!engine || !wasm || crashed || viewDoc === null || !view) return;
@@ -64,6 +157,19 @@ function renderNow(): void {
     handleCrash(e);
     return;
   }
+  if (stats.backend === "webgpu") {
+    if (stats.gpuError !== undefined) {
+      stopGpuWatch();
+      void recoverGpu(stats.gpuError);
+    } else if (stats.skipped) {
+      // Surface reconfigured; draw again on the next turn.
+      setTimeout(scheduleRender, 16);
+    } else {
+      post({ event: "frame", doc, stats, ms: performance.now() - t0, bitmap: null });
+    }
+    return;
+  }
+  stats.backend = "cpu";
   const pixels = new Uint8ClampedArray(wasm.memory.buffer, engine.framePtr(), engine.frameLen());
   if (canvas && ctx) {
     if (canvas.width !== v.width || canvas.height !== v.height) {
@@ -107,11 +213,42 @@ const handlers: Handlers = {
     engine.setMemoryBudget(memoryBudget);
     return { version: Engine.version() };
   },
-  "attach-canvas"({ canvas: c }) {
+  async "attach-canvas"({ canvas: c, renderer: pref, gpuBudget: budget }) {
+    const eng = need();
+    eng.detachGpu();
+    stopGpuWatch();
     canvas = c;
-    ctx = c ? c.getContext("2d", { alpha: false, desynchronized: true }) : null;
+    ctx = null;
+    gpuBudget = budget;
+    gpuRecoveries = 0;
+    let state: RendererState = { backend: "cpu", gpu: null, fallbackReason: null };
+    if (c && pref === ("auto" satisfies RendererPreference)) {
+      state = await startGpu(c);
+    } else if (!c && pref === "auto") {
+      state.fallbackReason = "The browser cannot transfer the canvas to a worker.";
+    }
+    if (state.backend === "webgpu") {
+      renderer = state;
+      startGpuWatch();
+    } else if (!switchToCpu(c, state.fallbackReason)) {
+      // WebGPU configured the canvas and then failed.
+      canvas = null;
+      post({ event: "canvas-reset", reason: state.fallbackReason ?? "WebGPU setup failed." });
+    }
     scheduleRender();
-    return { offscreen: ctx !== null };
+    return { offscreen: c !== null, ...renderer };
+  },
+  "renderer-state"() {
+    if (renderer.backend === "webgpu" && engine) {
+      const gpu = JSON.parse(engine.gpuInfo()) as GpuStatus | null;
+      return { ...renderer, gpu };
+    }
+    return renderer;
+  },
+  "lose-gpu"() {
+    need().loseGpu();
+    scheduleRender();
+    return null;
   },
   "create-document"({ name, width, height, depth, background }) {
     const doc = need().createDocument(name, width, height, depth, JSON.stringify(background));

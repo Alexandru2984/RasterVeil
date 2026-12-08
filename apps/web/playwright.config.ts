@@ -18,7 +18,22 @@ export default defineConfig({
     trace: "retain-on-failure",
     viewport: { width: 1440, height: 900 },
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
+  projects: [
+    // Default Chromium: no WebGPU adapter, so the CPU renderer is exercised.
+    { name: "chromium", testIgnore: /gpu\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
+    // WebGPU on SwiftShader (software Vulkan), which needs no GPU. The
+    // Vulkan flags give the compositor a backing for WebGPU canvas swap
+    // chains; without them headless Chromium loses the device on present.
+    {
+      name: "chromium-webgpu",
+      testMatch: /gpu\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
+        launchOptions: { args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader"] },
+      },
+    },
+  ],
   webServer: external
     ? undefined
     : {

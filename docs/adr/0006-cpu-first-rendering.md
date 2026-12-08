@@ -1,6 +1,6 @@
 # ADR-0006: CPU-first rendering with a composite cache
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR-0012](0012-webgpu-compositing.md), which adds WebGPU compositing and presentation as the primary viewport path. The CPU compositor stays the reference.
 
 ## Context
 

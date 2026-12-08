@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { DocInfo, LayerId, LayerInfo, Target } from "@rasterveil/wasm-bridge";
+import type { DocInfo, LayerId, LayerInfo, RendererState, Target } from "@rasterveil/wasm-bridge";
 import type { ViewParams } from "../lib/geometry";
 
 export interface DocEntry {
@@ -30,13 +30,17 @@ interface DocsState {
   order: number[];
   active: number | null;
   frame: { ms: number; tiles: number } | null;
+  /** Active viewport renderer (null until the canvas is attached). */
+  renderer: RendererState | null;
+  /** Incremented when the viewport needs a new canvas element. */
+  canvasEpoch: number;
   add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "cloud"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
   patch: (id: number, patch: Partial<DocEntry>) => void;
   setView: (id: number, view: ViewParams) => void;
-  set: (patch: Partial<Pick<DocsState, "ready" | "version" | "fatal" | "frame">>) => void;
+  set: (patch: Partial<Pick<DocsState, "ready" | "version" | "fatal" | "frame" | "renderer" | "canvasEpoch">>) => void;
 }
 
 export const useDocs = create<DocsState>((set) => ({
@@ -47,6 +51,8 @@ export const useDocs = create<DocsState>((set) => ({
   order: [],
   active: null,
   frame: null,
+  renderer: null,
+  canvasEpoch: 0,
   add: (entry) =>
     set((s) => ({
       docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", cloud: null, ...entry } },

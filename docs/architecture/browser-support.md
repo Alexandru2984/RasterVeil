@@ -26,6 +26,7 @@ Every one of these supports everything the editor requires:
 | Feature | When available | Fallback |
 |---|---|---|
 | `OffscreenCanvas` (transferControlToOffscreen) | The worker renders straight into the viewport canvas | The worker posts `ImageBitmap`s and the UI thread draws them |
+| WebGPU in workers (Chrome/Edge 113+ and other browsers as they enable it) | The viewport is composited and presented on the GPU ([GPU rendering](gpu-rendering.md)); the status bar shows "WebGPU" | The CPU renderer, also after a lost device that cannot be re-created; Edit ▸ Preferences ▸ Rendering or `?renderer=cpu` forces it |
 | Cross-origin isolation (COOP and COEP headers) | `crossOriginIsolated` is true in production; reported in Help ▸ About | Not required: the engine is single-threaded |
 | Pointer Events pressure | Brush size and opacity dynamics | Constant pressure (mouse) |
 | `navigator.storage.persist()` | Asks the browser not to evict the library | Best-effort storage |
@@ -37,4 +38,5 @@ Every one of these supports everything the editor requires:
 ## Tested
 
 - Automated end-to-end tests (Playwright) run in Chromium, both against the production build and against the deployed site. They cover painting, undo/redo, filters with preview, layers, PNG export with pixel checks, local save and reopen, the account and cloud round trip, and deployment headers.
+- A second Chromium project enables WebGPU on SwiftShader (software Vulkan). It verifies that the viewport uses WebGPU and that WebGPU frames equal CPU frames, and it exercises device loss: recovery first, then the CPU fallback on a new canvas. Headless Chromium needs the flags in `apps/web/playwright.config.ts`; without them it loses the device on the first canvas present.
 - Firefox and WebKit are not part of the automated suite yet. They meet the feature baseline, but they have not been verified end to end.

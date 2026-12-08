@@ -1,0 +1,33 @@
+[package]
+name = "engine-gpu"
+description = "WebGPU (wgpu) compositor, composite cache and presentation for RasterVeil, validated against the CPU reference."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+engine-color.workspace = true
+engine-filters.workspace = true
+engine-document.workspace = true
+engine-render.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+bytemuck = { version = "1.25", features = ["derive"] }
+
+# Browsers: the WebGPU backend only (the browser implements the API and
+# compiles WGSL itself). Native builds (tests, benchmarks): Vulkan, which also
+# runs on Mesa's software rasterizer (lavapipe) on hosts without a GPU.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "webgpu"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan"] }
+
+[dev-dependencies]
+pollster = "1.0.3"
+
+[lints]
+workspace = true

@@ -43,6 +43,7 @@ export function DocTabs() {
 export function StatusBar() {
   const d = useActiveDoc();
   const frame = useDocs((s) => s.frame);
+  const renderer = useDocs((s) => s.renderer);
   const tool = useTools((s) => s.tool);
   const user = useAccount((s) => s.user);
   const transfer = useAccount((s) => s.transfer);
@@ -69,6 +70,14 @@ export function StatusBar() {
         </span>
       )}
       <span className="ml-auto flex items-center gap-4">
+        {renderer && (
+          <span
+            data-testid="renderer-badge"
+            title={renderer.backend === "webgpu" ? `WebGPU · ${renderer.gpu?.adapter.adapter ?? "adapter"}${renderer.gpu?.adapter.software ? " (software rasterizer)" : ""}` : (renderer.fallbackReason ?? "CPU renderer (WebAssembly)")}
+          >
+            {renderer.backend === "webgpu" ? "WebGPU" : "CPU"}
+          </span>
+        )}
         {frame && <span title="Last canvas render">{frame.ms.toFixed(0)} ms</span>}
         <button type="button" className="hover:text-fg" onClick={() => useUi.getState().openDialog({ kind: "account" })}>
           {user ? user.display_name || user.email : "Local only · Sign in"}

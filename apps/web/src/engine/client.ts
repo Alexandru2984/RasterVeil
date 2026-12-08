@@ -74,6 +74,12 @@ export function engine(): EngineClient {
   return instance;
 }
 
+/** GPU memory budget for the WebGPU renderer's buffers. */
+export function gpuBudget(): number {
+  const gb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+  return (gb <= 2 ? 192 : 384) * 1024 ** 2;
+}
+
 /** Memory budget for the engine: a conservative share of device memory. */
 export function memoryBudget(overrideMiB?: number | null): number {
   if (overrideMiB) return Math.min(overrideMiB, 3072) * 1024 ** 2;

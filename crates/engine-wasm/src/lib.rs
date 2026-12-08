@@ -9,6 +9,8 @@
 //! `{"code": "...", "message": "..."}`.
 
 pub mod commands;
+#[cfg(target_arch = "wasm32")]
+pub mod gpu;
 pub mod host;
 pub mod info;
 
@@ -63,6 +65,8 @@ impl BinaryResult {
 pub struct Engine {
     host: EngineHost,
     frame: Vec<u8>,
+    #[cfg(target_arch = "wasm32")]
+    gpu: Option<gpu::GpuState>,
 }
 
 impl Default for Engine {
@@ -78,6 +82,8 @@ impl Engine {
         Engine {
             host: EngineHost::new(),
             frame: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            gpu: None,
         }
     }
 
@@ -151,6 +157,10 @@ impl Engine {
 
     #[wasm_bindgen(js_name = closeDocument)]
     pub fn close_document(&mut self, doc: u32) -> Result<(), JsError> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(g) = &mut self.gpu {
+            g.renderer.forget_doc(doc);
+        }
         self.host.close_document(doc).map_err(js_err)
     }
 
@@ -170,6 +180,10 @@ impl Engine {
     pub fn render(&mut self, doc: u32, view: &str) -> Result<String, JsError> {
         let view: ViewState = parse(view)?;
         view.validate().map_err(js_err)?;
+        #[cfg(target_arch = "wasm32")]
+        if self.gpu.is_some() {
+            return self.render_gpu(doc, &view);
+        }
         let len = view.width as usize * view.height as usize * 4;
         if self.frame.len() != len {
             self.frame = vec![0u8; len];
