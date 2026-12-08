@@ -14,6 +14,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Same toolchain as the container images (infra/docker) and local development,
+  # so new lints arrive with a deliberate upgrade rather than a random CI run.
+  RUST_TOOLCHAIN: 1.97.1
   WASM_BINDGEN_VERSION: 0.2.130
 
 jobs:
@@ -34,8 +37,9 @@ jobs:
       RV_TEST_DATABASE_URL: postgres://rv_test:rv_test@localhost:5432/rv_test
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
@@ -56,8 +60,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
