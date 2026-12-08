@@ -81,6 +81,8 @@ impl UnitAllocator {
 pub enum Key {
     /// Constant tables (never evicted).
     Consts,
+    /// Histogram lookup tables (never evicted once uploaded).
+    HistTables,
     Tile(usize),
     Mask(usize),
     /// Lookup tables of an adjustment layer at a revision.
@@ -106,6 +108,10 @@ pub enum Key {
 }
 
 impl Key {
+    fn permanent(&self) -> bool {
+        matches!(self, Key::Consts | Key::HistTables)
+    }
+
     fn doc(&self) -> Option<u32> {
         match self {
             Key::Adjust { doc, .. } | Key::Content { doc, .. } | Key::Values { doc, .. } => {
@@ -180,7 +186,7 @@ impl Arena {
         let victim = self
             .map
             .iter()
-            .filter(|(k, e)| e.last_used < self.epoch && **k != Key::Consts)
+            .filter(|(k, e)| e.last_used < self.epoch && !k.permanent())
             .min_by_key(|(_, e)| e.last_used)
             .map(|(k, _)| *k);
         match victim {
@@ -295,7 +301,7 @@ impl Arena {
         let keys: Vec<Key> = self
             .map
             .iter()
-            .filter(|(k, e)| e.last_used < limit && **k != Key::Consts)
+            .filter(|(k, e)| e.last_used < limit && !k.permanent())
             .map(|(k, _)| *k)
             .collect();
         for k in keys {

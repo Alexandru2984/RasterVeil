@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>RasterVeil · Benchmark</title>
+  </head>
+  <body>
+    <main id="bench">
+      <h1>RasterVeil benchmark</h1>
+      <p>
+        Runs the same engine operations on the CPU (WebAssembly) and on WebGPU in this browser, on generated documents. Nothing leaves your device. GPU timings
+        include uploads and read-back. Software adapters (SwiftShader, llvmpipe, WARP) emulate a GPU on the CPU: their timings say nothing about GPU performance.
+      </p>
+      <form id="options">
+        <label>Document <select name="size">
+          <option value="1920x1080">1920 × 1080</option>
+          <option value="3840x2160">3840 × 2160</option>
+        </select></label>
+        <label>Iterations <input name="iterations" type="number" min="3" max="50" value="10" /></label>
+        <label>Warm-up <input name="warmup" type="number" min="0" max="10" value="2" /></label>
+        <label><input name="gpu" type="checkbox" checked /> Include WebGPU</label>
+        <button type="submit">Run</button>
+        <button type="button" id="download" disabled>Download JSON</button>
+      </form>
+      <p id="status" role="status" aria-live="polite">Ready.</p>
+      <section id="results"></section>
+    </main>
+    <script type="module" src="/src/bench/main.ts"></script>
+  </body>
+</html>

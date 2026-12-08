@@ -125,6 +125,11 @@ function RendererInfo() {
           {g.allocatedBytes !== undefined ? `, ${formatBytes(g.allocatedBytes)} allocated` : ""}
         </span>
       )}
+      {g?.work && (
+        <span className="block text-muted" data-testid="gpu-work">
+          GPU work: {g.work.filterChunks} filter {g.work.filterChunks === 1 ? "chunk" : "chunks"}, {g.work.histograms} {g.work.histograms === 1 ? "histogram" : "histograms"}, {g.work.offscreenFrames} {g.work.offscreenFrames === 1 ? "thumbnail" : "thumbnails"}
+        </span>
+      )}
       <Button variant="ghost" className="mt-1" onClick={() => void engine().call("lose-gpu", {})}>
         Test GPU recovery
       </Button>
@@ -250,7 +255,7 @@ export function PreferencesDialog() {
             />
           </Field>
           <p className="text-[11px] text-muted">
-            The WebGPU renderer composites and displays the canvas on the graphics card; layer styles and exports always use the CPU reference engine.
+            The WebGPU renderer composites and displays the canvas on the graphics card, and also runs blurs, sharpening, edge detection, the histogram and the navigator thumbnail there. Layer styles, other filters and exports use the CPU reference engine. Software WebGPU adapters are not used, because the CPU renderer is faster than them.
             {rendererOverride() && ` The page address currently forces “${rendererOverride()}”.`}
           </p>
         </section>

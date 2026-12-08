@@ -5,9 +5,11 @@
 //! is recoverable: the renderer is dropped, `render` reports `gpuError`, and
 //! the worker either re-initializes WebGPU or switches to the CPU path.
 
-use crate::Engine;
+use crate::{Engine, commands, js_err, parse, to_json};
 use engine_gpu::wgpu;
-use engine_gpu::{GpuBudget, GpuContext, GpuError, GpuRenderer, GpuRequest};
+use engine_gpu::{
+    FrameTicket, GpuBudget, GpuContext, GpuError, GpuRenderer, GpuRequest, HistogramTicket,
+};
 use engine_render::ViewState;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -49,6 +51,23 @@ pub struct GpuState {
     format: wgpu::TextureFormat,
     alpha: wgpu::CompositeAlphaMode,
     size: (u32, u32),
+    /// Read-back in flight (the worker processes one request at a time).
+    task: Option<Task>,
+    /// Set when the work submitted before `gpuIdleBegin` has completed.
+    idle: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+enum Task {
+    Histogram {
+        doc: u32,
+        ticket: HistogramTicket,
+    },
+    Thumbnail {
+        doc: u32,
+        ticket: FrameTicket,
+        width: u32,
+        height: u32,
+    },
 }
 
 impl GpuState {
@@ -184,7 +203,11 @@ impl Engine {
             format,
             alpha,
             size: (0, 0),
+            task: None,
+            idle: None,
         });
+        // Work submitted to a previous device continues on the CPU.
+        self.host.gpu_detached();
         self.host.gpu_active = true;
         self.host.reset_gpu_dirty();
         Ok(info.to_string())
@@ -194,6 +217,7 @@ impl Engine {
     #[wasm_bindgen(js_name = detachGpu)]
     pub fn detach_gpu(&mut self) {
         self.gpu = None;
+        self.host.gpu_detached();
         self.host.gpu_active = false;
         self.host.reset_gpu_dirty();
     }
@@ -208,6 +232,7 @@ impl Engine {
                 "budget": g.renderer.budget,
                 "allocatedBytes": g.renderer.allocated_bytes(),
                 "cacheTiles": g.renderer.cache_tiles(),
+                "work": g.renderer.work,
                 "format": format!("{:?}", g.format),
             })
             .to_string(),
@@ -230,6 +255,156 @@ impl Engine {
     pub fn lose_gpu(&mut self) {
         if let Some(g) = &self.gpu {
             g.renderer.ctx.destroy();
+        }
+    }
+
+    /// Starts `command` on the GPU when it has a GPU path (filters on layer
+    /// pixels, applied or previewed). Returns `false` when it must be run
+    /// with `execute`; otherwise call `executeStep` until it returns the
+    /// result. Errors are those `execute` would report.
+    #[wasm_bindgen(js_name = executeGpu)]
+    pub fn execute_gpu(&mut self, doc: u32, command: &str) -> Result<bool, JsError> {
+        if self.gpu.is_none() {
+            return Ok(false);
+        }
+        let cmd: commands::Command = parse(command)?;
+        self.host.gpu_command_begin(doc, &cmd).map_err(js_err)
+    }
+
+    /// Advances the command started by `executeGpu`: `undefined` while the
+    /// GPU works, then the JSON result (as from `execute`).
+    #[wasm_bindgen(js_name = executeStep)]
+    pub fn execute_step(&mut self) -> Result<Option<String>, JsError> {
+        let gpu = self.gpu.as_mut().map(|g| &mut g.renderer);
+        let r = self.host.gpu_command_step(gpu).map_err(js_err)?;
+        Ok(r.map(|r| to_json(&r)))
+    }
+
+    /// Starts the composite histogram on the GPU. Returns `false` when it
+    /// must be computed with `histogram`; otherwise poll `histogramPoll`.
+    #[wasm_bindgen(js_name = histogramBegin)]
+    pub fn histogram_begin(&mut self, doc: u32) -> bool {
+        let Some(g) = self.gpu.as_mut() else {
+            return false;
+        };
+        let Ok((d, dirty)) = self.host.gpu_frame(doc) else {
+            return false;
+        };
+        g.renderer.invalidate(doc, d, &dirty);
+        match g.renderer.histogram_begin(doc, d) {
+            Ok(ticket) => {
+                g.task = Some(Task::Histogram { doc, ticket });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The histogram JSON once read back, `undefined` before. A GPU failure
+    /// falls back to the CPU histogram.
+    #[wasm_bindgen(js_name = histogramPoll)]
+    pub fn histogram_poll(&mut self, doc: u32) -> Result<Option<String>, JsError> {
+        if let Some(g) = self.gpu.as_mut()
+            && let Some(Task::Histogram { doc: d, ticket }) = &g.task
+            && *d == doc
+        {
+            match g.renderer.histogram_poll(ticket) {
+                Ok(None) => return Ok(None),
+                Ok(Some(h)) => {
+                    g.task = None;
+                    return Ok(Some(to_json(&h)));
+                }
+                Err(_) => g.task = None,
+            }
+        }
+        self.histogram(doc).map(Some)
+    }
+
+    /// Starts a composite thumbnail (as `thumbnailPng`) on the GPU. Returns
+    /// `false` when it must be made with `thumbnailPng`.
+    #[wasm_bindgen(js_name = thumbnailBegin)]
+    pub fn thumbnail_begin(&mut self, doc: u32, size: u32) -> bool {
+        let Some(g) = self.gpu.as_mut() else {
+            return false;
+        };
+        let Ok(view) = self.host.thumbnail_view(doc, size) else {
+            return false;
+        };
+        let Ok((d, dirty)) = self.host.gpu_frame(doc) else {
+            return false;
+        };
+        g.renderer.invalidate(doc, d, &dirty);
+        match g.renderer.frame_begin(doc, d, &view) {
+            Ok(ticket) => {
+                g.task = Some(Task::Thumbnail {
+                    doc,
+                    ticket,
+                    width: view.width,
+                    height: view.height,
+                });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The thumbnail PNG once rendered, `undefined` before. A GPU failure
+    /// falls back to the CPU renderer.
+    #[wasm_bindgen(js_name = thumbnailPoll)]
+    pub fn thumbnail_poll(&mut self, doc: u32, size: u32) -> Result<Option<Vec<u8>>, JsError> {
+        if let Some(g) = self.gpu.as_mut()
+            && let Some(Task::Thumbnail {
+                doc: d,
+                ticket,
+                width,
+                height,
+            }) = &g.task
+            && *d == doc
+        {
+            match g.renderer.frame_poll(ticket) {
+                Ok(None) => return Ok(None),
+                Ok(Some(px)) => {
+                    let (w, h) = (*width, *height);
+                    g.task = None;
+                    return crate::host::encode_thumbnail(w, h, px)
+                        .map(Some)
+                        .map_err(js_err);
+                }
+                Err(_) => g.task = None,
+            }
+        }
+        self.thumbnail_png(doc, size).map(Some)
+    }
+
+    /// Benchmarks: starts waiting for all GPU work submitted so far.
+    /// Returns `false` without a GPU renderer; poll `gpuIdlePoll`.
+    #[wasm_bindgen(js_name = gpuIdleBegin)]
+    pub fn gpu_idle_begin(&mut self) -> bool {
+        let Some(g) = self.gpu.as_mut() else {
+            return false;
+        };
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        g.renderer
+            .ctx
+            .queue
+            .on_submitted_work_done(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+        g.idle = Some(done);
+        true
+    }
+
+    /// True once the work submitted before `gpuIdleBegin` has completed
+    /// (or the GPU is gone).
+    #[wasm_bindgen(js_name = gpuIdlePoll)]
+    pub fn gpu_idle_poll(&self) -> bool {
+        match &self.gpu {
+            Some(g) => {
+                g.renderer.ctx.check().is_err()
+                    || g.idle
+                        .as_ref()
+                        .is_none_or(|d| d.load(std::sync::atomic::Ordering::SeqCst))
+            }
+            None => true,
         }
     }
 }

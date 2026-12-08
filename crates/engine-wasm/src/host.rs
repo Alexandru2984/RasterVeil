@@ -13,6 +13,7 @@ use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::dirty::DirtyRegion;
 use engine_document::layer::{FillContent, Layer, LayerKind, RasterContent};
 use engine_document::{Document, Guide};
+use engine_gpu::{FilterJob, GpuRenderer};
 use engine_render::{CompositeCache, ViewState};
 use engine_text::FontRegistry;
 use engine_tools::brush::Stroke;
@@ -73,12 +74,22 @@ impl DocState {
     }
 }
 
+/// A command computed on the GPU over several worker turns
+/// ([`EngineHost::gpu_command_begin`], [`EngineHost::gpu_command_step`]).
+struct GpuCommand {
+    doc_id: u32,
+    job: FilterJob,
+    /// Part of a preview session: the preview transaction stays open.
+    preview: bool,
+}
+
 #[derive(Default)]
 pub struct EngineHost {
     docs: FxHashMap<u32, DocState>,
     next_doc: u32,
     /// Set while the GPU renderer presents the viewport.
     pub gpu_active: bool,
+    gpu_command: Option<GpuCommand>,
     pub fonts: FontRegistry,
     patterns: FxHashMap<u32, Pattern>,
     next_pattern: u32,
@@ -300,6 +311,13 @@ impl EngineHost {
     }
 
     pub fn close_document(&mut self, doc_id: u32) -> EngineResult<()> {
+        if self
+            .gpu_command
+            .as_ref()
+            .is_some_and(|c| c.doc_id == doc_id)
+        {
+            self.gpu_command = None;
+        }
         self.docs
             .remove(&doc_id)
             .map(|_| ())
@@ -381,26 +399,52 @@ impl EngineHost {
             }
             _ => None,
         };
+        self.check_session(doc_id, &cmd)?;
         let st = self
             .docs
             .get_mut(&doc_id)
             .ok_or(EngineError::DocumentNotFound(doc_id))?;
+        let mut warnings = Vec::new();
+        let value = run(st, cmd, fill_source, &mut warnings);
+        self.finish_command(doc_id, value, warnings)
+    }
+
+    /// Rejects commands that conflict with the document's open session or
+    /// with a GPU command in progress.
+    fn check_session(&self, doc_id: u32, cmd: &Command) -> EngineResult<()> {
+        let st = self.doc(doc_id)?;
+        if self
+            .gpu_command
+            .as_ref()
+            .is_some_and(|c| c.doc_id == doc_id)
+        {
+            return Err(EngineError::InvalidParameter(
+                "finish the current operation first".into(),
+            ));
+        }
         match &st.session {
-            Some(s) if !s.allows(&cmd) => {
-                return Err(EngineError::InvalidParameter(
-                    "finish the current operation first".into(),
-                ));
-            }
+            Some(s) if !s.allows(cmd) => Err(EngineError::InvalidParameter(
+                "finish the current operation first".into(),
+            )),
             None if cmd.is_stroke_session()
                 || cmd.is_liquify_session()
                 || cmd.is_preview_session() =>
             {
-                return Err(EngineError::Noop("no operation in progress"));
+                Err(EngineError::Noop("no operation in progress"))
             }
-            _ => {}
+            _ => Ok(()),
         }
-        let mut warnings = Vec::new();
-        let value = run(st, cmd, fill_source, &mut warnings);
+    }
+
+    /// Common completion of a command: repairs the layer focus, refreshes
+    /// derived layers and reports the changed region.
+    fn finish_command(
+        &mut self,
+        doc_id: u32,
+        value: EngineResult<Value>,
+        mut warnings: Vec<String>,
+    ) -> EngineResult<CommandResult> {
+        let st = self.doc_mut(doc_id)?;
         // Undo/redo and rollbacks can remove the focused layer.
         if st
             .doc
@@ -437,6 +481,107 @@ impl EngineHost {
             warnings,
             dirty,
         })
+    }
+
+    /// Starts `cmd` as a GPU command when it has a GPU path: a filter on
+    /// layer pixels, applied or previewed. Returns `false` when the command
+    /// must go through [`EngineHost::execute`] instead. Session rules,
+    /// validation errors and the resulting history are those of `execute`.
+    pub fn gpu_command_begin(&mut self, doc_id: u32, cmd: &Command) -> EngineResult<bool> {
+        let (inner, preview) = match cmd {
+            Command::PreviewSet {
+                command: Some(c), ..
+            } => (c.as_ref(), true),
+            c => (c, false),
+        };
+        let Command::ApplyFilter { id, target, filter } = inner else {
+            return Ok(false);
+        };
+        if !FilterJob::eligible(*target, filter) {
+            return Ok(false);
+        }
+        if self.gpu_command.is_some() {
+            return Err(EngineError::InvalidParameter(
+                "finish the current operation first".into(),
+            ));
+        }
+        self.check_session(doc_id, cmd)?;
+        let st = self.doc_mut(doc_id)?;
+        let job = if preview {
+            preview_restart(st)?;
+            match FilterJob::new(&st.doc, *id, *target, filter) {
+                Ok(Some(job)) => job,
+                Ok(None) => {
+                    return Err(EngineError::InvalidParameter(
+                        "this filter has no GPU path".into(),
+                    ));
+                }
+                Err(e) => {
+                    preview_restart(st)?;
+                    return Err(e);
+                }
+            }
+        } else {
+            let job = FilterJob::new(&st.doc, *id, *target, filter)?.ok_or_else(|| {
+                EngineError::InvalidParameter("this filter has no GPU path".into())
+            })?;
+            st.doc.begin(filter.name());
+            job
+        };
+        self.gpu_command = Some(GpuCommand {
+            doc_id,
+            job,
+            preview,
+        });
+        Ok(true)
+    }
+
+    /// Advances the GPU command: `None` while it runs, its result once
+    /// finished. Chunks the GPU cannot take (or all remaining chunks after
+    /// a GPU failure, or without `gpu`) are computed on the CPU.
+    pub fn gpu_command_step(
+        &mut self,
+        gpu: Option<&mut GpuRenderer>,
+    ) -> EngineResult<Option<CommandResult>> {
+        let Some(mut c) = self.gpu_command.take() else {
+            return Err(EngineError::Noop("no operation in progress"));
+        };
+        let st = self.doc_mut(c.doc_id)?;
+        match c.job.step(gpu, &mut st.doc) {
+            Ok(false) => {
+                self.gpu_command = Some(c);
+                Ok(None)
+            }
+            Ok(true) => {
+                if !c.preview {
+                    st.doc.commit();
+                }
+                let value = serde_json::to_value(c.job.region())
+                    .map_err(|e| EngineError::InvalidParameter(e.to_string()));
+                self.finish_command(c.doc_id, value, Vec::new()).map(Some)
+            }
+            Err(e) => {
+                if c.preview {
+                    preview_restart(st)?;
+                } else {
+                    st.doc.rollback();
+                }
+                self.finish_command(c.doc_id, Err(e), Vec::new()).map(Some)
+            }
+        }
+    }
+
+    /// The GPU renderer went away: a command in progress continues on the
+    /// CPU (its submitted GPU work belongs to the old device).
+    pub fn gpu_detached(&mut self) {
+        if let Some(c) = &mut self.gpu_command {
+            c.job.abandon_gpu();
+        }
+    }
+
+    /// Whether a GPU command is running (`gpu_command_step` must be called).
+    pub fn gpu_command_pending(&self) -> bool {
+        self.gpu_command.is_some()
     }
 
     /// Renders the view into `out` (RGBA8, `view.width × view.height`).
@@ -521,30 +666,21 @@ impl EngineHost {
     /// PNG thumbnail of the composite.
     pub fn thumbnail_png(&mut self, doc_id: u32, size: u32) -> EngineResult<Vec<u8>> {
         let gpu = self.gpu_active;
+        let view = self.thumbnail_view(doc_id, size)?;
         let st = self.doc_mut(doc_id)?;
-        let (w, h) =
-            engine_render::thumbs::fit(st.doc.width(), st.doc.height(), size.clamp(16, 1024));
-        let view = ViewState::fit(st.doc.width(), st.doc.height(), w, h);
-        let mut out = vec![0u8; (w * h * 4) as usize];
+        let mut out = vec![0u8; (view.width * view.height * 4) as usize];
         st.sync_dirty(gpu)?;
         st.cache.begin_frame();
         engine_render::render_view(&st.doc, &mut st.cache, &view, &mut out)?;
-        let enc = engine_codecs::encode(
-            w,
-            h,
-            &engine_codecs::Pixels::U8(out),
-            None,
-            &engine_codecs::EncodeOptions {
-                format: engine_codecs::Format::Png,
-                quality: 90,
-                depth: Some(BitDepth::U8),
-                background: Rgba::WHITE,
-                flatten_alpha: false,
-                compression: 1,
-                embed_icc: false,
-            },
-        )?;
-        Ok(enc.bytes)
+        encode_thumbnail(view.width, view.height, out)
+    }
+
+    /// The view `thumbnail_png` renders (the composite fitted in `size`).
+    pub fn thumbnail_view(&self, doc_id: u32, size: u32) -> EngineResult<ViewState> {
+        let st = self.doc(doc_id)?;
+        let (w, h) =
+            engine_render::thumbs::fit(st.doc.width(), st.doc.height(), size.clamp(16, 1024));
+        Ok(ViewState::fit(st.doc.width(), st.doc.height(), w, h))
     }
 
     pub fn histogram(&mut self, doc_id: u32) -> EngineResult<engine_render::analysis::Histogram> {
@@ -1574,34 +1710,20 @@ fn run(
             Value::Null
         }
         Command::PreviewSet { command } => {
-            let (label, active, selected) = match &st.session {
-                Some(Session::Preview {
-                    label,
-                    active,
-                    selected,
-                }) => (label.clone(), *active, selected.clone()),
-                _ => return Err(EngineError::Noop("no preview in progress")),
-            };
             if command.as_ref().is_some_and(|c| !c.previewable()) {
                 return Err(EngineError::InvalidParameter(
                     "this command cannot be previewed".into(),
                 ));
             }
             // Return to the state at preview-begin, then apply the new one.
-            st.doc.rollback();
-            st.doc.active_layer = active;
-            st.doc.selected_layers = selected.clone();
-            st.doc.begin(label.clone());
+            preview_restart(st)?;
             let Some(command) = command else {
                 return Ok(Value::Null);
             };
             match run(st, *command, fill_source, warnings) {
                 Ok(v) => v,
                 Err(e) => {
-                    st.doc.rollback();
-                    st.doc.active_layer = active;
-                    st.doc.selected_layers = selected;
-                    st.doc.begin(label);
+                    preview_restart(st)?;
                     return Err(e);
                 }
             }
@@ -1623,6 +1745,44 @@ fn run(
         }
     };
     Ok(v)
+}
+
+/// PNG encoding of a composite thumbnail (RGBA8).
+pub fn encode_thumbnail(width: u32, height: u32, rgba: Vec<u8>) -> EngineResult<Vec<u8>> {
+    let enc = engine_codecs::encode(
+        width,
+        height,
+        &engine_codecs::Pixels::U8(rgba),
+        None,
+        &engine_codecs::EncodeOptions {
+            format: engine_codecs::Format::Png,
+            quality: 90,
+            depth: Some(BitDepth::U8),
+            background: Rgba::WHITE,
+            flatten_alpha: false,
+            compression: 1,
+            embed_icc: false,
+        },
+    )?;
+    Ok(enc.bytes)
+}
+
+/// Rolls the preview transaction back to the state at preview-begin
+/// (restoring the layer focus) and opens a new one.
+fn preview_restart(st: &mut DocState) -> EngineResult<()> {
+    let Some(Session::Preview {
+        label,
+        active,
+        selected,
+    }) = &st.session
+    else {
+        return Err(EngineError::Noop("no preview in progress"));
+    };
+    st.doc.rollback();
+    st.doc.active_layer = *active;
+    st.doc.selected_layers = selected.clone();
+    st.doc.begin(label.clone());
+    Ok(())
 }
 
 /// Next unused default name such as "Layer 3": one more than the highest

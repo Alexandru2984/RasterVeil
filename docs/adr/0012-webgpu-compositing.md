@@ -19,9 +19,14 @@ ADR-0006 made the CPU compositor the only rendering path and deferred the GPU "u
 - The same crate presents the viewport: a fragment shader samples the GPU composite cache (premultiplied RGBA8 tiles plus a mip pyramid, built with the CPU cache's rounding), and draws the checkerboard and workspace exactly like `render_view`.
 - **The GPU holds only derived data.** Layer tiles are mirrored on demand, keyed by the address of their copy-on-write `Arc`, so an edited tile is always a new key. Resources derived from a layer are keyed by document, layer and revision. Losing the device therefore loses nothing.
 - Layer styles stay on the CPU: tiles touched by a layer with effects are composited by the CPU reference and uploaded. So is any tile that does not fit the GPU memory budget.
-- Selection: WebGPU when the browser provides an adapter with at least 6 storage buffers per stage and 64 MiB storage bindings, and the user has not chosen "CPU only" (preference, or `?renderer=cpu`). Otherwise the CPU renderer is used.
+- Selection: WebGPU when the browser provides an adapter with at least 6 storage buffers per stage and 64 MiB storage bindings, that is not a software rasterizer, and the user has not chosen "CPU only" (preference, or `?renderer=cpu`). Otherwise the CPU renderer is used.
+  - Software adapters were measured in the browser at about 100× slower than the WebAssembly renderer for compositing. They are therefore skipped, unless `?gpu=software` asks for them (diagnostics and tests).
 - Device loss: the worker re-initializes WebGPU on the same canvas, up to three times. After that the viewport gets a new canvas and continues on the CPU renderer.
-- Exports, thumbnails, histograms and filters keep using the CPU reference.
+- **Processing.** While WebGPU presents the viewport, local filters on layer pixels also run on the GPU: Gaussian and box blur, unsharp mask, high pass, sharpen and edge detection. So do the composite histogram and composite thumbnails (Navigator).
+  - Filter results are read back and written into the layer by the CPU, through the code that completes CPU-computed chunks. That code applies the selection, locks and depth conversion, so the document stays the single source of truth and history works unchanged.
+  - Any chunk the GPU cannot take (budget) is computed on the CPU. After a GPU failure, every remaining chunk is.
+  - The histogram and thumbnails read the GPU composite cache, which avoids a CPU recomposite after every edit.
+- Exports, layer styles, the other filters and adjustments applied destructively keep using the CPU reference.
 
 ## Alternatives
 
@@ -38,8 +43,13 @@ WGSL division may be off by 2.5 ULP, and `pow`, `sqrt` and the float remainder h
 
 On Mesa lavapipe most cases are bit-exact. The worst measured case is 1.25·10⁻⁶. Measured figures are in `docs/architecture/gpu-rendering.md`.
 
+Filters are tested with the same tolerance. The box passes used for large blurs keep the CPU's running sum, in the same order, so they introduce no extra error. On lavapipe every filter output measured bit-exact.
+
+The histogram must be exact, because bins are integers. The un-premultiply division and the luma products are therefore precomputed on the CPU as lookup tables indexed by (alpha, value). The shader only adds, and WGSL rounds additions correctly.
+
 ## Consequences
 
 - Two compositor implementations must stay in step. The equivalence suite (`crates/engine-gpu/tests`) covers every blend mode, depth, adjustment, group type, clipping, masks and fills, and runs in CI on a software Vulkan driver with `RV_REQUIRE_GPU=1`, so a missing adapter fails CI instead of skipping the suite.
 - A Playwright project (`chromium-webgpu`) runs the WebGPU path in Chromium on SwiftShader. It compares WebGPU frames with CPU frames and exercises device loss and the CPU fallback.
 - Software adapters (lavapipe, SwiftShader) validate correctness only. Their timings are not GPU performance figures.
+- Whether each operation benefits from the GPU, transfers included, can only be measured on real hardware. The in-browser benchmark (`/bench.html`, `apps/web/scripts/bench-browser.mjs`) measures every GPU operation against its CPU path on the device it runs on.

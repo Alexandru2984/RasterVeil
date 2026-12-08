@@ -32,6 +32,15 @@ export const DEFAULT_PREFS: Prefs = {
   renderer: "auto",
 };
 
+/**
+ * The `?gpu=software` URL parameter: use WebGPU even when the browser only
+ * offers a software adapter (diagnostics and automated tests). By default a
+ * software adapter is not used: it is slower than the CPU renderer.
+ */
+export function allowSoftwareGpu(): boolean {
+  return new URLSearchParams(location.search).get("gpu") === "software";
+}
+
 /** The `?renderer=cpu|auto` URL parameter, which overrides the preference. */
 export function rendererOverride(): RendererPreference | null {
   const v = new URLSearchParams(location.search).get("renderer");

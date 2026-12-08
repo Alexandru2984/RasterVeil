@@ -27,7 +27,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          // Only the editor itself is the offline shell (not /bench.html).
+          if (res.ok && url.pathname === "/") {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put("/", copy));
           }

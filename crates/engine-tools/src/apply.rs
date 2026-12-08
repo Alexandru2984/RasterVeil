@@ -131,6 +131,125 @@ fn write_plane(
     Ok(())
 }
 
+/// A region operation split into chunks: the snapshot, chunk list and the
+/// per-chunk completion (selection, locks, write-back). Chunk outputs may be
+/// computed by any executor (the CPU here, the GPU in `engine-gpu`), in any
+/// order and at different times, as long as the document stays inside the
+/// transaction that was open when the job was created.
+pub struct RegionJob {
+    snap: PlaneSnapshot,
+    locks: Locks,
+    pub id: LayerId,
+    pub target: Target,
+    pub region: IRect,
+    pub halo: Halo,
+    use_selection: bool,
+    pub chunks: Vec<IRect>,
+}
+
+impl RegionJob {
+    pub fn new(
+        doc: &Document,
+        id: LayerId,
+        target: Target,
+        region: IRect,
+        halo: Halo,
+        use_selection: bool,
+    ) -> EngineResult<RegionJob> {
+        let (snap, locks) = PlaneSnapshot::take(doc, id, target)?;
+        let region = region.intersect(&doc.canvas_rect());
+        let chunks: Vec<IRect> = if region.is_empty() {
+            Vec::new()
+        } else {
+            match halo {
+                Halo::Global => vec![region],
+                Halo::Pixels(_) => {
+                    let mut v = Vec::new();
+                    let mut y = region.y;
+                    while y < region.bottom() {
+                        let mut x = region.x;
+                        while x < region.right() {
+                            v.push(IRect::new(
+                                x,
+                                y,
+                                CHUNK.min(region.right() - x),
+                                CHUNK.min(region.bottom() - y),
+                            ));
+                            x += CHUNK;
+                        }
+                        y += CHUNK;
+                    }
+                    v
+                }
+            }
+        };
+        Ok(RegionJob {
+            snap,
+            locks,
+            id,
+            target,
+            region,
+            halo,
+            use_selection,
+            chunks,
+        })
+    }
+
+    /// The source plane, as it was when the job was created.
+    pub fn snapshot(&self) -> &PlaneSnapshot {
+        &self.snap
+    }
+
+    /// Input rectangle (chunk plus halo) the operation reads for `chunk`.
+    pub fn input_rect(&self, chunk: IRect) -> IRect {
+        match self.halo {
+            Halo::Global => self.region,
+            Halo::Pixels(h) => chunk.inflate(h.max(0)),
+        }
+    }
+
+    pub fn read_input(&self, chunk: IRect) -> EngineResult<ImageBuf> {
+        self.snap.read(self.input_rect(chunk))
+    }
+
+    /// Applies selection and locks to a chunk's output and writes it into
+    /// the layer. `orig` is the unprocessed chunk (read from the snapshot
+    /// when `None`).
+    pub fn complete(
+        &self,
+        doc: &mut Document,
+        chunk: IRect,
+        orig: Option<ImageBuf>,
+        mut out: ImageBuf,
+    ) -> EngineResult<()> {
+        if out.rect != chunk {
+            return Err(EngineError::InvalidParameter(
+                "operation returned wrong region".into(),
+            ));
+        }
+        let orig = match orig {
+            Some(o) => o,
+            None => self.snap.read(chunk)?,
+        };
+        let sel = if self.use_selection {
+            selection_values(doc.selection(), chunk)?
+        } else {
+            None
+        };
+        finish(
+            &orig,
+            &mut out,
+            sel.as_deref(),
+            if self.target == Target::Pixels {
+                self.locks
+            } else {
+                Locks::default()
+            },
+        );
+        write_plane(doc, self.id, self.target, &out)
+    }
+}
+
 /// Runs `op(input, out_rect) -> output` over `region` chunk-by-chunk inside
 /// an already-open transaction.
 pub fn process_region(
@@ -142,66 +261,18 @@ pub fn process_region(
     use_selection: bool,
     op: &dyn Fn(&ImageBuf, IRect) -> EngineResult<ImageBuf>,
 ) -> EngineResult<IRect> {
-    let (snap, locks) = PlaneSnapshot::take(doc, id, target)?;
-    let region = region.intersect(&doc.canvas_rect());
-    if region.is_empty() {
-        return Ok(region);
-    }
-    let chunks: Vec<IRect> = match halo {
-        Halo::Global => vec![region],
-        Halo::Pixels(_) => {
-            let mut v = Vec::new();
-            let mut y = region.y;
-            while y < region.bottom() {
-                let mut x = region.x;
-                while x < region.right() {
-                    v.push(IRect::new(
-                        x,
-                        y,
-                        CHUNK.min(region.right() - x),
-                        CHUNK.min(region.bottom() - y),
-                    ));
-                    x += CHUNK;
-                }
-                y += CHUNK;
-            }
-            v
-        }
-    };
-    for chunk in chunks {
-        let input = match halo {
-            Halo::Global => snap.read(region)?,
-            Halo::Pixels(h) => snap.read(chunk.inflate(h.max(0)))?,
-        };
+    let job = RegionJob::new(doc, id, target, region, halo, use_selection)?;
+    for &chunk in &job.chunks {
+        let input = job.read_input(chunk)?;
         let orig = if input.rect == chunk {
             input.clone()
         } else {
             input.crop(chunk)?
         };
-        let mut out = op(&input, chunk)?;
-        if out.rect != chunk {
-            return Err(EngineError::InvalidParameter(
-                "operation returned wrong region".into(),
-            ));
-        }
-        let sel = if use_selection {
-            selection_values(doc.selection(), chunk)?
-        } else {
-            None
-        };
-        finish(
-            &orig,
-            &mut out,
-            sel.as_deref(),
-            if target == Target::Pixels {
-                locks
-            } else {
-                Locks::default()
-            },
-        );
-        write_plane(doc, id, target, &out)?;
+        let out = op(&input, chunk)?;
+        job.complete(doc, chunk, Some(orig), out)?;
     }
-    Ok(region)
+    Ok(job.region)
 }
 
 /// Region a filter/adjustment should cover by default.

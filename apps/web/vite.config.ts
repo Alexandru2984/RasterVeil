@@ -16,6 +16,7 @@ export default defineConfig({
     sourcemap: true,
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 1200,
+    rollupOptions: { input: { main: "index.html", bench: "bench.html" } },
   },
   server: { port: 5173, strictPort: true, proxy },
   preview: { port: 4173, strictPort: true, proxy },

@@ -1,8 +1,9 @@
 // WebGPU renderer end to end. Runs in the "chromium-webgpu" project, whose
 // browser is started with --enable-unsafe-webgpu: on machines without a
 // GPU Chromium provides its SwiftShader (software) WebGPU adapter, which
-// exercises the same code paths. Timings from this project say nothing
-// about GPU performance.
+// exercises the same code paths. The editor does not use software adapters
+// unless the page address has ?gpu=software, which these tests add.
+// Timings from this project say nothing about GPU performance.
 
 import { expect, test, type Page } from "@playwright/test";
 
@@ -20,7 +21,7 @@ test.afterEach(() => {
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
-async function open(page: Page, query = "") {
+async function open(page: Page, query = "?gpu=software") {
   await page.goto(`/${query}`);
   await expect(page.getByRole("button", { name: "New…" })).toBeEnabled();
 }
@@ -143,7 +144,7 @@ test("presents through WebGPU and matches the CPU renderer", async ({ page }) =>
   // The view is zoomed to fit (bilinear sampling): the GPU shader rounds
   // like the CPU renderer, so at most a few pixels differ by one step.
   const d = await differingPixels(page, gpu, cpu, 2);
-  console.log(`WebGPU vs CPU frame: ${d.n}/${d.total} pixels differ by more than 2 (max ${d.max})`);
+  test.info().annotations.push({ type: "frame difference", description: `${d.n}/${d.total} pixels differ by more than 2 (max ${d.max})` });
   expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBeLessThanOrEqual(d.total / 1000);
 
   await setRenderer(page, "WebGPU when available");
@@ -193,7 +194,88 @@ test("recovers from a lost GPU device and falls back to the CPU", async ({ page 
   await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: /Brush/ }).last()).toHaveAttribute("aria-current", "step");
 });
 
-test("the renderer=cpu address parameter forces the CPU renderer", async ({ page }) => {
-  await open(page, "?renderer=cpu");
+async function applyGaussianBlur(page: Page) {
+  await page.getByRole("menuitem", { name: "Filter" }).click();
+  await page.getByRole("menuitem", { name: "Blur" }).click();
+  await page.getByRole("menuitem", { name: "Gaussian Blur…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Gaussian Blur" });
+  await expect(dlg.getByRole("button", { name: "OK" })).toBeEnabled();
+  await dlg.getByRole("button", { name: "OK" }).click();
+  await expect(dlg).toBeHidden();
+  await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: "Gaussian Blur" })).toHaveAttribute("aria-current", "step");
+}
+
+/** GPU work counters from Help ▸ About. */
+async function gpuWork(page: Page): Promise<{ filterChunks: number; histograms: number; thumbnails: number }> {
+  await page.getByRole("menuitem", { name: "Help" }).click();
+  await page.getByRole("menuitem", { name: /About/ }).click();
+  const about = page.getByRole("dialog", { name: "About RasterVeil" });
+  const text = (await about.getByTestId("gpu-work").textContent()) ?? "";
+  await about.getByRole("button", { name: "Close" }).first().click();
+  await expect(about).toBeHidden();
+  const n = (re: RegExp) => Number(re.exec(text)?.[1] ?? -1);
+  return { filterChunks: n(/(\d+) filter chunk/), histograms: n(/(\d+) histogram/), thumbnails: n(/(\d+) thumbnail/) };
+}
+
+/** The histogram panel's statistics once they stop changing and differ from `previous`. */
+async function histogramStats(page: Page, previous: string | null): Promise<string> {
+  const panel = page.locator("section", { has: page.getByRole("button", { name: "Histogram", exact: false }) });
+  const stats = panel.locator("dl");
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = (await stats.textContent()) ?? "";
+      const settled = now === last && now !== "" && now !== previous;
+      last = now;
+      return settled;
+    }, { intervals: [500] })
+    .toBe(true);
+  return last;
+}
+
+test("filters, the histogram and thumbnails run on the GPU and match the CPU", async ({ page }) => {
+  await open(page);
+  await buildScene(page);
+  await expect(badge(page)).toHaveText("WebGPU");
+  await page.getByRole("menuitem", { name: "Window" }).click();
+  await page.getByRole("menuitem", { name: "Histogram" }).click();
+  await page.getByRole("button", { name: "Histogram" }).click();
+  const original = await histogramStats(page, null);
+
+  await applyGaussianBlur(page);
+  const gpuStats = await histogramStats(page, original);
+  const work = await gpuWork(page);
+  expect(work.filterChunks).toBeGreaterThan(0);
+  expect(work.histograms).toBeGreaterThan(0);
+  expect(work.thumbnails).toBeGreaterThan(0);
+  const gpuFrame = await settledFrame(page);
+
+  // The GPU-filtered pixels, presented by the CPU renderer.
+  await setRenderer(page, "CPU only");
   await expect(badge(page)).toHaveText("CPU");
+  const gpuPixels = await settledFrame(page);
+  const r = await differingPixels(page, gpuFrame, gpuPixels, 2);
+  expect(r.n, `${r.n}/${r.total} pixels differ (max ${r.max})`).toBeLessThanOrEqual(r.total / 1000);
+
+  // The same filter computed on the CPU.
+  await page.keyboard.press("Control+z");
+  expect(await histogramStats(page, gpuStats)).toBe(original);
+  await applyGaussianBlur(page);
+  const cpuStats = await histogramStats(page, original);
+  const cpuPixels = await settledFrame(page);
+  const d = await differingPixels(page, gpuPixels, cpuPixels, 1);
+  test.info().annotations.push({ type: "GPU vs CPU filter", description: `${d.n}/${d.total} pixels differ by more than 1 (max ${d.max})` });
+  expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBe(0);
+  expect(cpuStats).toBe(gpuStats);
+});
+
+test("the renderer=cpu address parameter forces the CPU renderer", async ({ page }) => {
+  await open(page, "?gpu=software&renderer=cpu");
+  await expect(badge(page)).toHaveText("CPU");
+});
+
+test("a software WebGPU adapter is not used by default", async ({ page }) => {
+  await open(page, "");
+  await expect(badge(page)).toHaveText("CPU");
+  await expect(badge(page)).toHaveAttribute("title", /software rasterizer/);
 });

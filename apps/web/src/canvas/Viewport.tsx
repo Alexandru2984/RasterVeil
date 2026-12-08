@@ -10,7 +10,7 @@ import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
-import { CHECKER_COLORS, rendererOverride, usePrefs } from "../state/prefs";
+import { allowSoftwareGpu, CHECKER_COLORS, rendererOverride, usePrefs } from "../state/prefs";
 import { TOOLS } from "../tools";
 import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../tools/move";
 import { panBy } from "../tools/navigation";
@@ -125,7 +125,7 @@ export function Viewport() {
     if (typeof c.transferControlToOffscreen === "function") {
       const off = c.transferControlToOffscreen();
       engine()
-        .call("attach-canvas", { canvas: off, renderer: attachMode, gpuBudget: gpuBudget() }, [off])
+        .call("attach-canvas", { canvas: off, renderer: attachMode, gpuBudget: gpuBudget(), allowSoftwareGpu: allowSoftwareGpu() }, [off])
         .then(attached, () => undefined);
       return;
     }

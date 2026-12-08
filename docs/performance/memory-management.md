@@ -30,6 +30,13 @@ Copy-on-write tiles (ADR-0002, ADR-0004) mean that the following cost only the t
 | History | Its own budget; the oldest entries are dropped first |
 | Font registry | Fonts capped at 64 MiB each. In the UI, user fonts are capped at 32 MiB |
 
+## GPU memory
+
+When WebGPU is active, GPU memory is bounded separately from the engine budget (see [GPU rendering](../architecture/gpu-rendering.md#memory-budget)):
+- **Budget.** 384 MiB, or 192 MiB on devices that report 2 GB of memory or less. It is split into 40 % arena (mirrored layer and mask tiles, lookup tables), 40 % composite cache and 20 % compositing stack, with LRU eviction in the arena and the cache.
+- **Filter working buffers.** They may use a third of the budget per chunk, read-back copy included. A larger chunk is computed on the CPU.
+- **What is not counted against the budget.** The CPU keeps the only copy of the document, so the GPU holds no data that the engine budget would need to count twice. The histogram tables (1 MiB) are allocated once in the arena.
+
 ## Decode limits
 
 The decoders enforce:

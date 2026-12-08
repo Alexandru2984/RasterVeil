@@ -47,6 +47,15 @@ All of them are available destructively or as adjustment layers.
 
 Every filter has a live preview.
 
+### Rendering
+- WebGPU, where the browser provides it:
+  - compositing of every blend mode, mask, group and adjustment layer, with a GPU tile cache and mips;
+  - viewport presentation;
+  - Gaussian and box blur, unsharp mask, high pass, sharpen and edge detection;
+  - the histogram and Navigator thumbnails.
+- Every GPU operation is tested against the CPU reference.
+- The CPU renderer (WebAssembly) takes over when WebGPU is missing, when the device is lost, or when the user chooses it (Preferences ▸ Rendering, or `?renderer=cpu`). See [docs/architecture/gpu-rendering.md](docs/architecture/gpu-rendering.md).
+
 ### Selection
 - Feather, grow, shrink, border, smooth and color range.
 - Repair fill (diffusion inpainting from the selection border) and stroke.
@@ -79,8 +88,8 @@ Every filter has a live preview.
 ```text
 crates/engine-*        Rust engine: core (tiles, blend, memory), color, filters, document
                        (layers, history), render, selection, tools, codecs, project (.rvl),
-                       interchange (PSD, OpenRaster), vector, text, wasm (bindings),
-                       bench (criterion benchmarks)
+                       interchange (PSD, OpenRaster), vector, text, gpu (WebGPU compositor
+                       and processing), wasm (bindings), bench (criterion benchmarks)
 packages/wasm-bridge   TypeScript types and worker protocol for the engine
 apps/web               React/TypeScript editor (Vite, Tailwind, Radix, Zustand)
 apps/api               Axum API: accounts, sessions, cloud projects, email
@@ -123,7 +132,8 @@ RV_TEST_DATABASE_URL=postgres://… cargo test -p rasterveil-api   # API flows a
 pnpm typecheck && pnpm lint && pnpm test                 # TypeScript checks and unit tests
 pnpm --filter @rasterveil/web test:e2e                   # Playwright (builds and serves the app)
 cargo +nightly fuzz run decode_image                     # fuzzing (see fuzz/README.md)
-cargo bench -p engine-bench                              # benchmarks
+cargo bench -p engine-bench                              # native benchmarks
+node apps/web/scripts/bench-browser.mjs --size 1920x1080 # in-browser CPU vs WebGPU (serve the app first; also /bench.html)
 cargo deny check && pnpm audit                           # dependency policy and advisories
 ```
 

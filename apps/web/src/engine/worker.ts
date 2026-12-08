@@ -38,6 +38,8 @@ let crashed = false;
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let gpuBudget = 0;
+/** Whether software WebGPU adapters may be used (`?gpu=software`). */
+let softwareGpu = false;
 let renderer: RendererState = { backend: "cpu", gpu: null, fallbackReason: null };
 /** Device re-initializations after losses; bounded to avoid a reset loop. */
 let gpuRecoveries = 0;
@@ -83,6 +85,14 @@ async function startGpu(c: OffscreenCanvas): Promise<RendererState> {
     handle = await requestGpu();
   } catch (e) {
     return { backend: "cpu", gpu: null, fallbackReason: message(e) };
+  }
+  const adapter = JSON.parse(handle.info()) as { adapter?: string; software?: boolean } | null;
+  if (adapter?.software && !softwareGpu) {
+    // Measured: software rasterizers composite one to two orders of
+    // magnitude slower than the WebAssembly renderer (docs/performance).
+    handle.free();
+    const name = adapter.adapter ? ` (${adapter.adapter})` : "";
+    return { backend: "cpu", gpu: null, fallbackReason: `WebGPU is only available through a software rasterizer${name}, which is slower than the CPU renderer.` };
   }
   try {
     eng.attachGpu(handle, c, gpuBudget);
@@ -186,6 +196,22 @@ function renderNow(): void {
   }
 }
 
+/**
+ * Waits for GPU work started by the engine. Buffer read-backs complete on
+ * the worker's event loop, so the engine is polled between turns.
+ */
+async function untilDone<T>(poll: () => T | undefined): Promise<T> {
+  for (;;) {
+    const r = poll();
+    if (r !== undefined) return r;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+function gpuActive(): boolean {
+  return renderer.backend === "webgpu" && engine !== null;
+}
+
 function handleCrash(e: unknown): boolean {
   if (e instanceof WebAssembly.RuntimeError) {
     crashed = true;
@@ -213,13 +239,14 @@ const handlers: Handlers = {
     engine.setMemoryBudget(memoryBudget);
     return { version: Engine.version() };
   },
-  async "attach-canvas"({ canvas: c, renderer: pref, gpuBudget: budget }) {
+  async "attach-canvas"({ canvas: c, renderer: pref, gpuBudget: budget, allowSoftwareGpu = false }) {
     const eng = need();
     eng.detachGpu();
     stopGpuWatch();
     canvas = c;
     ctx = null;
     gpuBudget = budget;
+    softwareGpu = allowSoftwareGpu;
     gpuRecoveries = 0;
     let state: RendererState = { backend: "cpu", gpu: null, fallbackReason: null };
     if (c && pref === ("auto" satisfies RendererPreference)) {
@@ -277,8 +304,13 @@ const handlers: Handlers = {
     if (viewDoc === doc) viewDoc = null;
     return null;
   },
-  execute({ doc, command, info: withInfo = true }) {
-    const r = JSON.parse(need().execute(doc, JSON.stringify(command))) as Omit<Result<"execute">, "info">;
+  async execute({ doc, command, info: withInfo = true }) {
+    const eng = need();
+    const json = JSON.stringify(command);
+    // Filters with a GPU path run there while WebGPU presents the view; the
+    // engine falls back to the CPU per chunk when the GPU cannot take one.
+    const out = gpuActive() && eng.executeGpu(doc, json) ? await untilDone(() => eng.executeStep()) : eng.execute(doc, json);
+    const r = JSON.parse(out) as Omit<Result<"execute">, "info">;
     if (doc === viewDoc) scheduleRender();
     return { ...r, info: withInfo ? info(doc) : null };
   },
@@ -300,8 +332,12 @@ const handlers: Handlers = {
     transfers.push(data.buffer);
     return { width, height, data };
   },
-  "thumbnail-png"({ doc, size }) {
-    return keep(need().thumbnailPng(doc, size) as Uint8Array<ArrayBuffer>);
+  async "thumbnail-png"({ doc, size }) {
+    const eng = need();
+    // With WebGPU the composite cache lives on the GPU: render there rather
+    // than recompositing on the CPU.
+    const png = gpuActive() && eng.thumbnailBegin(doc, size) ? await untilDone(() => eng.thumbnailPoll(doc, size)) : eng.thumbnailPng(doc, size);
+    return keep(png as Uint8Array<ArrayBuffer>);
   },
   export({ doc, options }) {
     const r = need().export(doc, JSON.stringify(options));
@@ -310,8 +346,10 @@ const handlers: Handlers = {
     r.free();
     return { bytes, mime: meta.mime, warnings: meta.warnings };
   },
-  histogram({ doc }) {
-    return JSON.parse(need().histogram(doc)) as Result<"histogram">;
+  async histogram({ doc }) {
+    const eng = need();
+    const out = gpuActive() && eng.histogramBegin(doc) ? await untilDone(() => eng.histogramPoll(doc)) : eng.histogram(doc);
+    return JSON.parse(out) as Result<"histogram">;
   },
   "sample-color"({ doc, x, y, radius, merged, layer }) {
     return JSON.parse(need().sampleColor(doc, x, y, radius, merged, layer ?? undefined)) as Result<"sample-color">;

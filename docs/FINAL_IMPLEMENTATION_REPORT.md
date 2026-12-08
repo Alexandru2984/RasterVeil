@@ -28,12 +28,12 @@ All image processing uses classical, deterministic algorithms. There is no gener
 
 | Suite | Result |
 |---|---|
-| Engine unit, property and round-trip tests (`cargo test`, excluding the API) | 171 passed |
+| Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 170 passed |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
-| GPU compositor (`cargo test -p engine-gpu`, Mesa lavapipe) | 20 passed: plan and allocator, CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case, presentation, invalidation, budget fallback, device loss |
+| GPU (`cargo test -p engine-gpu` and `-p engine-wasm --test gpu_commands`, Mesa lavapipe, `RV_REQUIRE_GPU=1`) | 31 passed. They cover:<br>• plan and allocator<br>• CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case<br>• presentation and invalidation<br>• budget fallback and device loss<br>• filters bit-exact at u8/u16/f32, with selection and locks<br>• histogram bins identical<br>• offscreen thumbnails<br>• GPU filter commands and previews through the engine host |
 | Web unit tests (Vitest) | 24 passed |
 | Browser end-to-end (Playwright, Chromium) | The 7 editor tests and the deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
-| Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 3 passed against the production build: WebGPU frames equal CPU frames (0 of 839,280 pixels differ), device-loss recovery and CPU fallback, `?renderer=cpu` |
+| Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 5 passed against the production build:<br>• WebGPU frames equal CPU frames (0 of 839,280 pixels differ)<br>• a GPU-computed Gaussian blur equals the CPU result (no pixel differs by more than 1), with equal histogram statistics<br>• device-loss recovery and CPU fallback<br>• `?renderer=cpu`<br>• software adapters declined by default |
 | Lints | `cargo clippy -D warnings`, `cargo fmt --check`, `tsc`, ESLint: clean |
 | Dependencies | `cargo audit`: 0 vulnerabilities (2 accepted "unmaintained" notices). `cargo deny` passes. `pnpm audit`: no vulnerabilities |
 | Fuzzing | 7 targets, 0 crashes; see `docs/security/fuzzing.md` |
@@ -45,7 +45,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 |---|---|
 | Engine | 5.56 MB WebAssembly, 1.78 MB gzip-compressed |
 | Container images | API 66 MB, web 117 MB |
-| Benchmarks | Full recomposite of a 2048², 4-layer document in 300 ms (native, single thread); project save 1.2 GiB/s and load 2.3 GiB/s. All figures, with methodology, are in `docs/performance/` |
+| Benchmarks | Natively (single thread): full recomposite of a 2048², 4-layer document in 300 ms; project save 1.2 GiB/s and load 2.3 GiB/s.<br>In the browser (WebAssembly): a 1080p, 4-layer recomposite in 303 ms (median); a σ 2 Gaussian blur on a 1080p layer in 295 ms.<br>`/bench.html` compares CPU and WebGPU per operation on any device. All figures, with methodology, are in `docs/performance/` |
 
 ## Documentation map
 
@@ -62,7 +62,8 @@ All image processing uses classical, deterministic algorithms. There is no gener
 ## Known limitations
 
 The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
-- WebGPU composites and presents the viewport. Filters, layer styles and exports run on the single-threaded CPU reference. The GPU path is verified on software adapters only.
+- WebGPU composites and presents the viewport, and runs the local filters, the histogram and thumbnails. Layer styles, the other filters and exports run on the single-threaded CPU reference.
+- The GPU path is verified on software adapters only, and no physical-GPU timings exist. Software adapters measured about 100× slower than the CPU renderer for compositing, so they are not used by default.
 - Embedded ICC profiles are kept but not applied, and there is no display color management.
 - PSD layer styles and adjustment layers are not converted.
 - Repair fill is diffusion-based; it does not synthesize texture.

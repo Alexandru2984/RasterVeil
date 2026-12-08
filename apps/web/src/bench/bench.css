@@ -1,0 +1,70 @@
+:root {
+  color-scheme: dark;
+  font: 13px/1.5 system-ui, sans-serif;
+  background: #1e1f22;
+  color: #e4e4e7;
+}
+main {
+  max-width: 72rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+h1 {
+  font-size: 1.4rem;
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+input,
+select,
+button {
+  font: inherit;
+  color: inherit;
+  background: #2b2d31;
+  border: 1px solid #3f3f46;
+  border-radius: 4px;
+  padding: 0.2rem 0.5rem;
+}
+input[type="number"] {
+  width: 4.5rem;
+}
+button:enabled {
+  cursor: pointer;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 1px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5rem 0 1.5rem;
+}
+caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.25rem 0;
+}
+th,
+td {
+  border-bottom: 1px solid #3f3f46;
+  padding: 0.25rem 0.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+.warn {
+  color: #fbbf24;
+}
+.muted {
+  color: #a1a1aa;
+}

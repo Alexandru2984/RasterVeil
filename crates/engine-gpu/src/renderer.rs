@@ -65,7 +65,7 @@ const ADJ_LUT3D: u32 = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct OpGpu {
+pub(crate) struct OpGpu {
     kind: u32,
     src_kind: u32,
     dst: u32,
@@ -152,6 +152,16 @@ struct ViewGpu {
     workspace: u32,
 }
 
+/// Processing work submitted to the GPU since the renderer was created
+/// (diagnostics: shows which operations actually ran there).
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuWork {
+    pub filter_chunks: u64,
+    pub histograms: u64,
+    pub offscreen_frames: u64,
+}
+
 /// GPU memory budget split.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,7 +203,7 @@ pub struct RenderStats {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct CacheKey {
+pub(crate) struct CacheKey {
     doc: u32,
     level: u8,
     coord: TileCoord,
@@ -205,8 +215,8 @@ struct CacheEntry {
 }
 
 /// Composite tile cache in one storage buffer of fixed-size slots.
-struct TileCache {
-    buffer: wgpu::Buffer,
+pub(crate) struct TileCache {
+    pub(crate) buffer: wgpu::Buffer,
     slots: u32,
     free: Vec<u32>,
     map: FxHashMap<CacheKey, CacheEntry>,
@@ -305,7 +315,11 @@ pub const COMPOSITE_WGSL: &str = concat!(
 );
 pub const PRESENT_WGSL: &str = include_str!("shaders/present.wgsl");
 
-fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn storage(
+    binding: u32,
+    read_only: bool,
+    vis: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: vis,
@@ -444,14 +458,14 @@ impl Pipelines {
 }
 
 /// Growable GPU buffer.
-struct Scratch {
-    buffer: wgpu::Buffer,
+pub(crate) struct Scratch {
+    pub(crate) buffer: wgpu::Buffer,
     usage: wgpu::BufferUsages,
     label: &'static str,
 }
 
 impl Scratch {
-    fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         label: &'static str,
         size: u64,
@@ -470,7 +484,7 @@ impl Scratch {
     }
 
     /// Ensures capacity; returns true when the buffer was replaced.
-    fn reserve(&mut self, device: &wgpu::Device, size: u64, max: u64) -> bool {
+    pub(crate) fn reserve(&mut self, device: &wgpu::Device, size: u64, max: u64) -> bool {
         if self.buffer.size() >= size {
             return false;
         }
@@ -489,8 +503,8 @@ pub struct GpuRenderer {
     pub ctx: GpuContext,
     pub budget: GpuBudget,
     pipes: Pipelines,
-    arena: Arena,
-    cache: TileCache,
+    pub(crate) arena: Arena,
+    pub(crate) cache: TileCache,
     stack: Scratch,
     ops: Scratch,
     recs: Scratch,
@@ -499,8 +513,12 @@ pub struct GpuRenderer {
     uniforms: Scratch,
     pages: Scratch,
     view_uniform: wgpu::Buffer,
-    consts: u32,
+    pub(crate) consts: u32,
     stack_capacity_levels: u64,
+    /// Filter and analysis pipelines and buffers, created on first use.
+    pub(crate) filters: Option<crate::filters::FilterResources>,
+    pub work: GpuWork,
+    pub(crate) analysis: Option<crate::analysis::AnalysisResources>,
 }
 
 fn mode_code(m: BlendMode) -> u32 {
@@ -550,6 +568,9 @@ impl GpuRenderer {
             view_uniform,
             consts,
             stack_capacity_levels: 2,
+            filters: None,
+            work: GpuWork::default(),
+            analysis: None,
             ctx,
         };
         r.ctx.check()?;
@@ -569,6 +590,16 @@ impl GpuRenderer {
             + self.recs.buffer.size()
             + self.uniforms.buffer.size()
             + self.pages.buffer.size()
+            + self.filters.as_ref().map_or(0, |f| f.allocated_bytes())
+            + self.analysis.as_ref().map_or(0, |a| a.allocated_bytes())
+    }
+
+    /// Starts a new pinning epoch: cache tiles touched from now on are kept
+    /// until the next call (a frame, a histogram).
+    pub(crate) fn pin_new_frame(&mut self) {
+        self.cache.frame += 1;
+        self.cache.stamp += 1;
+        self.cache.pin_from = self.cache.stamp;
     }
 
     pub fn cache_tiles(&self) -> usize {
@@ -618,7 +649,7 @@ impl GpuRenderer {
     // -----------------------------------------------------------------
     // Plan → GPU operations
 
-    fn frame_ops(&self, plan: &Plan) -> Vec<OpGpu> {
+    pub(crate) fn frame_ops(&self, plan: &Plan) -> Vec<OpGpu> {
         plan.ops.iter().map(op_record).collect()
     }
 
@@ -1018,7 +1049,7 @@ impl GpuRenderer {
 
     /// Makes sure the given tiles exist in the cache, compositing level 0
     /// and building mips as needed. `pin` marks tiles needed by the frame.
-    fn ensure_tiles(
+    pub(crate) fn ensure_tiles(
         &mut self,
         doc_id: u32,
         doc: &Document,
@@ -1121,9 +1152,7 @@ impl GpuRenderer {
         let plan = Plan::build(doc);
         stats.plan_ops = plan.ops.len() as u64;
         let frame_ops = self.frame_ops(&plan);
-        self.cache.frame += 1;
-        self.cache.stamp += 1;
-        self.cache.pin_from = self.cache.stamp;
+        self.pin_new_frame();
         let canvas = doc.canvas_rect();
         let level = view.mip_level();
         let visible = view.visible_doc_rect().intersect(&canvas);
@@ -1509,66 +1538,9 @@ impl GpuRenderer {
         doc: &Document,
         view: &ViewState,
     ) -> GpuResult<(Vec<u8>, RenderStats)> {
-        let format = wgpu::TextureFormat::Rgba8Unorm;
-        let device = &self.ctx.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen"),
-            size: wgpu::Extent3d {
-                width: view.width,
-                height: view.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let tv = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let stats = self.render(doc_id, doc, view, &tv, format)?;
-        let row = view.width as u64 * 4;
-        let padded = row.div_ceil(256) * 256;
-        let device = &self.ctx.device;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame readback"),
-            size: padded * view.height as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("frame readback"),
-        });
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded as u32),
-                    rows_per_image: Some(view.height),
-                },
-            },
-            wgpu::Extent3d {
-                width: view.width,
-                height: view.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.ctx.queue.submit(Some(enc.finish()));
-        let data = self.map_read(&staging)?;
-        let mut out = Vec::with_capacity((row * view.height as u64) as usize);
-        for y in 0..view.height as u64 {
-            let o = (y * padded) as usize;
-            out.extend_from_slice(&data[o..o + row as usize]);
-        }
-        Ok((out, stats))
+        let t = self.frame_begin(doc_id, doc, view)?;
+        let px = self.frame_wait(&t)?;
+        Ok((px, t.stats.clone()))
     }
 
     /// Reads a cached composite tile (RGBA8 premultiplied).

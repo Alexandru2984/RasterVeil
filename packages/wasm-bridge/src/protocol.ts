@@ -55,6 +55,8 @@ export interface GpuStatus {
   budget: { arenaBytes: number; cacheBytes: number; stackBytes: number };
   allocatedBytes?: number;
   cacheTiles?: number;
+  /** Processing submitted to the GPU since the renderer started. */
+  work?: { filterChunks: number; histograms: number; offscreenFrames: number };
   format: string;
 }
 
@@ -92,7 +94,11 @@ export interface Api {
    * `gpuBudget` is the GPU memory budget in bytes.
    */
   "attach-canvas": {
-    args: { canvas: OffscreenCanvas | null; renderer: RendererPreference; gpuBudget: number };
+    /**
+     * `allowSoftwareGpu`: also use software WebGPU adapters (diagnostics and
+     * tests; they are slower than the CPU renderer).
+     */
+    args: { canvas: OffscreenCanvas | null; renderer: RendererPreference; gpuBudget: number; allowSoftwareGpu?: boolean };
     result: { offscreen: boolean } & RendererState;
   };
   "renderer-state": { args: Record<string, never>; result: RendererState };

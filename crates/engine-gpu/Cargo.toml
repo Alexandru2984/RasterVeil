@@ -13,6 +13,7 @@ engine-color.workspace = true
 engine-filters.workspace = true
 engine-document.workspace = true
 engine-render.workspace = true
+engine-tools.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }

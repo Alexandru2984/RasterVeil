@@ -89,7 +89,7 @@ pub fn convolve_separable(
 }
 
 /// Radii of three successive box blurs approximating a Gaussian (Kovesi).
-fn box_radii(sigma: f32) -> [i32; 3] {
+pub fn box_radii(sigma: f32) -> [i32; 3] {
     let n = 3.0f32;
     let w_ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
     let mut wl = w_ideal.floor() as i32;
