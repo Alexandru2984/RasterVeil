@@ -1,8 +1,9 @@
 //! CPU viewport renderer: samples the composite cache into a screen buffer.
 //!
-//! This is the fallback presentation path (the WebGPU path draws the same
-//! cache tiles as textures). Output is opaque RGBA8: the document composite
-//! over a screen-space checkerboard, surrounded by the workspace color.
+//! This is the only presentation path (see ADR-0006; a GPU path would draw
+//! the same cache tiles as textures). Output is opaque RGBA8: the document
+//! composite over a screen-space checkerboard, surrounded by the workspace
+//! color.
 
 use crate::cache::{CompositeCache, MAX_LEVELS};
 use engine_core::error::{EngineError, EngineResult};

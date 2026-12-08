@@ -86,7 +86,7 @@ impl BlendMode {
         BlendMode::Luminosity,
     ];
 
-    /// Stable numeric code (used by the GPU shaders and the project format).
+    /// Stable numeric code: the position in [`BlendMode::ALL`].
     pub fn code(self) -> u32 {
         BlendMode::ALL.iter().position(|m| *m == self).unwrap_or(0) as u32
     }
