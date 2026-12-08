@@ -37,7 +37,9 @@ class StrokeSession {
     this.raf = 0;
     if (this.points.length === 0) return;
     const pts = this.points.splice(0);
-    void this.started.then((ok) => ok && runOn(this.doc, { cmd: "stroke-add", points: pts }, { quiet: true, silent: true }));
+    void this.started.then(async (ok) => {
+      if (ok) await runOn(this.doc, { cmd: "stroke-add", points: pts }, { quiet: true, silent: true });
+    });
   }
 
   async end(): Promise<void> {

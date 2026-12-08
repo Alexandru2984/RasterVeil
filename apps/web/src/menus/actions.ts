@@ -8,6 +8,7 @@ import { activeDoc, activeLayer, siblingsOf, parentOf, useDocs, type DocEntry } 
 import { useTools } from "../state/tools";
 import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
+import { saveToCloud } from "../state/account";
 
 export interface Action {
   label: string;
@@ -17,7 +18,7 @@ export interface Action {
   alt?: string[];
   enabled?: () => boolean;
   checked?: () => boolean;
-  run: () => void | Promise<void>;
+  run: () => unknown;
 }
 
 const hasDoc = () => activeDoc() !== null;
@@ -154,6 +155,8 @@ export const ACTIONS = {
   "file.import-layer": { label: "Import as Layer…", enabled: idle, run: () => placeFilePicker(false) },
   "file.save": { label: "Save", shortcut: "Mod+S", enabled: idle, run: () => void saveProject(doc().id) },
   "file.save-file": { label: "Save Project File (.rvl)…", shortcut: "Mod+Shift+S", enabled: idle, run: () => saveProjectFile(doc().id) },
+  "file.save-cloud": { label: "Save to Cloud", enabled: idle, run: () => void saveToCloud(doc().id) },
+  "file.save-cloud-new": { label: "Save to Cloud as New", enabled: idle, run: () => void saveToCloud(doc().id, { asNew: true }) },
   "file.export": { label: "Export As…", shortcut: "Mod+Alt+Shift+W", enabled: idle, run: open({ kind: "export" }) },
   "file.duplicate": { label: "Duplicate Document", enabled: idle, run: duplicateDocument },
   "file.close": { label: "Close", shortcut: "Alt+W", enabled: hasDoc, run: () => closeDocument(doc().id) },
@@ -434,7 +437,7 @@ function shortcutTable(): Map<string, ActionId> {
 }
 
 /** Tool shortcuts: repeated presses cycle through the tool group. */
-const TOOL_KEYS: Record<string, string[]> = {
+export const TOOL_KEYS: Record<string, string[]> = {
   V: ["move"],
   M: ["marquee-rect", "marquee-ellipse"],
   L: ["lasso", "polygon-lasso"],

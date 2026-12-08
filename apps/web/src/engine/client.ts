@@ -75,7 +75,8 @@ export function engine(): EngineClient {
 }
 
 /** Memory budget for the engine: a conservative share of device memory. */
-export function memoryBudget(): number {
+export function memoryBudget(overrideMiB?: number | null): number {
+  if (overrideMiB) return Math.min(overrideMiB, 3072) * 1024 ** 2;
   const gb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
   // wasm32 linear memory is limited to 4 GiB; leave headroom for buffers.
   return Math.min(gb * 0.35, 2.5) * 1024 ** 3;

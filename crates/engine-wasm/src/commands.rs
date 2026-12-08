@@ -530,6 +530,9 @@ impl Command {
                 | Command::AddText { .. }
                 | Command::AddShape { .. }
                 | Command::AddPath { .. }
+                | Command::AddAdjustmentLayer { .. }
+                | Command::AddFillLayer { .. }
+                | Command::ColorRange { .. }
         )
     }
 }

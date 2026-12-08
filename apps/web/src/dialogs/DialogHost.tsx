@@ -1,0 +1,58 @@
+import { useUi } from "../state/ui";
+import { AccountDialog } from "./AccountDialog";
+import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog } from "./DocumentDialogs";
+import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
+import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
+
+/** Renders the single open dialog. Keyed so each opening starts fresh. */
+export function DialogHost() {
+  const d = useUi((s) => s.dialog);
+  if (!d) return null;
+  const key = JSON.stringify(d);
+  switch (d.kind) {
+    case "new-document":
+      return <NewDocumentDialog key={key} />;
+    case "image-size":
+      return <ImageSizeDialog key={key} />;
+    case "canvas-size":
+      return <CanvasSizeDialog key={key} />;
+    case "rotate-arbitrary":
+      return <RotateArbitraryDialog key={key} />;
+    case "export":
+      return <ExportDialog key={key} />;
+    case "filter":
+      return <FilterDialog key={key} filter={d.filter} />;
+    case "adjustment":
+      return <AdjustmentDialog key={key} adjustment={d.adjustment} asLayer={d.asLayer} />;
+    case "layer-style":
+      return <LayerStyleDialog key={key} layer={d.layer} />;
+    case "modify-selection":
+      return <ModifySelectionDialog key={key} op={d.op} />;
+    case "color-range":
+      return <ColorRangeDialog key={key} />;
+    case "fill":
+      return <FillDialog key={key} />;
+    case "stroke":
+      return <StrokeDialog key={key} />;
+    case "color-picker":
+      return <ColorPickerDialog key={key} target={d.target} />;
+    case "projects":
+      return <ProjectsDialog key={key} />;
+    case "shortcuts":
+      return <ShortcutsDialog key={key} />;
+    case "about":
+      return <AboutDialog key={key} />;
+    case "preferences":
+      return <PreferencesDialog key={key} />;
+    case "account":
+      return <AccountDialog key={key} token={d.token} />;
+    case "layer-properties":
+      return <LayerPropertiesDialog key={key} layer={d.layer} />;
+    case "smart-filters":
+      return <SmartFiltersDialog key={key} layer={d.layer} />;
+    case "displace":
+      return <DisplaceDialog key={key} />;
+    case "confirm-close":
+      return <ConfirmCloseDialog key={key} doc={d.doc} />;
+  }
+}

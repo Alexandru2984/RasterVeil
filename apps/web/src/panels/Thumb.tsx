@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 import { engine } from "../engine/client";
 import { cx } from "../ui/controls";
 
 /** Layer or mask thumbnail, re-fetched when the layer revision changes. */
-export function Thumb({ doc, layer, revision, mask, size = 36, className, onClick, selected, title }: { doc: number; layer: number; revision: number; mask: boolean; size?: number; className?: string; onClick?: (e: React.MouseEvent) => void; selected?: boolean; title?: string }) {
+export function Thumb({ doc, layer, revision, mask, size = 36, className, onClick, selected, title }: { doc: number; layer: number; revision: number; mask: boolean; size?: number; className?: string; onClick?: (e: MouseEvent) => void; selected?: boolean; title?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let cancelled = false;

@@ -10,6 +10,7 @@ import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
+import { CHECKER_COLORS, usePrefs } from "../state/prefs";
 import { TOOLS } from "../tools";
 import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../tools/move";
 import { panBy } from "../tools/navigation";
@@ -42,6 +43,8 @@ export function Viewport() {
   const showRulers = useUi((s) => s.showRulers);
   const showGuides = useUi((s) => s.showGuides);
   const showSelection = useUi((s) => s.showSelection);
+  const checkerSize = usePrefs((s) => s.checkerSize);
+  const checkerTone = usePrefs((s) => s.checkerTone);
   const [size, setSize] = useState<Size>({ w: 0, h: 0, dpr: 1 });
   const [cursor, setCursor] = useState("default");
 
@@ -142,11 +145,13 @@ export function Viewport() {
       width: Math.max(1, Math.round(size.w * size.dpr)),
       height: Math.max(1, Math.round(size.h * size.dpr)),
       workspace: [37, 38, 41],
-      checker_size: Math.max(4, Math.round(8 * size.dpr)),
+      checker_size: Math.max(2, Math.round(checkerSize * size.dpr)),
+      checker_light: CHECKER_COLORS[checkerTone].light,
+      checker_dark: CHECKER_COLORS[checkerTone].dark,
     };
     void engine().call("view", { doc: entry.id, view });
     redraw();
-  }, [entry?.id, entry?.view, entry?.info.width, entry?.info.height, size, redraw, entry]);
+  }, [entry?.id, entry?.view, entry?.info.width, entry?.info.height, size, redraw, entry, checkerSize, checkerTone]);
 
   // ------------------------------------------------ tool (de)activation
   const activeToolRef = useRef<{ tool: typeof tool; doc: number | null } | null>(null);

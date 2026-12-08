@@ -1,0 +1,310 @@
+import type { Adjustment, Command, FillContent, LayerInfo, Rgba, StrokeStyle, TextStyle } from "@rasterveil/wasm-bridge";
+import { useEffect, useRef, useState } from "react";
+import { adjustmentDef } from "../menus/catalog";
+import { Preview, run } from "../state/actions";
+import { layerById, useActiveDoc, type DocEntry } from "../state/docs";
+import { useUi } from "../state/ui";
+import { AdjustmentEditor } from "../dialogs/editors";
+import { ColorPicker } from "../ui/ColorPicker";
+import { Button, Check, NumberInput, Section, Segmented, Select, Slider } from "../ui/controls";
+import { toCss } from "../lib/color";
+
+/**
+ * Live editing: intermediate changes go through a preview session and the
+ * final value is committed as one history step.
+ */
+function useLiveEdit(label: string) {
+  const ref = useRef<Preview | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      // Panel unmounted mid-drag: keep the edit.
+      void ref.current?.commit();
+    },
+    [],
+  );
+  return (cmd: Command, final: boolean) => {
+    if (timer.current) clearTimeout(timer.current);
+    if (!ref.current) {
+      const p = new Preview(label);
+      ref.current = p;
+      void p.begin().then((ok) => ok && p.update(cmd));
+    } else ref.current.update(cmd);
+    if (final) {
+      // Commit after the latest update is applied.
+      timer.current = setTimeout(() => {
+        const p = ref.current;
+        ref.current = null;
+        void p?.commit();
+      }, 0);
+    }
+  };
+}
+
+function AdjustmentProps({ layer }: { layer: LayerInfo }) {
+  const adj = layer.adjustment;
+  const def = adj ? adjustmentDef(adj.type) : undefined;
+  const [value, setValue] = useState<Adjustment | undefined>(adj);
+  useEffect(() => setValue(adj), [adj]);
+  const live = useLiveEdit(`Edit ${def?.label ?? "Adjustment"}`);
+  if (!value || !def) return null;
+  return (
+    <div className="p-3">
+      <div className="mb-2 text-xs font-medium text-fg">{def.label}</div>
+      <AdjustmentEditor
+        value={value}
+        params={def.params}
+        custom={def.custom}
+        onChange={(v, final) => {
+          setValue(v);
+          live({ cmd: "edit-adjustment", id: layer.id, adjustment: v }, final);
+        }}
+      />
+    </div>
+  );
+}
+
+function FillProps({ layer }: { layer: LayerInfo }) {
+  const fill = layer.fill;
+  const [value, setValue] = useState<FillContent | undefined>(fill);
+  useEffect(() => setValue(fill), [fill]);
+  const live = useLiveEdit("Edit Fill");
+  if (!value) return null;
+  const set = (f: FillContent, final: boolean) => {
+    setValue(f);
+    live({ cmd: "edit-fill", id: layer.id, fill: f }, final);
+  };
+  if (value.type === "solid") {
+    return (
+      <div className="p-3">
+        <ColorPicker value={value.color} onChange={(color, final) => set({ type: "solid", color }, final)} />
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-3 p-3">
+      <label className="flex items-center justify-between text-[11px] text-muted">
+        Style
+        <Select ariaLabel="Gradient style" value={value.shape} onChange={(shape) => set({ ...value, shape }, true)} options={[["linear", "Linear"], ["radial", "Radial"], ["angle", "Angle"], ["reflected", "Reflected"], ["diamond", "Diamond"]]} />
+      </label>
+      <Check label="Reverse" checked={!!value.reverse} onChange={(reverse) => set({ ...value, reverse }, true)} />
+      <Check label="Dither" checked={value.dither !== false} onChange={(dither) => set({ ...value, dither }, true)} />
+      <p className="text-[11px] text-muted">
+        From ({Math.round(value.start.x)}, {Math.round(value.start.y)}) to ({Math.round(value.end.x)}, {Math.round(value.end.y)})
+      </p>
+    </div>
+  );
+}
+
+function TextProps({ layer }: { layer: LayerInfo }) {
+  const t = layer.text;
+  const [text, setText] = useState(t?.text ?? "");
+  useEffect(() => setText(t?.text ?? ""), [t?.text]);
+  const live = useLiveEdit("Edit Type");
+  if (!t) return null;
+  const style = t.style;
+  const setStyle = (p: Partial<TextStyle>, final = true) => live({ cmd: "edit-text", id: layer.id, style: { ...style, ...p } }, final);
+  return (
+    <div className="grid gap-2 p-3">
+      <textarea
+        aria-label="Text content"
+        rows={3}
+        value={text}
+        onChange={(e) => setText(e.currentTarget.value)}
+        onBlur={() => text !== t.text && text.trim() && void run({ cmd: "edit-text", id: layer.id, text })}
+        onKeyDown={(e) => e.stopPropagation()}
+        className="w-full resize-y rounded border border-line bg-input px-2 py-1 text-xs text-fg outline-none focus:border-accent"
+      />
+      <div className="grid grid-cols-2 gap-2 text-[11px] text-muted">
+        <label className="flex items-center gap-1">
+          Size
+          <NumberInput ariaLabel="Font size" value={style.font_size} min={1} max={2000} decimals={1} unit="px" onChange={(font_size) => setStyle({ font_size })} />
+        </label>
+        <label className="flex items-center gap-1">
+          Leading
+          <NumberInput ariaLabel="Line height" value={style.line_height} min={0.5} max={4} step={0.05} decimals={2} onChange={(line_height) => setStyle({ line_height })} />
+        </label>
+        <label className="flex items-center gap-1">
+          Tracking
+          <NumberInput ariaLabel="Letter spacing" value={style.letter_spacing} min={-50} max={200} decimals={1} unit="px" onChange={(letter_spacing) => setStyle({ letter_spacing })} />
+        </label>
+        <label className="flex items-center gap-1">
+          Shift
+          <NumberInput ariaLabel="Baseline shift" value={style.baseline_shift} min={-500} max={500} decimals={1} unit="px" onChange={(baseline_shift) => setStyle({ baseline_shift })} />
+        </label>
+      </div>
+      <div className="flex items-center gap-2">
+        <Segmented ariaLabel="Alignment" value={style.align} onChange={(align) => setStyle({ align })} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} />
+        <Check label="Bold" checked={style.bold} onChange={(bold) => setStyle({ bold })} />
+        <Check label="Italic" checked={style.italic} onChange={(italic) => setStyle({ italic })} />
+      </div>
+      <div className="text-[11px] text-muted">
+        Font: <span className="text-fg">{style.font_family}</span> · {t.boxWidth ? `paragraph box ${Math.round(t.boxWidth)} px` : "point text"}
+      </div>
+      <ColorPicker value={style.color} onChange={(color, final) => setStyle({ color }, final)} />
+    </div>
+  );
+}
+
+function ShapeProps({ layer }: { layer: LayerInfo }) {
+  const s = layer.shape;
+  const live = useLiveEdit("Edit Shape");
+  if (!s) return null;
+  const stroke: StrokeStyle | null = s.stroke;
+  const setFill = (fill: Rgba | null, final: boolean) => live({ cmd: "edit-shape", id: layer.id, fill }, final);
+  const setStroke = (st: StrokeStyle | null, final: boolean) => live({ cmd: "edit-shape", id: layer.id, stroke: st }, final);
+  return (
+    <div className="grid gap-3 p-3">
+      <Check label="Fill" checked={s.fill !== null} onChange={(on) => setFill(on ? { r: 0.5, g: 0.5, b: 0.5, a: 1 } : null, true)} />
+      {s.fill && <ColorPicker value={s.fill} alpha onChange={(c, final) => setFill(c, final)} />}
+      <Check label="Stroke" checked={stroke !== null} onChange={(on) => setStroke(on ? { color: { r: 0, g: 0, b: 0, a: 1 }, width: 2, join: "round" } : null, true)} />
+      {stroke && (
+        <>
+          <Slider label="Stroke width" value={stroke.width} min={0.5} max={200} step={0.5} decimals={1} unit="px" onChange={(width) => setStroke({ ...stroke, width }, false)} onCommit={(width) => setStroke({ ...stroke, width }, true)} />
+          <label className="flex items-center justify-between text-[11px] text-muted">
+            Join
+            <Select ariaLabel="Line join" value={stroke.join ?? "miter"} onChange={(join) => setStroke({ ...stroke, join }, true)} options={[["miter", "Miter"], ["round", "Round"], ["bevel", "Bevel"]]} />
+          </label>
+          <ColorPicker value={stroke.color} alpha onChange={(color, final) => setStroke({ ...stroke, color }, final)} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function SmartProps({ layer }: { layer: LayerInfo }) {
+  const s = layer.smart;
+  if (!s) return null;
+  const t = s.transform;
+  const sx = Math.hypot(t.a, t.b);
+  const sy = Math.hypot(t.c, t.d);
+  return (
+    <div className="grid gap-2 p-3 text-[11px] text-muted">
+      <div>
+        Source: <span className="text-fg">{s.sourceName}</span> ({s.sourceWidth} × {s.sourceHeight} px)
+      </div>
+      <div>
+        Scale {Math.round(sx * 100)}% × {Math.round(sy * 100)}% · rotation {((Math.atan2(t.b, t.a) * 180) / Math.PI).toFixed(1)}° · {s.interpolation}
+      </div>
+      <div>
+        {s.filters.length} smart filter{s.filters.length === 1 ? "" : "s"}
+        {s.filters.length > 0 && `: ${s.filters.map((f) => f.filter.type).join(", ")}`}
+      </div>
+      <div className="flex gap-2">
+        <Button onClick={() => useUi.getState().openDialog({ kind: "smart-filters", layer: layer.id })}>Smart filters…</Button>
+        <Button onClick={() => void run({ cmd: "rasterize", id: layer.id })}>Rasterize</Button>
+      </div>
+      <p>Transforms applied to a smart object are re-rendered from the original pixels, so scaling down and back up loses no detail.</p>
+    </div>
+  );
+}
+
+function MaskProps({ layer }: { layer: LayerInfo }) {
+  const m = layer.mask;
+  const live = useLiveEdit("Mask Properties");
+  if (!m) return null;
+  return (
+    <Section title="Mask">
+      <div className="grid gap-3 p-3">
+        <Slider label="Density" value={m.density} min={0} max={1} step={0.01} display={{ to: (v) => v * 100, from: (v) => v / 100 }} unit="%" onChange={(density) => live({ cmd: "set-mask-props", id: layer.id, props: { density } }, false)} onCommit={(density) => live({ cmd: "set-mask-props", id: layer.id, props: { density } }, true)} />
+        <Slider label="Feather" value={m.feather} min={0} max={250} step={0.5} decimals={1} unit="px" onChange={(feather) => live({ cmd: "set-mask-props", id: layer.id, props: { feather } }, false)} onCommit={(feather) => live({ cmd: "set-mask-props", id: layer.id, props: { feather } }, true)} />
+        <div className="flex flex-wrap gap-2">
+          <Check label="Enabled" checked={m.enabled} onChange={(enabled) => void run({ cmd: "set-mask-props", id: layer.id, props: { enabled } })} />
+          <Check label="Linked" checked={m.linked} onChange={(linked) => void run({ cmd: "set-mask-props", id: layer.id, props: { linked } })} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void run({ cmd: "load-selection", id: layer.id, from_mask: true })}>Load as selection</Button>
+          {layer.kind === "raster" && <Button onClick={() => void run({ cmd: "delete-mask", id: layer.id, apply: true })}>Apply</Button>}
+          <Button onClick={() => void run({ cmd: "delete-mask", id: layer.id, apply: false })}>Delete</Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function DocumentProps({ d }: { d: DocEntry }) {
+  const i = d.info;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 p-3 text-[11px] text-muted">
+      <dt>Size</dt>
+      <dd className="text-right text-fg">
+        {i.width} × {i.height} px
+      </dd>
+      <dt>Resolution</dt>
+      <dd className="text-right text-fg">{Math.round(i.dpi)} ppi</dd>
+      <dt>Print size</dt>
+      <dd className="text-right text-fg">
+        {((i.width / i.dpi) * 2.54).toFixed(1)} × {((i.height / i.dpi) * 2.54).toFixed(1)} cm
+      </dd>
+      <dt>Bit depth</dt>
+      <dd className="text-right text-fg">{i.depth === "u8" ? "8 bits/channel" : i.depth === "u16" ? "16 bits/channel" : "32 bits/channel (float)"}</dd>
+      <dt>Color</dt>
+      <dd className="text-right text-fg">
+        {i.colorSpace}
+        {i.hasIccProfile && " (embedded profile kept)"}
+      </dd>
+      {i.sourceFormat && (
+        <>
+          <dt>Opened from</dt>
+          <dd className="text-right uppercase text-fg">{i.sourceFormat}</dd>
+        </>
+      )}
+      <dt>Layers</dt>
+      <dd className="text-right text-fg">{i.layers.length}</dd>
+    </dl>
+  );
+}
+
+function LayerSummary({ layer }: { layer: LayerInfo }) {
+  return (
+    <div className="flex items-center justify-between px-3 pt-2 text-[11px] text-muted">
+      <span className="truncate">
+        <span className="text-fg">{layer.name}</span> · {layer.kind}
+      </span>
+      {layer.bounds && (
+        <span className="tabular-nums">
+          {layer.bounds.w} × {layer.bounds.h} @ {layer.bounds.x}, {layer.bounds.y}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function PropertiesPanel() {
+  const d = useActiveDoc();
+  const layer = d ? layerById(d.info, d.info.activeLayer) : null;
+  return (
+    <>
+      <Section title="Properties">
+        {!d ? (
+          <p className="p-3 text-xs text-muted">No document open.</p>
+        ) : !layer ? (
+          <DocumentProps d={d} />
+        ) : (
+          <div key={layer.id}>
+            <LayerSummary layer={layer} />
+            {layer.kind === "adjustment" && <AdjustmentProps layer={layer} />}
+            {layer.kind === "fill" && <FillProps layer={layer} />}
+            {layer.kind === "text" && <TextProps layer={layer} />}
+            {layer.kind === "shape" && <ShapeProps layer={layer} />}
+            {layer.kind === "smart-object" && <SmartProps layer={layer} />}
+            {(layer.kind === "raster" || layer.kind === "group") && (
+              <div className="grid gap-2 p-3 text-[11px] text-muted">
+                {layer.kind === "group" && <Check label="Pass through (blend children with layers below)" checked={!!layer.passThrough} onChange={(pass_through) => void run({ cmd: "set-layer-props", id: layer.id, props: { pass_through } })} />}
+                {layer.effects.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <span className="italic">fx</span>
+                    {layer.effects.map((e) => e.type).join(", ")}
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ background: toCss({ r: 1, g: 1, b: 1, a: layer.effectsEnabled ? 1 : 0.2 }) }} />
+                  </div>
+                )}
+                <Button onClick={() => useUi.getState().openDialog({ kind: "layer-style", layer: layer.id })}>Layer style…</Button>
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+      {layer?.mask && <MaskProps layer={layer} />}
+    </>
+  );
+}

@@ -55,7 +55,7 @@ const filterItems: Entry[] = [
 ];
 
 const MENUS: { label: string; items: Entry[] }[] = [
-  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.export", "-", "file.duplicate", "file.close"] },
+  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "-", "file.duplicate", "file.close"] },
   {
     label: "Edit",
     items: [

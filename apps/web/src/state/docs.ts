@@ -18,6 +18,8 @@ export interface DocEntry {
   ownsAutosave: boolean;
   /** Whether painting edits the active layer's pixels or its mask. */
   target: Target;
+  /** Linked cloud project and the version this document is based on. */
+  cloud: { id: string; version: number } | null;
 }
 
 interface DocsState {
@@ -28,7 +30,7 @@ interface DocsState {
   order: number[];
   active: number | null;
   frame: { ms: number; tiles: number } | null;
-  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target"> & Partial<DocEntry>) => void;
+  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "cloud"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
@@ -47,7 +49,7 @@ export const useDocs = create<DocsState>((set) => ({
   frame: null,
   add: (entry) =>
     set((s) => ({
-      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", ...entry } },
+      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", cloud: null, ...entry } },
       order: [...s.order, entry.id],
       active: entry.id,
     })),

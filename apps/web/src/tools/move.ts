@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { engine } from "../engine/client";
 import { apply, distance, multiply, rectToQuad, rotate, scale, translate, type Mat2D, type Rect, type Vec } from "../lib/geometry";
 import { Preview, run, runOn } from "../state/actions";
-import { layerById, useDocs } from "../state/docs";
+import { layerById } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
 import { contrastPath, docPoly, handle, label } from "./draw";
@@ -115,7 +115,7 @@ export const moveTool: Tool = {
     });
   },
   key(e, ctx) {
-    const step = e.shift ? 10 : 1;
+    const step = e.shiftKey ? 10 : 1;
     const d: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     const v = d[e.key];
     if (!v) return false;

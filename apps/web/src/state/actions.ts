@@ -6,6 +6,7 @@ import { baseName } from "../lib/format";
 import { deleteProject, getProject, getProjectBytes, newProjectId, putProject } from "../storage/projects";
 import { useDocs, type DocEntry } from "./docs";
 import { notifyError, notifyWarnings, useUi } from "./ui";
+import { usePrefs } from "./prefs";
 
 export async function initEngine(): Promise<void> {
   const client = engine();
@@ -14,7 +15,7 @@ export async function initEngine(): Promise<void> {
     else if (e.event === "frame") useDocs.getState().set({ frame: { ms: e.ms, tiles: e.stats.tiles_composited } });
   });
   try {
-    const { version } = await client.call("init", { memoryBudget: memoryBudget() });
+    const { version } = await client.call("init", { memoryBudget: memoryBudget(usePrefs.getState().memoryBudgetMiB) });
     useDocs.getState().set({ ready: true, version });
   } catch (e) {
     useDocs.getState().set({ fatal: e instanceof Error ? e.message : String(e) });

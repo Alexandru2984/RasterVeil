@@ -28,7 +28,7 @@ export type DialogState =
   | { kind: "shortcuts" }
   | { kind: "about" }
   | { kind: "preferences" }
-  | { kind: "account" }
+  | { kind: "account"; token?: { purpose: "verify-email" | "reset-password"; value: string } }
   | { kind: "layer-properties"; layer: number }
   | { kind: "smart-filters"; layer: number }
   | { kind: "displace" }

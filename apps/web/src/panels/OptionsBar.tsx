@@ -11,6 +11,7 @@ import { TOOL_ICONS } from "./Toolbar";
 import { Button, Check, NumberInput, Segmented, Select } from "../ui/controls";
 import { useEffect, useState } from "react";
 import { engine } from "../engine/client";
+import { loadUserFont, useFonts } from "../lib/fonts";
 import type { FaceInfo } from "@rasterveil/wasm-bridge";
 
 export const BLEND_OPTIONS = BLEND_MODES.map((m) => [m, m.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())] as const);
@@ -91,16 +92,37 @@ function ModeControl({ value, onChange }: { value: CombineMode; onChange: (m: Co
 
 function FontSelect() {
   const family = useTools((s) => s.options.text.family);
+  const revision = useFonts((s) => s.revision);
   const [faces, setFaces] = useState<FaceInfo[]>([]);
   useEffect(() => {
     void engine()
       .call("fonts", {})
       .then(setFaces)
       .catch(() => setFaces([]));
-  }, []);
+  }, [revision]);
   const families = [...new Set(faces.map((f) => f.family))].sort();
   if (!families.includes(family)) families.unshift(family);
-  return <Select ariaLabel="Font family" value={family} onChange={(v) => useTools.getState().setOptions("text", { family: v })} options={families.map((f) => [f, f] as const)} className="w-36" />;
+  return (
+    <span className="flex items-center gap-1">
+      <Select ariaLabel="Font family" value={family} onChange={(v) => useTools.getState().setOptions("text", { family: v })} options={families.map((f) => [f, f] as const)} className="w-36" />
+      <label className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg" title="Load a TTF/OTF font from your computer for this session">
+        Load font…
+        <input
+          type="file"
+          accept=".ttf,.otf,.ttc,font/ttf,font/otf,font/collection"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (f)
+              void loadUserFont(f).then((fam) => {
+                if (fam) useTools.getState().setOptions("text", { family: fam });
+              });
+          }}
+        />
+      </label>
+    </span>
+  );
 }
 
 function ToolSpecific() {

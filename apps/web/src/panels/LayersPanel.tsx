@@ -20,7 +20,7 @@ import {
   PaintBucket,
   Contrast,
 } from "lucide-react";
-import { useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Preview, run } from "../state/actions";
 import { layerById, parentOf, useActiveDoc, useDocs, type DocEntry } from "../state/docs";
 import { useUi } from "../state/ui";
@@ -72,7 +72,7 @@ function LayerHeader({ d }: { d: DocEntry }) {
   const [dragF, setDragF] = useState<number | null>(null);
   if (!l) return <div className="h-[58px] border-b border-line" />;
   const setLocks = (p: Partial<Locks>) => void run({ cmd: "set-layer-props", id: l.id, props: { locks: { ...l.locks, ...p } } });
-  const lockBtn = (key: keyof Locks, label: string, icon: React.ReactNode) => (
+  const lockBtn = (key: keyof Locks, label: string, icon: ReactNode) => (
     <IconButton label={label} active={l.locks[key]} onClick={() => setLocks({ [key]: !l.locks[key] })} className="h-6 w-6">
       {icon}
     </IconButton>
