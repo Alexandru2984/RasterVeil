@@ -820,17 +820,20 @@ impl PreparedAdjustment {
         if matches!(self.op, Op::Identity) {
             return;
         }
-        for p in buf.data.chunks_exact_mut(4) {
-            let a = p[3];
-            if a <= 0.0 {
-                continue;
+        use engine_core::par::{ParallelIterator, ParallelSliceMut};
+        buf.data.par_chunks_mut(4 * 4096).for_each(|block| {
+            for p in block.chunks_exact_mut(4) {
+                let a = p[3];
+                if a <= 0.0 {
+                    continue;
+                }
+                let inv = 1.0 / a;
+                let c = self.apply_rgb([p[0] * inv, p[1] * inv, p[2] * inv]);
+                p[0] = c[0] * a;
+                p[1] = c[1] * a;
+                p[2] = c[2] * a;
             }
-            let inv = 1.0 / a;
-            let c = self.apply_rgb([p[0] * inv, p[1] * inv, p[2] * inv]);
-            p[0] = c[0] * a;
-            p[1] = c[1] * a;
-            p[2] = c[2] * a;
-        }
+        });
     }
 }
 

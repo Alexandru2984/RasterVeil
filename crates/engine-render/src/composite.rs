@@ -24,6 +24,7 @@ use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::EngineResult;
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
+use engine_core::par::*;
 use engine_core::tile::{TILE_SIZE, tiles_in_rect};
 use engine_document::Document;
 use engine_document::layer::{FillContent, Layer, LayerKind, LayerMask};
@@ -70,22 +71,51 @@ pub fn composite_region(
     // Large regions are composited tile by tile: the per-layer working
     // buffers stay small (cache friendly, and peak memory no longer scales
     // with the region times the layer depth). Region composites are exact
-    // with respect to the whole (see `region_composite_matches_full_composite`).
+    // with respect to the whole (see `region_composite_matches_full_composite`),
+    // so tiles are independent and run in parallel. `buf` is cut into bands
+    // of tile rows, and each band's rows at tile column boundaries: every
+    // tile owns its row segments and copies its block while it is still hot.
     let bw = rect.w as usize * 4;
-    for c in tiles_in_rect(rect) {
-        let part = c.rect().intersect(&rect);
-        if part.is_empty() {
-            continue;
+    let mut bands: Vec<(IRect, &mut [f32])> = Vec::new();
+    let mut rest: &mut [f32] = &mut buf.data;
+    let mut y = rect.y;
+    while y < rect.bottom() {
+        let next = ((y.div_euclid(TILE_SIZE) + 1) * TILE_SIZE).min(rect.bottom());
+        let (band, tail) = std::mem::take(&mut rest).split_at_mut((next - y) as usize * bw);
+        bands.push((IRect::new(rect.x, y, rect.w, next - y), band));
+        rest = tail;
+        y = next;
+    }
+    let mut tiles: Vec<(IRect, Vec<&mut [f32]>)> = Vec::new();
+    for (band_rect, band) in bands {
+        let first = tiles.len();
+        for c in tiles_in_rect(band_rect) {
+            let part = c.rect().intersect(&band_rect);
+            tiles.push((part, Vec::with_capacity(part.h as usize)));
         }
-        let mut block = ImageBuf::new(part)?;
-        composite_stack(doc, doc.root(), &mut block, opts)?;
-        let pw = part.w as usize * 4;
-        let x0 = (part.x - rect.x) as usize * 4;
-        for (row, src) in block.data.chunks_exact(pw).enumerate() {
-            let o = (part.y - rect.y) as usize * bw + row * bw + x0;
-            buf.data[o..o + pw].copy_from_slice(src);
+        // The parts span the band left to right without gaps.
+        for row in band.chunks_exact_mut(bw) {
+            let mut rest = row;
+            for (part, rows) in &mut tiles[first..] {
+                let (seg, tail) = std::mem::take(&mut rest).split_at_mut(part.w as usize * 4);
+                rows.push(seg);
+                rest = tail;
+            }
         }
     }
+    tiles
+        .into_par_iter()
+        .try_for_each(|(part, rows)| -> EngineResult<()> {
+            let mut block = ImageBuf::new(part)?;
+            composite_stack(doc, doc.root(), &mut block, opts)?;
+            for (dst, src) in rows
+                .into_iter()
+                .zip(block.data.chunks_exact(part.w as usize * 4))
+            {
+                dst.copy_from_slice(src);
+            }
+            Ok(())
+        })?;
     Ok(buf)
 }
 
@@ -613,6 +643,37 @@ mod tests {
         let mut block = ImageBuf::new(rect).expect("buf");
         composite_stack(&doc, doc.root(), &mut block, &CompositeOptions::default()).expect("block");
         assert_eq!(tiled.data, block.data);
+    }
+
+    #[test]
+    fn parallel_composite_is_identical_to_one_thread() {
+        let mut doc = Document::new("t", 1100, 790, BitDepth::U8).expect("doc");
+        doc.begin("setup");
+        solid_layer(
+            &mut doc,
+            "a",
+            IRect::new(-20, 30, 900, 700),
+            [0.9, 0.1, 0.3, 0.7],
+        );
+        let b = solid_layer(
+            &mut doc,
+            "b",
+            IRect::new(240, 200, 850, 520),
+            [0.1, 0.8, 0.3, 0.6],
+        );
+        doc.layer_mut(b).expect("l").blend_mode = BlendMode::Multiply;
+        doc.commit();
+        let rect = IRect::new(-7, 3, 1050, 780);
+        let run = |n| {
+            engine_core::par::with_threads(n, || {
+                composite_region(&doc, rect, &CompositeOptions::default()).expect("composite")
+            })
+            .expect("pool")
+        };
+        let one = run(1);
+        for n in [2, 7] {
+            assert_eq!(run(n).data, one.data, "{n} threads");
+        }
     }
 
     #[test]

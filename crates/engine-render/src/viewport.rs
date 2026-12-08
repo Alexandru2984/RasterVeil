@@ -144,11 +144,10 @@ pub fn render_view(
             (visible.right() - 1).div_euclid(s),
             (visible.bottom() - 1).div_euclid(s),
         );
-        for ty in t0.ty..=t1.ty {
-            for tx in t0.tx..=t1.tx {
-                cache.tile(doc, level, TileCoord::new(tx, ty))?;
-            }
-        }
+        let coords: Vec<TileCoord> = (t0.ty..=t1.ty)
+            .flat_map(|ty| (t0.tx..=t1.tx).map(move |tx| TileCoord::new(tx, ty)))
+            .collect();
+        cache.ensure_all(doc, level, &coords)?;
     }
     let inv = view.screen_to_doc();
     let lw = ((doc.width() as f64) / scale).ceil() as i32;

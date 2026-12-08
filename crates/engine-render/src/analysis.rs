@@ -2,8 +2,9 @@
 
 use crate::cache::CompositeCache;
 use crate::composite::{CompositeOptions, composite_region};
-use engine_core::error::EngineResult;
+use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
+use engine_core::par::*;
 use engine_core::pixel::luma709;
 use engine_core::tile::{TILE_SIZE, TileCoord};
 use engine_document::Document;
@@ -33,6 +34,21 @@ impl Histogram {
             count: 0,
             level: 0,
         }
+    }
+
+    fn merge(&mut self, o: &Histogram) {
+        for (d, s) in [
+            (&mut self.red, &o.red),
+            (&mut self.green, &o.green),
+            (&mut self.blue, &o.blue),
+            (&mut self.luminance, &o.luminance),
+            (&mut self.alpha, &o.alpha),
+        ] {
+            for (a, b) in d.iter_mut().zip(s) {
+                *a += b;
+            }
+        }
+        self.count += o.count;
     }
 
     fn add_premul8(&mut self, p: &[u8], coverage: f32) {
@@ -69,21 +85,27 @@ pub fn composite_histogram(doc: &Document, cache: &mut CompositeCache) -> Engine
     h.level = level as u32;
     let lw = (doc.width() as i32 + (1 << level) - 1) >> level;
     let lh = (doc.height() as i32 + (1 << level) - 1) >> level;
-    for ty in 0..(doc.height() as i32 + s - 1) / s {
-        for tx in 0..(doc.width() as i32 + s - 1) / s {
-            let c = TileCoord::new(tx, ty);
-            let tile_doc = IRect::new(tx * s, ty * s, s, s);
-            if !tile_doc.intersects(&sel_bounds) {
-                continue;
-            }
-            let t = cache.tile(doc, level, c)?;
+    let coords: Vec<TileCoord> = (0..(doc.height() as i32 + s - 1) / s)
+        .flat_map(|ty| (0..(doc.width() as i32 + s - 1) / s).map(move |tx| TileCoord::new(tx, ty)))
+        .filter(|c| IRect::new(c.tx * s, c.ty * s, s, s).intersects(&sel_bounds))
+        .collect();
+    cache.ensure_all(doc, level, &coords)?;
+    // Per-tile counts are integers, so merging them in any order is exact.
+    let cache: &CompositeCache = cache;
+    let parts = coords
+        .par_iter()
+        .map(|&c| -> EngineResult<Histogram> {
+            let t = cache
+                .get(level, c)
+                .ok_or(EngineError::Noop("tile missing"))?;
+            let mut h = Histogram::new();
             for y in 0..TILE_SIZE {
-                let ly = ty * TILE_SIZE + y;
+                let ly = c.ty * TILE_SIZE + y;
                 if ly >= lh {
                     break;
                 }
                 for x in 0..TILE_SIZE {
-                    let lx = tx * TILE_SIZE + x;
+                    let lx = c.tx * TILE_SIZE + x;
                     if lx >= lw {
                         break;
                     }
@@ -92,7 +114,11 @@ pub fn composite_histogram(doc: &Document, cache: &mut CompositeCache) -> Engine
                     h.add_premul8(&t.data[i..i + 4], cov);
                 }
             }
-        }
+            Ok(h)
+        })
+        .collect::<EngineResult<Vec<Histogram>>>()?;
+    for p in &parts {
+        h.merge(p);
     }
     Ok(h)
 }

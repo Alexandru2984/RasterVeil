@@ -19,6 +19,7 @@ pub mod geom;
 pub mod ids;
 pub mod mask;
 pub mod memory;
+pub mod par;
 pub mod pixel;
 pub mod rng;
 pub mod tile;

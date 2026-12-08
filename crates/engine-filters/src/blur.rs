@@ -9,6 +9,7 @@
 use engine_core::buffer::ImageBuf;
 use engine_core::error::EngineResult;
 use engine_core::geom::IRect;
+use engine_core::par::*;
 
 /// Normalized 1D Gaussian kernel for `sigma`, radius `ceil(3σ)`.
 pub fn gaussian_kernel(sigma: f32) -> Vec<f32> {
@@ -49,11 +50,10 @@ pub fn convolve_separable(
     let mid_rect = IRect::new(out.x, out.y - rv, out.w, out.h + 2 * rv);
     let mut mid = ImageBuf::new(mid_rect)?;
     let sw = input.width();
-    for y in mid_rect.y..mid_rect.bottom() {
+    for_each_row(&mut mid, |y, mrow| {
         let sy = y.clamp(src.y, src.bottom() - 1);
         let srow =
             &input.data[((sy - src.y) as usize * sw) * 4..((sy - src.y) as usize * sw + sw) * 4];
-        let mrow = mid.row_mut(y);
         for (i, o) in mrow.chunks_exact_mut(4).enumerate() {
             let x = out.x + i as i32;
             let mut acc = [0f32; 4];
@@ -67,24 +67,20 @@ pub fn convolve_separable(
             }
             o.copy_from_slice(&acc);
         }
-    }
+    });
     // Vertical pass.
     let mut dst = ImageBuf::new(out)?;
     let mw = mid.width() * 4;
-    for y in out.y..out.bottom() {
-        let drow_off = (y - out.y) as usize * mw;
+    for_each_row(&mut dst, |y, d| {
         for (k, w) in kv.iter().enumerate() {
             let my = y + k as i32 - rv;
             let moff = (my - mid_rect.y) as usize * mw;
-            let (d, m) = (
-                &mut dst.data[drow_off..drow_off + mw],
-                &mid.data[moff..moff + mw],
-            );
+            let m = &mid.data[moff..moff + mw];
             for (dv, mv) in d.iter_mut().zip(m.iter()) {
                 *dv += mv * w;
             }
         }
-    }
+    });
     Ok(dst)
 }
 
@@ -110,39 +106,82 @@ pub fn box_radii(sigma: f32) -> [i32; 3] {
 /// Running-sum box blur of radius `r` along one axis, writing into `dst`
 /// (same rect as `src`). Edges clamp.
 fn box_pass(src: &ImageBuf, dst: &mut ImageBuf, r: i32, horizontal: bool) {
-    let rect = src.rect;
-    let (w, h) = (src.width() as i32, src.height() as i32);
-    let norm = 1.0 / (2 * r + 1) as f32;
-    let (len, lines) = if horizontal { (w, h) } else { (h, w) };
-    let idx = |line: i32, pos: i32| -> usize {
-        let p = pos.clamp(0, len - 1);
-        if horizontal {
-            ((line * w + p) * 4) as usize
-        } else {
-            ((p * w + line) * 4) as usize
-        }
-    };
-    let _ = rect;
-    for line in 0..lines {
-        let mut acc = [0f32; 4];
-        for p in -r..=r {
-            let i = idx(line, p);
-            for k in 0..4 {
-                acc[k] += src.data[i + k];
-            }
-        }
-        for pos in 0..len {
-            let o = idx(line, pos);
-            for k in 0..4 {
-                dst.data[o + k] = acc[k] * norm;
-            }
-            let add = idx(line, pos + r + 1);
-            let sub = idx(line, pos - r);
-            for k in 0..4 {
-                acc[k] += src.data[add + k] - src.data[sub + k];
-            }
-        }
+    let (w, h) = (src.width(), src.height());
+    if w == 0 || h == 0 {
+        return;
     }
+    let norm = 1.0 / (2 * r + 1) as f32;
+    if horizontal {
+        // Rows are independent: one running sum per row.
+        let len = w as i32;
+        dst.data
+            .par_chunks_mut(w * 4)
+            .enumerate()
+            .for_each(|(line, drow)| {
+                let srow = &src.data[line * w * 4..(line + 1) * w * 4];
+                let at = |pos: i32| pos.clamp(0, len - 1) as usize * 4;
+                let mut acc = [0f32; 4];
+                for p in -r..=r {
+                    let i = at(p);
+                    for k in 0..4 {
+                        acc[k] += srow[i + k];
+                    }
+                }
+                for pos in 0..len {
+                    let o = pos as usize * 4;
+                    for k in 0..4 {
+                        drow[o + k] = acc[k] * norm;
+                    }
+                    let (add, sub) = (at(pos + r + 1), at(pos - r));
+                    for k in 0..4 {
+                        acc[k] += srow[add + k] - srow[sub + k];
+                    }
+                }
+            });
+        return;
+    }
+    // Columns: strips of adjacent columns advance row by row with one
+    // running sum per column (each column sees the sequential arithmetic),
+    // then the strips are copied into place.
+    const STRIP: usize = 64;
+    let len = h as i32;
+    let row = |y: i32| y.clamp(0, len - 1) as usize * w * 4;
+    let strips: Vec<(usize, Vec<f32>)> = (0..w.div_ceil(STRIP))
+        .into_par_iter()
+        .map(|s| {
+            let x0 = s * STRIP;
+            let sw = STRIP.min(w - x0) * 4;
+            let mut out = vec![0f32; sw * h];
+            let mut acc = vec![0f32; sw];
+            for p in -r..=r {
+                let o = row(p) + x0 * 4;
+                for (a, v) in acc.iter_mut().zip(&src.data[o..o + sw]) {
+                    *a += v;
+                }
+            }
+            for pos in 0..len {
+                let d = &mut out[pos as usize * sw..(pos as usize + 1) * sw];
+                for (dv, a) in d.iter_mut().zip(&acc) {
+                    *dv = a * norm;
+                }
+                let add = row(pos + r + 1) + x0 * 4;
+                let sub = row(pos - r) + x0 * 4;
+                for (i, a) in acc.iter_mut().enumerate() {
+                    *a += src.data[add + i] - src.data[sub + i];
+                }
+            }
+            (x0, out)
+        })
+        .collect();
+    dst.data
+        .par_chunks_mut(w * 4)
+        .enumerate()
+        .for_each(|(y, drow)| {
+            for (x0, out) in &strips {
+                let sw = out.len() / h;
+                drow[x0 * 4..x0 * 4 + sw].copy_from_slice(&out[y * sw..(y + 1) * sw]);
+            }
+        });
 }
 
 /// Box blur with radius `r` (square kernel `2r+1`).
@@ -306,7 +345,7 @@ pub fn median(input: &ImageBuf, r: i32, out: IRect) -> EngineResult<ImageBuf> {
     let win = ((2 * r + 1) * (2 * r + 1)) as u32;
     let half = win / 2;
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as usize;
-    for y in out.y..out.bottom() {
+    for_each_row(&mut dst, |y, row| {
         let mut hist = [[0u32; 256]; 4];
         let x0 = out.x;
         for wy in -r..=r {
@@ -317,7 +356,8 @@ pub fn median(input: &ImageBuf, r: i32, out: IRect) -> EngineResult<ImageBuf> {
                 }
             }
         }
-        for x in out.x..out.right() {
+        for (i, o) in row.chunks_exact_mut(4).enumerate() {
+            let x = out.x + i as i32;
             if x > x0 {
                 for wy in -r..=r {
                     let old = input.get_clamped(x - r - 1, y + wy);
@@ -343,9 +383,9 @@ pub fn median(input: &ImageBuf, r: i32, out: IRect) -> EngineResult<ImageBuf> {
             px[0] = px[0].min(px[3]);
             px[1] = px[1].min(px[3]);
             px[2] = px[2].min(px[3]);
-            dst.set(x, y, px);
+            o.copy_from_slice(&px);
         }
-    }
+    });
     Ok(dst)
 }
 

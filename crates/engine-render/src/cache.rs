@@ -13,6 +13,7 @@ use crate::composite::{CompositeOptions, composite_region};
 use engine_core::error::EngineResult;
 use engine_core::geom::IRect;
 use engine_core::memory::{MemCategory, MemoryTracker};
+use engine_core::par::*;
 use engine_core::pixel::f32_to_u8;
 use engine_core::tile::{TILE_PIXELS, TILE_SIZE, TileCoord, tiles_in_rect};
 use engine_document::Document;
@@ -161,14 +162,8 @@ impl CompositeCache {
         }
         let canvas = doc.canvas_rect();
         let data = if level == 0 {
-            let tr = c.rect();
-            let part = tr.intersect(&canvas);
-            let mut data = vec![0u8; TILE_BYTES].into_boxed_slice();
-            if !part.is_empty() {
-                let buf = composite_region(doc, part, &CompositeOptions::default())?;
-                self.tiles_composited += 1;
-                write_rgba8(&mut data, tr, &buf.data, part);
-            }
+            let (data, composited) = composite_tile(doc, c)?;
+            self.tiles_composited += u64::from(composited);
             data
         } else {
             let mut data = vec![0u8; TILE_BYTES].into_boxed_slice();
@@ -189,6 +184,55 @@ impl CompositeCache {
         let frame = self.frame;
         self.levels[level].insert(c, CacheTile::new(data, frame));
         Ok(())
+    }
+
+    /// Ensures all `coords` at `level`. The missing level-0 tiles they depend
+    /// on are composited in parallel first; the mip levels are then built
+    /// from them (cheap box filters).
+    pub fn ensure_all(
+        &mut self,
+        doc: &Document,
+        level: usize,
+        coords: &[TileCoord],
+    ) -> EngineResult<()> {
+        let level = level.min(MAX_LEVELS - 1);
+        let canvas = doc.canvas_rect();
+        let mut base = Vec::new();
+        for &c in coords {
+            self.missing_base(level, c, &canvas, &mut base);
+        }
+        base.sort_unstable();
+        base.dedup();
+        let tiles = base
+            .into_par_iter()
+            .map(|c| composite_tile(doc, c).map(|t| (c, t)))
+            .collect::<EngineResult<Vec<_>>>()?;
+        let frame = self.frame;
+        for (c, (data, composited)) in tiles {
+            self.tiles_composited += u64::from(composited);
+            self.levels[0].insert(c, CacheTile::new(data, frame));
+        }
+        for &c in coords {
+            self.ensure(doc, level, c)?;
+        }
+        Ok(())
+    }
+
+    /// Collects the level-0 tiles `ensure(level, c)` would composite.
+    fn missing_base(&self, level: usize, c: TileCoord, canvas: &IRect, out: &mut Vec<TileCoord>) {
+        if self.levels[level].contains_key(&c) {
+            return;
+        }
+        if level == 0 {
+            out.push(c);
+            return;
+        }
+        for (qy, qx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let child = TileCoord::new(c.tx * 2 + qx, c.ty * 2 + qy);
+            if level_tile_rect(level - 1, child).intersects(canvas) {
+                self.missing_base(level - 1, child, canvas, out);
+            }
+        }
     }
 
     /// Evicts least-recently-used tiles until under budget, never evicting
@@ -217,6 +261,20 @@ impl CompositeCache {
             excess -= 1;
         }
     }
+}
+
+/// Composites one level-0 tile; the flag tells whether it overlaps the canvas
+/// (tiles beyond it stay transparent).
+fn composite_tile(doc: &Document, c: TileCoord) -> EngineResult<(Box<[u8]>, bool)> {
+    let tr = c.rect();
+    let part = tr.intersect(&doc.canvas_rect());
+    let mut data = vec![0u8; TILE_BYTES].into_boxed_slice();
+    if part.is_empty() {
+        return Ok((data, false));
+    }
+    let buf = composite_region(doc, part, &CompositeOptions::default())?;
+    write_rgba8(&mut data, tr, &buf.data, part);
+    Ok((data, true))
 }
 
 /// Writes premultiplied f32 pixels of `part` into an RGBA8 tile covering `tile_rect`.
@@ -318,6 +376,47 @@ mod tests {
         let t = cache.tile(&doc, 1, TileCoord::new(0, 0)).expect("tile");
         assert!((t.data[0] as i32 - 128).abs() <= 1);
         assert_eq!(t.data[3], 255);
+    }
+
+    #[test]
+    fn ensure_all_matches_ensure() {
+        let mut doc = Document::new("t", 1300, 900, BitDepth::U8).expect("doc");
+        doc.begin("l");
+        let id = doc.alloc_id();
+        let mut rc = RasterContent::new(BitDepth::U8);
+        let r = IRect::new(0, 0, 1300, 900);
+        let mut b = ImageBuf::new(r).expect("alloc");
+        for y in 0..900 {
+            for x in 0..1300 {
+                let v = ((x * 7 + y * 3) % 255) as f32 / 255.0;
+                b.set(x, y, [v * 0.5, v * 0.25, v * 0.75, 0.75]);
+            }
+        }
+        rc.pixels.write_from(&b, r, (0, 0));
+        doc.insert_above(Layer::new(id, "c", LayerKind::Raster(rc)), None)
+            .expect("insert");
+        doc.commit();
+        for level in [0usize, 1, 2] {
+            let s = TILE_SIZE << level;
+            let coords: Vec<TileCoord> = (0..(900 + s - 1) / s)
+                .flat_map(|ty| (0..(1300 + s - 1) / s).map(move |tx| TileCoord::new(tx, ty)))
+                .collect();
+            let mut seq = CompositeCache::default();
+            for &c in &coords {
+                seq.ensure(&doc, level, c).expect("ensure");
+            }
+            let mut par = CompositeCache::default();
+            par.ensure_all(&doc, level, &coords).expect("ensure_all");
+            assert_eq!(par.tiles_composited, seq.tiles_composited);
+            assert_eq!(par.tile_count(), seq.tile_count());
+            for &c in &coords {
+                let (a, b) = (
+                    par.get(level, c).expect("par"),
+                    seq.get(level, c).expect("seq"),
+                );
+                assert!(a.data == b.data, "level {level} tile {c:?}");
+            }
+        }
     }
 
     #[test]

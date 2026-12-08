@@ -4,6 +4,7 @@ use crate::blur::{gaussian_blur, sample_bilinear};
 use engine_core::buffer::ImageBuf;
 use engine_core::error::EngineResult;
 use engine_core::geom::IRect;
+use engine_core::par::for_each_row;
 use engine_core::pixel::luminosity;
 use engine_core::rng::hash01;
 use serde::{Deserialize, Serialize};
@@ -38,8 +39,9 @@ pub fn unsharp_mask(
 ) -> EngineResult<ImageBuf> {
     let blurred = gaussian_blur(input, sigma, out)?;
     let mut dst = ImageBuf::new(out)?;
-    for y in out.y..out.bottom() {
-        for x in out.x..out.right() {
+    for_each_row(&mut dst, |y, row| {
+        for (i, px) in row.chunks_exact_mut(4).enumerate() {
+            let x = out.x + i as i32;
             let o = input.get_clamped(x, y);
             let b = blurred.get(x, y);
             let (so, sb) = (straight(o), straight(b));
@@ -50,9 +52,9 @@ pub fn unsharp_mask(
                     c[k] = so[k] + amount * d;
                 }
             }
-            dst.set(x, y, premul(c, o[3]));
+            px.copy_from_slice(&premul(c, o[3]));
         }
-    }
+    });
     Ok(dst)
 }
 
@@ -60,24 +62,21 @@ pub fn unsharp_mask(
 pub fn high_pass(input: &ImageBuf, sigma: f32, out: IRect) -> EngineResult<ImageBuf> {
     let blurred = gaussian_blur(input, sigma, out)?;
     let mut dst = ImageBuf::new(out)?;
-    for y in out.y..out.bottom() {
-        for x in out.x..out.right() {
+    for_each_row(&mut dst, |y, row| {
+        for (i, px) in row.chunks_exact_mut(4).enumerate() {
+            let x = out.x + i as i32;
             let o = input.get_clamped(x, y);
             let (so, sb) = (straight(o), straight(blurred.get(x, y)));
-            dst.set(
-                x,
-                y,
-                premul(
-                    [
-                        0.5 + so[0] - sb[0],
-                        0.5 + so[1] - sb[1],
-                        0.5 + so[2] - sb[2],
-                    ],
-                    o[3],
-                ),
-            );
+            px.copy_from_slice(&premul(
+                [
+                    0.5 + so[0] - sb[0],
+                    0.5 + so[1] - sb[1],
+                    0.5 + so[2] - sb[2],
+                ],
+                o[3],
+            ));
         }
-    }
+    });
     Ok(dst)
 }
 
@@ -89,8 +88,9 @@ pub fn convolve3(
     out: IRect,
 ) -> EngineResult<ImageBuf> {
     let mut dst = ImageBuf::new(out)?;
-    for y in out.y..out.bottom() {
-        for x in out.x..out.right() {
+    for_each_row(&mut dst, |y, dst_row| {
+        for (n, px) in dst_row.chunks_exact_mut(4).enumerate() {
+            let x = out.x + n as i32;
             let mut acc = [bias; 3];
             for (j, row) in k.iter().enumerate() {
                 for (i, w) in row.iter().enumerate() {
@@ -100,9 +100,9 @@ pub fn convolve3(
                     }
                 }
             }
-            dst.set(x, y, premul(acc, input.get_clamped(x, y)[3]));
+            px.copy_from_slice(&premul(acc, input.get_clamped(x, y)[3]));
         }
-    }
+    });
     Ok(dst)
 }
 
@@ -131,8 +131,9 @@ pub fn edge_detect(input: &ImageBuf, op: EdgeOperator, out: IRect) -> EngineResu
         let s = straight(input.get_clamped(x, y));
         luminosity(s[0], s[1], s[2])
     };
-    for y in out.y..out.bottom() {
-        for x in out.x..out.right() {
+    for_each_row(&mut dst, |y, row| {
+        for (i, px) in row.chunks_exact_mut(4).enumerate() {
+            let x = out.x + i as i32;
             let v = match op {
                 EdgeOperator::Sobel | EdgeOperator::Prewitt => {
                     let w = if op == EdgeOperator::Sobel { 2.0 } else { 1.0 };
@@ -148,9 +149,9 @@ pub fn edge_detect(input: &ImageBuf, op: EdgeOperator, out: IRect) -> EngineResu
                 }
             };
             let a = input.get_clamped(x, y)[3];
-            dst.set(x, y, premul([v, v, v], a));
+            px.copy_from_slice(&premul([v, v, v], a));
         }
-    }
+    });
     Ok(dst)
 }
 
