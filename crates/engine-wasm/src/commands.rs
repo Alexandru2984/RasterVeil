@@ -80,6 +80,11 @@ pub enum Command {
     SetDepth {
         depth: BitDepth,
     },
+    /// Converts pixels to `space` (`convert`), or only re-tags the document.
+    SetColorSpace {
+        space: engine_color::ColorSpace,
+        convert: bool,
+    },
     AddGuide {
         horizontal: bool,
         position: f64,

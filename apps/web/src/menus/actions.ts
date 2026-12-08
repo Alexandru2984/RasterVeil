@@ -195,6 +195,7 @@ export const ACTIONS = {
   "image.rotate-cw": { label: "90° Clockwise", enabled: idle, run: () => rotateCanvas({ type: "cw90" }) },
   "image.rotate-ccw": { label: "90° Counter Clockwise", enabled: idle, run: () => rotateCanvas({ type: "ccw90" }) },
   "image.rotate-arbitrary": { label: "Arbitrary…", enabled: idle, run: open({ kind: "rotate-arbitrary" }) },
+  "image.color-space": { label: "Color Space…", enabled: idle, run: open({ kind: "color-space" }) },
   "image.flip-h": { label: "Flip Canvas Horizontal", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: true }) },
   "image.flip-v": { label: "Flip Canvas Vertical", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: false }) },
   "image.crop-selection": {

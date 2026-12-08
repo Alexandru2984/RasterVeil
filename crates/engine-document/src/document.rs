@@ -391,6 +391,8 @@ impl Document {
             height: self.height,
             dpi: self.dpi,
             depth: self.depth,
+            color_space: self.color_space,
+            icc_profile: self.metadata.icc_profile.clone(),
         }
     }
 
@@ -772,6 +774,77 @@ impl Document {
         Ok(())
     }
 
+    /// Tags the document with another working space without changing pixel
+    /// values (their appearance is reinterpreted). The embedded ICC profile,
+    /// which no longer describes the pixels, is dropped.
+    pub fn assign_color_space(&mut self, space: ColorSpace) -> EngineResult<()> {
+        self.require_tx()?;
+        self.touch_canvas();
+        self.color_space = space;
+        self.metadata.icc_profile = None;
+        self.mark_all_dirty();
+        Ok(())
+    }
+
+    /// Converts every layer's pixels and colors to another working space
+    /// (relative colorimetric, out-of-gamut values clipped; one history
+    /// step). Adjustment parameters and layer style colors are kept as they
+    /// are. The embedded ICC profile is dropped.
+    pub fn convert_color_space(&mut self, space: ColorSpace) -> EngineResult<()> {
+        self.require_tx()?;
+        if space == self.color_space {
+            return Ok(());
+        }
+        let conv = engine_color::spaces::Conversion::new(self.color_space, space);
+        let rgba = |c: &mut engine_core::pixel::Rgba| {
+            let o = conv.convert([c.r, c.g, c.b]);
+            (c.r, c.g, c.b) = (o[0], o[1], o[2]);
+        };
+        let ids: Vec<LayerId> = self.layers.keys().copied().collect();
+        for id in ids {
+            let l = self.layer_mut(id)?;
+            match &mut l.kind {
+                LayerKind::Raster(r) => convert_grid(&mut r.pixels, &conv)?,
+                LayerKind::Text(t) => {
+                    rgba(&mut t.style.color);
+                    t.cache_valid = false;
+                }
+                LayerKind::Shape(s) => {
+                    if let Some(f) = s.fill.as_mut() {
+                        rgba(f);
+                    }
+                    if let Some(st) = s.stroke.as_mut() {
+                        rgba(&mut st.color);
+                    }
+                    s.cache_valid = false;
+                }
+                LayerKind::SmartObject(s) => {
+                    let mut pixels = s.source.pixels.clone();
+                    convert_grid(&mut pixels, &conv)?;
+                    s.source = std::sync::Arc::new(crate::layer::SmartSource {
+                        width: s.source.width,
+                        height: s.source.height,
+                        pixels,
+                        name: s.source.name.clone(),
+                    });
+                    s.cache_valid = false;
+                }
+                LayerKind::Fill(crate::layer::FillContent::Solid { color }) => rgba(color),
+                LayerKind::Fill(crate::layer::FillContent::Gradient(g)) => {
+                    for stop in &mut g.gradient.color_stops {
+                        stop.color = conv.convert(stop.color);
+                    }
+                }
+                LayerKind::Group { .. } | LayerKind::Adjustment(_) => {}
+            }
+        }
+        self.touch_canvas();
+        self.color_space = space;
+        self.metadata.icc_profile = None;
+        self.mark_all_dirty();
+        Ok(())
+    }
+
     /// Internal: replaces the layer table wholesale (project loading).
     pub fn load_layers(&mut self, layers: Vec<Layer>, root: Vec<LayerId>) -> EngineResult<()> {
         let mut map = FxHashMap::default();
@@ -888,6 +961,8 @@ impl Document {
             self.height = c.height;
             self.dpi = c.dpi;
             self.depth = c.depth;
+            self.color_space = c.color_space;
+            self.metadata.icc_profile = c.icc_profile.clone();
             self.dirty.add_full();
         }
         if !snap.layers.is_empty() {
@@ -1007,6 +1082,29 @@ impl Document {
     }
 }
 
+/// Converts the colors of every stored tile, keeping alpha.
+fn convert_grid(
+    grid: &mut engine_core::tile::TileGrid,
+    conv: &engine_color::spaces::Conversion,
+) -> EngineResult<()> {
+    for c in grid.coords() {
+        let rect = c.rect();
+        let mut buf = engine_core::buffer::ImageBuf::new(rect)?;
+        grid.read_into(&mut buf, (0, 0));
+        for p in buf.data.chunks_exact_mut(4) {
+            let a = p[3];
+            if a > 0.0 {
+                let o = conv.convert([p[0] / a, p[1] / a, p[2] / a]);
+                p[0] = o[0] * a;
+                p[1] = o[1] * a;
+                p[2] = o[2] * a;
+            }
+        }
+        grid.write_from(&buf, rect, (0, 0));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1020,6 +1118,53 @@ mod tests {
         let off = r.offset;
         r.pixels.write_from(&b, rect, off);
         doc.mark_dirty(rect);
+    }
+
+    #[test]
+    fn color_space_conversion_is_undoable_and_assign_keeps_values() {
+        let mut doc = Document::new("c", 8, 8, BitDepth::U16).expect("doc");
+        doc.metadata.icc_profile = Some(std::sync::Arc::new(vec![1, 2, 3]));
+        doc.begin("setup");
+        let id = doc.new_raster_layer("L", None).expect("layer");
+        // Opaque pure sRGB red, half-transparent green.
+        paint(&mut doc, id, IRect::new(0, 0, 4, 8), [1.0, 0.0, 0.0, 1.0]);
+        paint(&mut doc, id, IRect::new(4, 0, 4, 8), [0.0, 0.5, 0.0, 0.5]);
+        doc.commit();
+        let px = |d: &Document, x| {
+            d.layer(id)
+                .expect("l")
+                .raster()
+                .expect("r")
+                .pixels
+                .pixel(x, 0)
+        };
+
+        doc.transact("Convert", |d| d.convert_color_space(ColorSpace::DisplayP3))
+            .expect("convert");
+        assert_eq!(doc.color_space, ColorSpace::DisplayP3);
+        assert!(doc.metadata.icc_profile.is_none());
+        let red = px(&doc, 0);
+        // sRGB red in Display P3 ≈ (0.9175, 0.2003, 0.1386).
+        assert!(
+            (red.r - 0.9175).abs() < 3e-3
+                && (red.g - 0.2003).abs() < 3e-3
+                && (red.b - 0.1386).abs() < 3e-3,
+            "{red:?}"
+        );
+        assert!((px(&doc, 5).a - 0.5).abs() < 1e-3, "alpha kept");
+
+        assert!(doc.undo());
+        assert_eq!(doc.color_space, ColorSpace::Srgb);
+        assert_eq!(doc.metadata.icc_profile.as_deref(), Some(&vec![1, 2, 3]));
+        assert!((px(&doc, 0).r - 1.0).abs() < 1e-4 && px(&doc, 0).g.abs() < 1e-4);
+
+        doc.transact("Assign", |d| d.assign_color_space(ColorSpace::AdobeRgb))
+            .expect("assign");
+        assert_eq!(doc.color_space, ColorSpace::AdobeRgb);
+        assert!(
+            (px(&doc, 0).r - 1.0).abs() < 1e-4,
+            "assign keeps pixel values"
+        );
     }
 
     #[test]

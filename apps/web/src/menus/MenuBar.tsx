@@ -85,6 +85,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
     label: "Image",
     items: [
       { label: "Mode", items: ["image.depth-8", "image.depth-16", "image.depth-32"] },
+      "image.color-space",
       { label: "Adjustments", items: adjustmentItems(false) },
       "-",
       "image.size",

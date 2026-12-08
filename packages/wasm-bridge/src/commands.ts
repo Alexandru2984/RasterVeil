@@ -5,6 +5,7 @@ import type {
   Adjustment,
   BitDepth,
   BlendMode,
+  ColorSpace,
   FillContent,
   Filter,
   GradientFill,
@@ -163,6 +164,7 @@ export type Command =
   | { cmd: "rename-document"; name: string }
   | { cmd: "set-dpi"; dpi: number }
   | { cmd: "set-depth"; depth: BitDepth }
+  | { cmd: "set-color-space"; space: ColorSpace; convert: boolean }
   | { cmd: "add-guide"; horizontal: boolean; position: number }
   | { cmd: "remove-guide"; index: number }
   | { cmd: "clear-guides" }

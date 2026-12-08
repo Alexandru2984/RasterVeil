@@ -1,6 +1,6 @@
 import { useUi } from "../state/ui";
 import { AccountDialog } from "./AccountDialog";
-import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog } from "./DocumentDialogs";
+import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog, ColorSpaceDialog } from "./DocumentDialogs";
 import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 
@@ -18,6 +18,8 @@ export function DialogHost() {
       return <CanvasSizeDialog key={key} />;
     case "rotate-arbitrary":
       return <RotateArbitraryDialog key={key} />;
+    case "color-space":
+      return <ColorSpaceDialog key={key} />;
     case "export":
       return <ExportDialog key={key} />;
     case "filter":

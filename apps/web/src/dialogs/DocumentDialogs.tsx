@@ -1,4 +1,4 @@
-import type { Anchor, BitDepth, ImageFormat, Resample } from "@rasterveil/wasm-bridge";
+import type { Anchor, BitDepth, ColorSpace, ImageFormat, Resample } from "@rasterveil/wasm-bridge";
 import { Download, FolderOpen, Pencil, Trash } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toCss } from "../lib/color";
@@ -261,6 +261,70 @@ export function CanvasSizeDialog() {
         </Field>
         <p className="text-[11px] text-muted">
           New size: {W} × {H} px. The extension color fills new area on the background layer; other layers extend with transparency.
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
+const COLOR_SPACES: readonly (readonly [ColorSpace, string])[] = [
+  ["srgb", "sRGB IEC61966-2.1"],
+  ["display-p3", "Display P3"],
+  ["adobe-rgb", "Adobe RGB (1998)"],
+  ["rec2020", "Rec. ITU-R BT.2020"],
+  ["linear-srgb", "Linear sRGB"],
+];
+
+export function ColorSpaceDialog() {
+  const d = activeDoc();
+  const [space, setSpace] = useState<ColorSpace>(d?.info.colorSpace ?? "srgb");
+  const [mode, setMode] = useState<"convert" | "assign">("convert");
+  if (!d) return null;
+  const current = COLOR_SPACES.find(([v]) => v === d.info.colorSpace)?.[1] ?? d.info.colorSpace;
+  const unchanged = space === d.info.colorSpace && !d.info.hasIccProfile;
+  return (
+    <Dialog
+      open
+      onClose={close}
+      title="Color Space"
+      footer={
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={unchanged}
+            onClick={() => {
+              close();
+              void run({ cmd: "set-color-space", space, convert: mode === "convert" }, { busy: "Converting…" });
+            }}
+          >
+            OK
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3">
+        <p className="text-xs text-muted">
+          Current: {current}
+          {d.info.hasIccProfile && " (with an embedded profile that is preserved but not applied)"}
+        </p>
+        <Field label="Working space">
+          <Select ariaLabel="Working space" value={space} onChange={setSpace} options={COLOR_SPACES} />
+        </Field>
+        <Segmented<"convert" | "assign">
+          ariaLabel="Mode"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "convert", label: "Convert pixels" },
+            { value: "assign", label: "Assign only" },
+          ]}
+        />
+        <p className="text-[11px] text-muted">
+          {mode === "convert"
+            ? "Recomputes every layer's pixels and colors so they keep their appearance in the new space (relative colorimetric; colors outside the new gamut are clipped). Adjustment settings and layer style colors are kept as they are."
+            : "Keeps the pixel values and only changes the document's label (used by later conversions and saved in projects)."}{" "}
+          An embedded profile is removed. The editor displays pixel values without color management, and exports do not embed a profile for the working space.
         </p>
       </div>
     </Dialog>

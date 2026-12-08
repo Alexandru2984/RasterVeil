@@ -15,6 +15,7 @@ export type DialogState =
   | { kind: "image-size" }
   | { kind: "canvas-size" }
   | { kind: "rotate-arbitrary" }
+  | { kind: "color-space" }
   | { kind: "export" }
   | { kind: "filter"; filter: string }
   | { kind: "adjustment"; adjustment: string; asLayer: boolean }

@@ -774,6 +774,22 @@ fn run(
             doc.transact("Bit Depth", |d| d.set_depth(depth))?;
             Value::Null
         }
+        Command::SetColorSpace { space, convert } => {
+            if space != doc.color_space || doc.metadata.icc_profile.is_some() {
+                if doc.metadata.icc_profile.is_some() {
+                    warnings.push("The embedded color profile was removed; it no longer describes the pixels.".into());
+                }
+                if convert {
+                    if doc.depth() == BitDepth::U8 {
+                        warnings.push("Converting 8-bit pixels between color spaces rounds values; use 16 bits per channel to limit banding.".into());
+                    }
+                    doc.transact("Convert Color Space", |d| d.convert_color_space(space))?;
+                } else {
+                    doc.transact("Assign Color Space", |d| d.assign_color_space(space))?;
+                }
+            }
+            Value::Null
+        }
         Command::AddGuide {
             horizontal,
             position,

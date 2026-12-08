@@ -14,12 +14,14 @@ use engine_core::ids::LayerId;
 use engine_core::pixel::BitDepth;
 use rustc_hash::FxHashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CanvasProps {
     pub width: u32,
     pub height: u32,
     pub dpi: f64,
     pub depth: BitDepth,
+    pub color_space: engine_color::ColorSpace,
+    pub icc_profile: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Default)]

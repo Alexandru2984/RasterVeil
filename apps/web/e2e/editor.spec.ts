@@ -99,3 +99,48 @@ test("saves to the local library and reopens", async ({ page }) => {
   await dlg.getByRole("button", { name: "Open" }).first().click();
   await expect(page.getByRole("tab", { name: /Untitled/ })).toBeVisible();
 });
+
+for (const fmt of [
+  { ext: "psd", label: "Photoshop (layered PSD)", magic: [0x38, 0x42, 0x50, 0x53] },
+  { ext: "ora", label: "OpenRaster (layered ORA)", magic: [0x50, 0x4b, 0x03, 0x04] },
+]) {
+  test(`exports and reopens layers as ${fmt.ext.toUpperCase()}`, async ({ page }) => {
+    await newDocument(page, 320, 240);
+    await page.keyboard.press("b");
+    await stroke(page, [-80, -40], [80, 40]);
+    await page.keyboard.press("Control+Shift+n");
+    await stroke(page, [-80, 40], [80, -40]);
+    await page.getByRole("menuitem", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: "Export As…" }).click();
+    const dlg = page.getByRole("dialog", { name: "Export As" });
+    await dlg.getByLabel("Format").selectOption(fmt.ext);
+    await expect(dlg.getByText(/Keeps layers, groups, masks/)).toBeVisible();
+    const download = page.waitForEvent("download");
+    await dlg.getByRole("button", { name: "Export" }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(new RegExp(`\\.${fmt.ext}$`));
+    const { readFileSync } = await import("node:fs");
+    const bytes = readFileSync(await file.path());
+    expect([...bytes.subarray(0, 4)]).toEqual(fmt.magic);
+
+    const chooser = page.waitForEvent("filechooser");
+    await page.keyboard.press("Control+o");
+    await (await chooser).setFiles({ name: `layers.${fmt.ext}`, mimeType: "application/octet-stream", buffer: bytes });
+    await expect(page.getByRole("tab", { name: new RegExp(`layers\\.${fmt.ext}`) })).toBeVisible();
+    const layers = page.getByRole("tree", { name: "Layers" });
+    await expect(layers.getByText("Layer 1")).toBeVisible();
+    await expect(layers.getByText("Background")).toBeVisible();
+  });
+}
+
+test("converts the document to another color space with undo", async ({ page }) => {
+  await newDocument(page, 200, 150);
+  await page.getByRole("menuitem", { name: "Image" }).click();
+  await page.getByRole("menuitem", { name: "Color Space…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Color Space" });
+  await dlg.getByLabel("Working space").selectOption("display-p3");
+  await dlg.getByRole("button", { name: "OK" }).click();
+  await expect(history(page).getByRole("button", { name: "Convert Color Space" })).toHaveAttribute("aria-current", "step");
+  await page.keyboard.press("Control+z");
+  await expect(history(page).getByRole("button", { name: "Opened" })).toHaveAttribute("aria-current", "step");
+});

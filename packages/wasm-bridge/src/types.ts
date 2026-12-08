@@ -318,7 +318,7 @@ export interface DocInfo {
   height: number;
   depth: BitDepth;
   dpi: number;
-  colorSpace: string;
+  colorSpace: ColorSpace;
   hasIccProfile: boolean;
   sourceFormat: string | null;
   modified: boolean;
@@ -365,6 +365,8 @@ export interface FaceInfo {
   weight: number;
   italic: boolean;
 }
+
+export type ColorSpace = "srgb" | "display-p3" | "adobe-rgb" | "rec2020" | "linear-srgb";
 
 export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "unknown";
 
