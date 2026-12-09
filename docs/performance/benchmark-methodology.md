@@ -6,7 +6,10 @@ The engine benchmarks live in `crates/engine-bench`, which uses criterion. Run t
 
 ```sh
 cargo bench -p engine-bench
+RAYON_NUM_THREADS=1 cargo bench -p engine-bench   # one thread
 ```
+
+By default rayon uses one thread per logical core. `RAYON_NUM_THREADS` sets the count. Compare thread counts in the same session, because the shared host's load changes over time.
 
 ### Fixtures
 - Deterministic xorshift noise over smooth gradients, so the data looks like a photograph: compression and blending work on realistic, non-uniform input.
@@ -27,12 +30,17 @@ cargo bench -p engine-bench
 | project | `.rvl` save and load of a 2048², 4-layer document |
 
 ### Caveats
-- These are native x86-64 numbers. In the browser, the same code runs as WASM with SIMD128, which is typically 1.3–2.5× slower than native for this kind of code.
+- These are native x86-64 numbers. Unless `RAYON_NUM_THREADS` is set, they also depend on the core count. In the browser, the same code runs as WASM with SIMD128, which is typically 1.3–2.5× slower than native for this kind of code.
 - The host runs other services, so expect some run-to-run noise; criterion's confidence intervals show its size.
 
 ## Browser (WebAssembly and WebGPU)
 
 `/bench.html` runs in any browser. Its code is in `apps/web/src/bench/`. Each operation is measured on the CPU path (WebAssembly) and, when the browser provides an adapter, on the WebGPU path. Nothing is uploaded.
+
+### Engine and threads
+- The thread count follows the editor's rule: logical cores − 1, at most 8. The **Threads** field (`--threads N` in the script) overrides it, and 1 selects the single-threaded build.
+- Unlike the editor, the benchmark never falls back silently. A multithreaded run on a page that is not cross-origin isolated fails, with that reason.
+- The thread count and the pool start-up time are reported with the results.
 
 ### Engine load
 The WASM download size and the fetch, compile (`WebAssembly.compile`) and instantiate times are reported. They are measured in the benchmark's own worker, so the HTTP cache may make the fetch time optimistic.
@@ -60,7 +68,7 @@ GPU timings include every transfer the operation needs. Each filter sample is un
 
 ### Running it
 - Interactively: open `/bench.html` and press **Run**. Results can be downloaded as JSON.
-- Scripted: build and serve the app, then run `node scripts/bench-browser.mjs --size 1920x1080` from `apps/web`.
+- Scripted: build and serve the app, then run `node scripts/bench-browser.mjs --size 1920x1080` from `apps/web`. `vite preview` sends the COOP/COEP headers, so the multithreaded engine is available; add `--threads 1` for the single-threaded engine.
   - For a physical GPU, use `--channel chrome --headed` on a machine that has one.
   - `--swiftshader` enables Chromium's software adapter. That validates the path; it does not measure a GPU.
 

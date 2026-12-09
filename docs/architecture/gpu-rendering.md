@@ -194,6 +194,8 @@ In the browser (Chromium on SwiftShader), the Playwright test captured a fitted 
 
 Software adapters prove correctness only. Their timings say nothing about GPU performance and are not reported as such.
 
+Natively, object labels (`VK_EXT_debug_utils`) are off unless `WGPU_DEBUG=1`. Debug builds would otherwise enable them by default. Naming objects while other test threads create devices crashed inside the Vulkan stack on lavapipe (a segfault in `vkSetDebugUtilsObjectNameEXT`). Browsers ignore these flags.
+
 ## Limitations
 
 - Layer styles are composited by the CPU, on the tiles they touch.

@@ -1,6 +1,6 @@
 # Final implementation report
 
-**Date:** 2026-12-08
+**Date:** 2026-12-09
 **Production:** https://rasterveil.micutu.com
 
 RasterVeil is a local-first, browser-based image editor:
@@ -21,14 +21,14 @@ All image processing uses classical, deterministic algorithms. There is no gener
 | 4. Advanced editing | Non-destructive edits on real image data | Adjustment and fill layers, live-preview filters, layer styles, vectors and text; end-to-end filter preview test |
 | 5. Professional | Advanced state preserved through save/load | `.rvl` round-trip tests at 8, 16 and 32-bit with masks and selections, shared-tile storage and forward-compatible placeholders; PSD/OpenRaster import and export; color space conversion with undo |
 | 6. Backend | Auth flows and sync work without interfering with local editing | Six PostgreSQL integration flows: registration, verification, 2FA, reset, sessions, versions, conflicts, quotas, cross-account 404s. Browser cloud round trip |
-| 7. Security and performance | Security tests pass; benchmarks documented | Seven fuzz targets covering every untrusted-input parser; dependency audits clean; benchmarks and a 2.1–2.5× compositor optimization |
+| 7. Security and performance | Security tests pass; benchmarks documented | Seven fuzz targets covering every untrusted-input parser; dependency audits clean; native and in-browser benchmarks; a 2.1–2.5× compositor optimization; multithreaded WebAssembly with a single-threaded fallback |
 | 8. Deployment | Public hostname passes browser smoke tests | 12-check smoke test and public Playwright suite (headers, CSP, isolation, WebAssembly, service worker) pass. Backup restore validated in isolation |
 
 ## Verification summary (latest runs)
 
 | Suite | Result |
 |---|---|
-| Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 170 passed |
+| Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 176 passed, including bit-identity across thread counts for filters, adjustments, compositing, the cache, tiles and the viewport |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
 | GPU (`cargo test -p engine-gpu` and `-p engine-wasm --test gpu_commands`, Mesa lavapipe, `RV_REQUIRE_GPU=1`) | 31 passed. They cover:<br>• plan and allocator<br>• CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case<br>• presentation and invalidation<br>• budget fallback and device loss<br>• filters bit-exact at u8/u16/f32, with selection and locks<br>• histogram bins identical<br>• offscreen thumbnails<br>• GPU filter commands and previews through the engine host |
 | Web unit tests (Vitest) | 24 passed |
@@ -43,16 +43,16 @@ All image processing uses classical, deterministic algorithms. There is no gener
 
 | Item | Value |
 |---|---|
-| Engine | 5.56 MB WebAssembly, 1.78 MB gzip-compressed |
+| Engine | WebAssembly: single-threaded build 5.96 MB (1.93 MB gzip-compressed), multithreaded build 6.25 MB (1.92 MB); a client downloads one |
 | Container images | API 66 MB, web 117 MB |
-| Benchmarks | Natively (single thread): full recomposite of a 2048², 4-layer document in 300 ms; project save 1.2 GiB/s and load 2.3 GiB/s.<br>In the browser (WebAssembly): a 1080p, 4-layer recomposite in 303 ms (median); a σ 2 Gaussian blur on a 1080p layer in 295 ms.<br>`/bench.html` compares CPU and WebGPU per operation on any device. All figures, with methodology, are in `docs/performance/` |
+| Benchmarks | Natively: full recomposite of a 2048², 4-layer document in 301 ms on 1 thread and 61 ms on 8; project save 1.2 GiB/s and load 2.3 GiB/s.<br>In Chromium (WebAssembly, 1080p, 4 layers, medians): recomposite 291 ms on 1 thread, 74 ms on 8; σ 8 Gaussian blur 826 → 152 ms; composite histogram 261 → 68 ms.<br>`/bench.html` compares CPU and WebGPU per operation on any device. All figures, with methodology, are in `docs/performance/` |
 
 ## Documentation map
 
 | Topic | Location |
 |---|---|
-| Architecture | `docs/architecture/` (overview, engine, document model, rendering, GPU rendering, color, storage, authentication, infrastructure, browser support) |
-| Decisions | `docs/adr/` (12 ADRs) |
+| Architecture | `docs/architecture/` (overview, engine, document model, rendering, GPU rendering, WebAssembly threads, color, storage, authentication, infrastructure, browser support) |
+| Decisions | `docs/adr/` (13 ADRs) |
 | Formats | `docs/file-formats/` (`.rvl`, PSD, OpenRaster) |
 | Security | `SECURITY.md`, `docs/security/` (fuzzing, dependencies) |
 | API | `docs/api/README.md`, and the OpenAPI document served at `/api/v1/openapi.json` |
@@ -62,7 +62,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 ## Known limitations
 
 The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
-- WebGPU composites and presents the viewport, and runs the local filters, the histogram and thumbnails. Layer styles, the other filters and exports run on the single-threaded CPU reference.
+- WebGPU composites and presents the viewport, and runs the local filters, the histogram and thumbnails. Layer styles, the other filters and exports run on the CPU reference, multithreaded when the page is cross-origin isolated.
 - The GPU path is verified on software adapters only, and no physical-GPU timings exist. Software adapters measured about 100× slower than the CPU renderer for compositing, so they are not used by default.
 - Embedded ICC profiles are kept but not applied, and there is no display color management.
 - PSD layer styles and adjustment layers are not converted.

@@ -1,8 +1,8 @@
 # Benchmark results
 
-Measured on 2026-12-08 with `cargo bench -p engine-bench`. The methodology is in [benchmark-methodology.md](benchmark-methodology.md).
+The first sections were measured on 2026-12-08 with `cargo bench -p engine-bench`, before the engine used threads. The [multithreading](#multithreading) section measures the current engine with 1, 4 and 8 threads. The methodology is in [benchmark-methodology.md](benchmark-methodology.md).
 
-**Host:** Intel Xeon E5-2680 v4 (Broadwell, 2.4 GHz), 10 vCPUs, 60 GB RAM. Shared server with a load average of 3.4–4 during the runs. Rust 1.97.1, release profile. Single-threaded: the engine does not use threads.
+**Host:** Intel Xeon E5-2680 v4 (Broadwell, 2.4 GHz), 10 vCPUs, 60 GB RAM. Shared server with a load average of 3.4–4 during the runs. Rust 1.97.1, release profile.
 
 Times are criterion's median estimate. The interval in brackets is the 95 % confidence interval.
 
@@ -52,9 +52,53 @@ PNG encoding uses the encoder's default (best-compression-leaning) settings, hen
 - The slowest interactive operations are large-radius filters and the median filter. Their previews run on the visible document, and their cost scales with the image area.
 
 
+## Multithreading
+
+Measured on 2026-12-09 on the same host (load average 3–5 from other services), with the current engine. The engine splits work into rows, column strips and tiles ([Multithreaded WebAssembly](../architecture/wasm-threads.md)). Its results are bit-identical with any thread count.
+
+### Native (criterion)
+
+`RAYON_NUM_THREADS=N cargo bench -p engine-bench --bench engine -- 'composite|filters'`. Medians in milliseconds:
+
+| Benchmark | 1 thread | 4 threads | 8 threads | 8 threads vs 1 |
+|---|---|---|---|---|
+| Composite 1024², 4 layers | 64.0 | 20.2 | 15.9 | 4.0× |
+| Composite 2048², 4 layers | 301 | 89.5 | 61.1 | 4.9× |
+| Composite 2048², 8 layers | 624 | 173 | 111 | 5.6× |
+| 1920×1080 viewport region of 4096², 4 layers | 132 | 38.1 | 28.1 | 4.7× |
+| Gaussian blur σ = 2 (1024²) | 71.8 | 21.1 | 15.9 | 4.5× |
+| Gaussian blur σ = 8 | 242 | 66.0 | 40.5 | 6.0× |
+| Gaussian blur σ = 32 | 96.6 | 37.9 | 29.3 | 3.3× |
+| Median, radius 2 | 560 | 157 | 87.0 | 6.4× |
+
+The single-thread figures match the 2026-12-08 tables within the host's noise, with one exception. The σ = 32 blur dropped from 296 to 97 ms on one thread, because its vertical box passes now walk strips of 64 adjacent columns, which is cache-friendly.
+
+### Browser (WebAssembly in Chromium)
+
+`node scripts/bench-browser.mjs --size 1920x1080 --no-gpu --threads N` against a local production build served with COOP/COEP, so the page is cross-origin isolated. Headless Chromium 159, `hardwareConcurrency` 10; 2 warm-up runs and 10 samples per operation. Each cell gives the median, with min–p95 in brackets, in milliseconds:
+
+| Operation | 1 thread | 4 threads | 8 threads | 4 / 8 threads vs 1 |
+|---|---|---|---|---|
+| Recomposite the view after a document-wide change | 291 [276–308] | 97 [87–102] | 74 [68–90] | 3.0× / 3.9× |
+| Gaussian blur σ 2 | 287 [267–318] | 107 [99–122] | 90 [80–112] | 2.7× / 3.2× |
+| Gaussian blur σ 8 | 826 [769–910] | 242 [222–265] | 152 [141–164] | 3.4× / 5.4× |
+| Gaussian blur σ 32 (3 box passes) | 430 [407–490] | 182 [169–197] | 158 [149–168] | 2.4× / 2.7× |
+| Unsharp mask (amount 1, σ 2) | 314 [285–335] | 120 [116–127] | 93 [87–107] | 2.6× / 3.4× |
+| Edge detect (Sobel) | 142 [127–168] | 67 [65–85] | 66 [54–72] | 2.1× / 2.1× |
+| Composite histogram after a change | 261 [249–275] | 89 [84–103] | 68 [57–78] | 2.9× / 3.8× |
+| 256 px composite thumbnail (PNG) after a change | 245 [240–270] | 108 [99–126] | 92 [84–103] | 2.3× / 2.7× |
+
+- **Engine load.** The single-threaded build is 5.68 MiB and the multithreaded build 5.96 MiB. Starting the pool took 47 ms with 4 workers and 53 ms with 8.
+- **Scaling.** It is lower than natively, for three reasons:
+  - The filter commands include sequential work: chunking, selection and lock handling, the history snapshot, and tile write-back. Tile write-back is parallel only across tiles.
+  - The PNG encode of the thumbnail is sequential.
+  - The 10 vCPUs are shared with other services.
+- **Edge detection** stops scaling at 4 threads: at 67 ms, its sequential parts dominate.
+- **Compared with the 2026-12-08 single-thread run below:** the unsharp mask, Sobel and σ 32 blur are faster on one thread too (314, 142 and 430 ms, against 426, 315 and 1027 ms). Their kernels were rewritten to read rows as slices, and the box passes use column strips.
+
 ## Browser: WebAssembly and WebGPU (`/bench.html`)
 
-Measured on 2026-12-08 with `node scripts/bench-browser.mjs --swiftshader --size 1920x1080`, against a local production build (`vite preview`). The methodology is in [benchmark-methodology.md](benchmark-methodology.md#browser-webassembly-and-webgpu).
+Measured on 2026-12-08, before multithreading, with `node scripts/bench-browser.mjs --swiftshader --size 1920x1080`, against a local production build (`vite preview`). The methodology is in [benchmark-methodology.md](benchmark-methodology.md#browser-webassembly-and-webgpu).
 
 **Environment:**
 - Same host as above, while other services were running.
@@ -64,7 +108,7 @@ Measured on 2026-12-08 with `node scripts/bench-browser.mjs --swiftshader --size
 
 **Engine load:** 5.58 MiB of WebAssembly. Compile 14.3 ms (V8 compiles in tiers, so optimized code arrives later), instantiate 5.2 ms. The fetch went over loopback and is not a network figure.
 
-### CPU path (WebAssembly, single thread)
+### CPU path (WebAssembly, single thread, before multithreading)
 
 | Operation | Median | p95 | Min | Max |
 |---|---|---|---|---|

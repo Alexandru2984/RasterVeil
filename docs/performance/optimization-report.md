@@ -52,6 +52,5 @@ Peak working memory for exports and full recomposites is now independent of the 
 
 ## Further opportunities (not implemented)
 
-- **Threads:** WebAssembly threads would parallelize tiles almost linearly. Production is already cross-origin isolated, but the build needs a nightly toolchain to rebuild the standard library with atomics (ADR-0006).
 - **Blend arithmetic:** two reciprocals per pixel remain in the general path. Explicit SIMD across channels (`wasm32` `v128` and `x86` SSE) could roughly halve it.
 - **Gaussian blur:** above σ = 20 the blur already uses three box passes, which is O(1) per pixel in σ. Between σ ≈ 5 and 20 it still runs an exact separable kernel whose cost grows with σ. Lowering the switch-over point, or using a recursive (IIR) Gaussian, would flatten the σ = 8 case.

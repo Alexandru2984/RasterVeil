@@ -16,7 +16,7 @@ The compositor must be exact (it is shared with export and project thumbnails), 
 | Alternative | Why not |
 |---|---|
 | GPU compositing as the primary path | Double implementation of every blend mode and effect, precision differences, and device-loss handling. It is still desirable as an accelerator once it can be validated against the reference |
-| Multithreaded WASM (SharedArrayBuffer and rayon) | Requires cross-origin isolation, which production already provides (COOP/COEP), plus a nightly-only build of the standard library today. Deferred |
+| Multithreaded WASM (SharedArrayBuffer and rayon) | Requires cross-origin isolation, which production already provides (COOP/COEP), plus a nightly-only build of the standard library today. Deferred; done in [ADR-0013](0013-multithreaded-webassembly.md) |
 
 ## Trade-offs
 

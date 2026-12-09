@@ -14,3 +14,4 @@
 | [0010](0010-object-storage.md) | Filesystem object storage behind a narrow interface |
 | [0011](0011-deployment-architecture.md) | Docker Compose behind the host reverse proxy |
 | [0012](0012-webgpu-compositing.md) | WebGPU compositing and presentation, tested against the CPU reference, with device-loss recovery and CPU fallback |
+| [0013](0013-multithreaded-webassembly.md) | Multithreaded WebAssembly (rayon on a worker pool) with a single-threaded fallback; deterministic results |

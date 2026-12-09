@@ -55,6 +55,7 @@ Every filter has a live preview.
   - the histogram and Navigator thumbnails.
 - Every GPU operation is tested against the CPU reference.
 - The CPU renderer (WebAssembly) takes over when WebGPU is missing, when the device is lost, or when the user chooses it (Preferences ▸ Rendering, or `?renderer=cpu`). See [docs/architecture/gpu-rendering.md](docs/architecture/gpu-rendering.md).
+- The CPU engine is multithreaded: compositing, filters, the histogram and tile I/O run on a pool of workers sharing the engine's memory. Results are bit-identical with any thread count. Pages without cross-origin isolation get the single-threaded build. See [docs/architecture/wasm-threads.md](docs/architecture/wasm-threads.md).
 
 ### Selection
 - Feather, grow, shrink, border, smooth and color range.
@@ -103,6 +104,7 @@ docs/                  architecture, ADRs, formats, security, performance, deplo
 
 Requirements:
 - Rust (stable), with the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version pinned in `crates/engine-wasm/Cargo.toml`.
+- For the multithreaded engine, the nightly pinned in `scripts/wasm-threads-toolchain`, with `rust-src`. `scripts/build-wasm.sh` prints the install command if it is missing.
 - Node 22 or newer, and pnpm.
 - Optional: `wasm-opt` (binaryen), and Docker for PostgreSQL.
 
