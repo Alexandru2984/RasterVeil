@@ -25,6 +25,8 @@ export interface DocEntry {
 interface DocsState {
   ready: boolean;
   version: string;
+  /** Engine threads, and why only one when more were possible. */
+  threads: { count: number; note: string | null } | null;
   fatal: string | null;
   docs: Record<number, DocEntry>;
   order: number[];
@@ -40,12 +42,13 @@ interface DocsState {
   setInfo: (id: number, info: DocInfo) => void;
   patch: (id: number, patch: Partial<DocEntry>) => void;
   setView: (id: number, view: ViewParams) => void;
-  set: (patch: Partial<Pick<DocsState, "ready" | "version" | "fatal" | "frame" | "renderer" | "canvasEpoch">>) => void;
+  set: (patch: Partial<Pick<DocsState, "ready" | "version" | "threads" | "fatal" | "frame" | "renderer" | "canvasEpoch">>) => void;
 }
 
 export const useDocs = create<DocsState>((set) => ({
   ready: false,
   version: "",
+  threads: null,
   fatal: null,
   docs: {},
   order: [],

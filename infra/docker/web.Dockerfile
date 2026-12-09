@@ -10,6 +10,10 @@ RUN apt-get update \
 RUN --mount=type=cache,id=rv-cargo-registry,target=/usr/local/cargo/registry \
     cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" --locked
 WORKDIR /src
+# The multithreaded engine rebuilds std with atomics: pinned nightly + rust-src.
+COPY scripts/wasm-threads-toolchain scripts/wasm-threads-toolchain
+RUN rustup toolchain install "$(cat scripts/wasm-threads-toolchain)" \
+      --profile minimal --component rust-src --target wasm32-unknown-unknown
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 COPY crates crates
@@ -33,6 +37,7 @@ RUN --mount=type=cache,id=rv-pnpm-store,target=/root/.local/share/pnpm/store \
 COPY apps/web apps/web
 COPY packages/wasm-bridge packages/wasm-bridge
 COPY --from=wasm /src/packages/wasm-bridge/pkg packages/wasm-bridge/pkg
+COPY --from=wasm /src/packages/wasm-bridge/pkg-mt packages/wasm-bridge/pkg-mt
 RUN pnpm --filter @rasterveil/web build \
  && find apps/web/dist -name '*.map' -delete
 

@@ -14,6 +14,7 @@ test-results/
 # Generated WebAssembly bindings
 apps/web/src/engine/pkg/
 packages/wasm-bridge/pkg/
+packages/wasm-bridge/pkg-mt/
 
 # Environment and secrets
 .env

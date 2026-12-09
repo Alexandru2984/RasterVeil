@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./pkg": "./pkg/engine_wasm.js",
-    "./pkg/wasm": "./pkg/engine_wasm_bg.wasm"
+    "./pkg/wasm": "./pkg/engine_wasm_bg.wasm",
+    "./pkg-mt": "./pkg-mt/engine_wasm.js",
+    "./pkg-mt/wasm": "./pkg-mt/engine_wasm_bg.wasm"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

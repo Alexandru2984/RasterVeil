@@ -8,6 +8,13 @@ const proxy = {
   "/api": { target: process.env.RV_API_URL ?? "http://127.0.0.1:8080", changeOrigin: false },
 };
 
+// Cross-origin isolation, as in production (infra/docker/nginx): shared
+// memory, and with it the multithreaded engine, needs it.
+const headers = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   worker: { format: "es" },
@@ -18,8 +25,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
     rollupOptions: { input: { main: "index.html", bench: "bench.html" } },
   },
-  server: { port: 5173, strictPort: true, proxy },
-  preview: { port: 4173, strictPort: true, proxy },
+  server: { port: 5173, strictPort: true, proxy, headers },
+  preview: { port: 4173, strictPort: true, proxy, headers },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

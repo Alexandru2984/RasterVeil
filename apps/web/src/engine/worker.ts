@@ -10,8 +10,10 @@
 // on the same canvas, or asks the UI for a fresh canvas for the CPU path
 // (a canvas that has a WebGPU context cannot provide a 2D one).
 
-import init, { Engine, requestGpu, type InitOutput } from "@rasterveil/wasm-bridge/pkg";
+import * as singleThreaded from "@rasterveil/wasm-bridge/pkg";
+import type { Engine } from "@rasterveil/wasm-bridge/pkg";
 import wasmUrl from "@rasterveil/wasm-bridge/pkg/wasm?url";
+import wasmMtUrl from "@rasterveil/wasm-bridge/pkg-mt/wasm?url";
 import {
   toErrorPayload,
   type Api,
@@ -31,8 +33,13 @@ import {
 
 declare const self: DedicatedWorkerGlobalScope;
 
-let wasm: InitOutput | null = null;
+/** The engine build in use; both builds export the same API. */
+type EngineModule = Pick<typeof singleThreaded, "Engine" | "requestGpu">;
+let api: EngineModule = singleThreaded;
+/** The instance's linear memory (frames are read from it). */
+let wasm: { memory: WebAssembly.Memory } | null = null;
 let engine: Engine | null = null;
+let threads = { count: 1, note: null as string | null };
 let crashed = false;
 
 let canvas: OffscreenCanvas | null = null;
@@ -74,6 +81,50 @@ function message(e: unknown): string {
   return p.message;
 }
 
+/** Worker threads by default: every core but the one the UI keeps, capped
+ *  because each worker costs memory and gains flatten beyond about 8. */
+const MAX_THREADS = 8;
+/** A pool whose workers never report ready must not block the engine. */
+const POOL_TIMEOUT_MS = 10_000;
+
+/**
+ * Loads the multithreaded engine when the page is cross-origin isolated
+ * (shared WebAssembly memory needs SharedArrayBuffer) and more than one
+ * thread is useful; otherwise, or when it fails to start, the
+ * single-threaded engine.
+ */
+async function loadEngine(requested: number | undefined): Promise<{ count: number; note: string | null }> {
+  const n = requested ?? Math.min(Math.max((navigator.hardwareConcurrency || 1) - 1, 1), MAX_THREADS);
+  let note: string | null;
+  if (n < 2) {
+    note = requested !== undefined ? "one thread requested" : "only one core is available";
+  } else if (!self.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
+    note = "the page is not cross-origin isolated, so shared memory is unavailable";
+  } else {
+    try {
+      const mt = await import("@rasterveil/wasm-bridge/pkg-mt");
+      wasm = await mt.default({ module_or_path: wasmMtUrl });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`the worker pool did not start within ${POOL_TIMEOUT_MS / 1000} s`)), POOL_TIMEOUT_MS);
+      });
+      try {
+        await Promise.race([mt.initThreadPool(n), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+      api = mt;
+      return { count: n, note: null };
+    } catch (e) {
+      note = `the multithreaded engine failed to start: ${message(e)}`;
+      console.warn(`RasterVeil: ${note}; using the single-threaded engine.`);
+    }
+  }
+  api = singleThreaded;
+  wasm = await singleThreaded.default({ module_or_path: wasmUrl });
+  return { count: 1, note };
+}
+
 /** Tries to present through WebGPU on the attached canvas. */
 async function startGpu(c: OffscreenCanvas): Promise<RendererState> {
   const eng = need();
@@ -82,7 +133,7 @@ async function startGpu(c: OffscreenCanvas): Promise<RendererState> {
   }
   let handle;
   try {
-    handle = await requestGpu();
+    handle = await api.requestGpu();
   } catch (e) {
     return { backend: "cpu", gpu: null, fallbackReason: message(e) };
   }
@@ -180,7 +231,11 @@ function renderNow(): void {
     return;
   }
   stats.backend = "cpu";
-  const pixels = new Uint8ClampedArray(wasm.memory.buffer, engine.framePtr(), engine.frameLen());
+  // The multithreaded engine's memory is shared, and ImageData cannot wrap
+  // shared memory: the frame is copied out then.
+  const shared = !(wasm.memory.buffer instanceof ArrayBuffer);
+  let pixels = new Uint8ClampedArray(wasm.memory.buffer, engine.framePtr(), engine.frameLen());
+  if (shared) pixels = pixels.slice();
   if (canvas && ctx) {
     if (canvas.width !== v.width || canvas.height !== v.height) {
       canvas.width = v.width;
@@ -189,7 +244,7 @@ function renderNow(): void {
     ctx.putImageData(new ImageData(pixels, v.width, v.height), 0, 0);
     post({ event: "frame", doc, stats, ms: performance.now() - t0, bitmap: null });
   } else {
-    const copy = new ImageData(pixels.slice(), v.width, v.height);
+    const copy = new ImageData(shared ? pixels : pixels.slice(), v.width, v.height);
     void createImageBitmap(copy).then((bitmap) => {
       post({ event: "frame", doc, stats, ms: performance.now() - t0, bitmap }, [bitmap]);
     });
@@ -231,13 +286,13 @@ function keep<T extends { buffer: ArrayBufferLike }>(v: T): T {
 }
 
 const handlers: Handlers = {
-  async init({ memoryBudget }) {
+  async init({ memoryBudget, threads: requested }) {
     if (!engine) {
-      wasm = await init({ module_or_path: wasmUrl });
-      engine = new Engine();
+      threads = await loadEngine(requested);
+      engine = new api.Engine();
     }
     engine.setMemoryBudget(memoryBudget);
-    return { version: Engine.version() };
+    return { version: api.Engine.version(), threads: threads.count, threadsNote: threads.note };
   },
   async "attach-canvas"({ canvas: c, renderer: pref, gpuBudget: budget, allowSoftwareGpu = false }) {
     const eng = need();
@@ -296,7 +351,7 @@ const handlers: Handlers = {
   },
   "save-project"({ doc }) {
     const bytes = keep(need().saveProject(doc) as Uint8Array<ArrayBuffer>);
-    const thumb = Engine.projectThumbnail(bytes) as Uint8Array<ArrayBuffer> | undefined;
+    const thumb = api.Engine.projectThumbnail(bytes) as Uint8Array<ArrayBuffer> | undefined;
     return { bytes, thumbnail: thumb ? keep(thumb) : null };
   },
   "close-document"({ doc }) {
@@ -373,7 +428,7 @@ const handlers: Handlers = {
     return JSON.parse(need().memoryStats()) as Result<"memory-stats">;
   },
   sniff({ bytes }) {
-    return JSON.parse(Engine.sniff(new Uint8Array(bytes))) as Result<"sniff">;
+    return JSON.parse(api.Engine.sniff(new Uint8Array(bytes))) as Result<"sniff">;
   },
 };
 

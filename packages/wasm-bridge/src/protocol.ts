@@ -87,7 +87,13 @@ export interface ExecuteResult<T = unknown> extends CommandResult<T> {
 
 /** Request arguments and results, keyed by operation name. */
 export interface Api {
-  init: { args: { memoryBudget: number }; result: { version: string } };
+  /**
+   * `threads`: worker threads for the engine (default: chosen from the
+   * cores); 1 selects the single-threaded engine. Only the first call loads
+   * the engine; later calls update the memory budget. `threadsNote` says why
+   * the single-threaded engine runs when threads were possible.
+   */
+  init: { args: { memoryBudget: number; threads?: number }; result: { version: string; threads: number; threadsNote: string | null } };
   /**
    * Attaches the viewport canvas. With `renderer: "auto"` and a transferred
    * canvas the worker tries WebGPU first and falls back to the CPU renderer.

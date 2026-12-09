@@ -41,6 +41,15 @@ export function allowSoftwareGpu(): boolean {
   return new URLSearchParams(location.search).get("gpu") === "software";
 }
 
+/**
+ * The `?threads=N` URL parameter: engine worker threads (1 = the
+ * single-threaded engine), for diagnostics and benchmarks.
+ */
+export function threadsOverride(): number | null {
+  const v = Number(new URLSearchParams(location.search).get("threads"));
+  return Number.isInteger(v) && v >= 1 && v <= 64 ? v : null;
+}
+
 /** The `?renderer=cpu|auto` URL parameter, which overrides the preference. */
 export function rendererOverride(): RendererPreference | null {
   const v = new URLSearchParams(location.search).get("renderer");

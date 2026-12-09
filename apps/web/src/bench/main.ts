@@ -61,6 +61,7 @@ function show(r: BenchResult): void {
     ["Logical CPUs", String(r.environment.hardwareConcurrency)],
     ["Device memory", r.environment.deviceMemory ? `${r.environment.deviceMemory} GB (browser-rounded)` : "not reported"],
     ["Cross-origin isolated", r.environment.crossOriginIsolated ? "yes" : "no"],
+    ["Engine threads", r.wasm.threads > 1 ? `${r.wasm.threads} (multithreaded engine; pool started in ${ms(r.wasm.poolMs ?? 0)} ms)` : "1 (single-threaded engine)"],
     ["WebAssembly", `${(r.wasm.bytes / 1048576).toFixed(2)} MiB; fetch ${ms(r.wasm.fetchMs)} ms, compile ${ms(r.wasm.compileMs)} ms, instantiate ${ms(r.wasm.instantiateMs)} ms`],
     ["WebGPU", r.gpu ? `${r.gpu.adapter.adapter || "unknown"} (${r.gpu.adapter.backend}, ${r.gpu.adapter.deviceType})${software ? " — software adapter" : ""}` : (r.gpuError ?? "not measured")],
   ];
@@ -130,6 +131,7 @@ form.addEventListener("submit", (e) => {
     iterations: clamp(Number(data.get("iterations")), 3, 50),
     warmup: clamp(Number(data.get("warmup")), 0, 10),
     gpu: data.get("gpu") === "on",
+    threads: clamp(Number(data.get("threads")), 0, 64),
   }).catch(() => undefined);
 });
 

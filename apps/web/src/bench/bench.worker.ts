@@ -4,8 +4,10 @@
 // GPU timings (uploads, read-back and the CPU write-back of results).
 // See docs/performance/benchmark-methodology.md.
 
-import init, { Engine, requestGpu } from "@rasterveil/wasm-bridge/pkg";
+import * as singleThreaded from "@rasterveil/wasm-bridge/pkg";
+import type { Engine } from "@rasterveil/wasm-bridge/pkg";
 import wasmUrl from "@rasterveil/wasm-bridge/pkg/wasm?url";
+import wasmMtUrl from "@rasterveil/wasm-bridge/pkg-mt/wasm?url";
 import type { BenchOptions, BenchResult, BenchRow, Stat, WorkerMessage } from "./types";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -219,16 +221,28 @@ async function sample(op: Op, f: Fixture, run: () => void | Promise<void>, opts:
 
 async function run(opts: BenchOptions): Promise<BenchResult> {
   const progress = (text: string) => post({ type: "progress", text });
-  progress("Loading the engine…");
+  // Same choice as the editor (src/engine/worker.ts), without its fallback:
+  // a benchmark must not silently measure another build.
+  const threads = opts.threads > 0 ? opts.threads : Math.min(Math.max(navigator.hardwareConcurrency - 1, 1), 8);
+  const multi = threads > 1;
+  if (multi && !self.crossOriginIsolated) throw new Error("The multithreaded engine needs a cross-origin isolated page.");
+  progress(`Loading the ${multi ? "multithreaded" : "single-threaded"} engine…`);
+  const pkg = multi ? await import("@rasterveil/wasm-bridge/pkg-mt") : singleThreaded;
   const t0 = performance.now();
-  const res = await fetch(wasmUrl);
+  const res = await fetch(multi ? wasmMtUrl : wasmUrl);
   const bytes = await res.arrayBuffer();
   const t1 = performance.now();
   const module = await WebAssembly.compile(bytes);
   const t2 = performance.now();
-  await init({ module_or_path: module });
-  const engine = new Engine();
+  await pkg.default({ module_or_path: module });
+  const engine: Engine = new pkg.Engine();
   const t3 = performance.now();
+  let poolMs: number | null = null;
+  if (multi) {
+    progress(`Starting ${threads} worker threads…`);
+    await (pkg as typeof import("@rasterveil/wasm-bridge/pkg-mt")).initThreadPool(threads);
+    poolMs = performance.now() - t3;
+  }
 
   const result: BenchResult = {
     startedAt: new Date().toISOString(),
@@ -239,7 +253,15 @@ async function run(opts: BenchOptions): Promise<BenchResult> {
       deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
       crossOriginIsolated: self.crossOriginIsolated,
     },
-    wasm: { bytes: bytes.byteLength, fetchMs: t1 - t0, compileMs: t2 - t1, instantiateMs: t3 - t2, engine: Engine.version() },
+    wasm: {
+      bytes: bytes.byteLength,
+      fetchMs: t1 - t0,
+      compileMs: t2 - t1,
+      instantiateMs: t3 - t2,
+      engine: pkg.Engine.version(),
+      threads: pkg.Engine.threads(),
+      poolMs,
+    },
     gpu: null,
     gpuError: null,
     rows: [],
@@ -261,7 +283,7 @@ async function run(opts: BenchOptions): Promise<BenchResult> {
     progress("Requesting a WebGPU device…");
     try {
       if (!("gpu" in navigator) || !navigator.gpu) throw new Error("This browser does not provide WebGPU.");
-      const handle = await requestGpu();
+      const handle = await pkg.requestGpu();
       const canvas = new OffscreenCanvas(vw, vh);
       engine.attachGpu(handle, canvas, 384 * 1024 * 1024);
       handle.free();

@@ -75,6 +75,11 @@ impl Default for Engine {
     }
 }
 
+/// Starts `n` worker threads (multithreaded build only); resolves when
+/// they are ready.
+#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+pub use wasm_bindgen_rayon::init_thread_pool;
+
 #[wasm_bindgen]
 impl Engine {
     #[wasm_bindgen(constructor)]
@@ -89,6 +94,11 @@ impl Engine {
 
     pub fn version() -> String {
         env!("CARGO_PKG_VERSION").to_string()
+    }
+
+    /// Threads parallel work runs on (1 in the single-threaded build).
+    pub fn threads() -> usize {
+        engine_core::par::threads()
     }
 
     /// Sets the global memory budget in bytes (0 = unlimited).

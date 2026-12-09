@@ -7,6 +7,12 @@ export interface BenchOptions {
   warmup: number;
   /** Also measure the WebGPU paths when the browser provides an adapter. */
   gpu: boolean;
+  /**
+   * Engine threads: 1 runs the single-threaded engine, more the
+   * multithreaded one with a pool of that many workers (it needs a
+   * cross-origin isolated page); 0 picks like the editor.
+   */
+  threads: number;
 }
 
 /** Milliseconds. */
@@ -36,7 +42,17 @@ export interface BenchResult {
     deviceMemory: number | null;
     crossOriginIsolated: boolean;
   };
-  wasm: { bytes: number; fetchMs: number; compileMs: number; instantiateMs: number; engine: string };
+  wasm: {
+    bytes: number;
+    fetchMs: number;
+    compileMs: number;
+    instantiateMs: number;
+    engine: string;
+    /** Threads the CPU column ran on (1: the single-threaded engine). */
+    threads: number;
+    /** Starting the worker pool (multithreaded engine only). */
+    poolMs: number | null;
+  };
   gpu: GpuStatus | null;
   gpuError: string | null;
   rows: BenchRow[];

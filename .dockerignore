@@ -8,6 +8,7 @@
 **/test-results
 **/*.tsbuildinfo
 packages/wasm-bridge/pkg
+packages/wasm-bridge/pkg-mt
 apps/web/src/engine/pkg
 .git
 .github

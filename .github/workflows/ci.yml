@@ -76,6 +76,8 @@ jobs:
         with:
           tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+      # The multithreaded engine rebuilds std with atomics: pinned nightly + rust-src.
+      - run: rustup toolchain install "$(cat scripts/wasm-threads-toolchain)" --profile minimal --component rust-src --target wasm32-unknown-unknown
       - run: scripts/build-wasm.sh release
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

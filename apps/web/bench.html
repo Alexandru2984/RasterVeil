@@ -22,6 +22,7 @@
         </select></label>
         <label>Iterations <input name="iterations" type="number" min="3" max="50" value="10" /></label>
         <label>Warm-up <input name="warmup" type="number" min="0" max="10" value="2" /></label>
+        <label>Threads <input name="threads" type="number" min="0" max="64" value="0" title="0: as the editor; 1: single-threaded engine" /></label>
         <label><input name="gpu" type="checkbox" checked /> Include WebGPU</label>
         <button type="submit">Run</button>
         <button type="button" id="download" disabled>Download JSON</button>

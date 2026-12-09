@@ -38,6 +38,7 @@ Notable components:
 | FFT | rustfft | MIT / Apache-2.0 |
 | Compression | lz4_flex | MIT |
 | WebAssembly bindings | wasm-bindgen, js-sys, web-sys, wasm-bindgen-futures | MIT / Apache-2.0 |
+| Parallelism (worker threads in the browser) | rayon, rayon-core, crossbeam, wasm-bindgen-rayon | MIT / Apache-2.0 / Apache-2.0 |
 | GPU (WebGPU, Vulkan for tests) | wgpu, wgpu-core, wgpu-hal, wgpu-types, naga, ash, gpu-allocator, bytemuck | MIT / Apache-2.0 |
 | HTTP server | axum, hyper, tokio, tower, tower-http | MIT |
 | Sessions and auth | tower-sessions, axum-login, argon2, totp-rs, aes-gcm, sha2, hmac | MIT / Apache-2.0 |

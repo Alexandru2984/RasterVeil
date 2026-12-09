@@ -139,6 +139,7 @@ function RendererInfo() {
 
 export function AboutDialog() {
   const version = useDocs((s) => s.version);
+  const threads = useDocs((s) => s.threads);
   return (
     <Dialog open onClose={close} title="About RasterVeil" footer={<Button onClick={close}>Close</Button>}>
       <div className="grid gap-3 text-xs">
@@ -151,7 +152,13 @@ export function AboutDialog() {
           <dt className="text-muted">Rendering</dt>
           <RendererInfo />
           <dt className="text-muted">Threads</dt>
-          <dd>{typeof crossOriginIsolated !== "undefined" && crossOriginIsolated ? "cross-origin isolated" : "single worker"}</dd>
+          <dd data-testid="engine-threads">
+            {!threads
+              ? "not loaded"
+              : threads.count > 1
+                ? `${threads.count} worker threads (multithreaded WebAssembly)`
+                : `1 (single-threaded WebAssembly${threads.note ? `: ${threads.note}` : ""})`}
+          </dd>
           <dt className="text-muted">Telemetry</dt>
           <dd>None. No analytics or tracking scripts are loaded.</dd>
         </dl>
