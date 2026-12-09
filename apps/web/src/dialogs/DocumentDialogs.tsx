@@ -1,7 +1,7 @@
 import type { Anchor, BitDepth, ColorSpace, ImageFormat, Resample } from "@rasterveil/wasm-bridge";
 import { Download, FolderOpen, Pencil, Trash } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toCss } from "../lib/color";
+import { COLOR_SPACES, colorSpaceLabel, toCss } from "../lib/color";
 import { baseName, formatBytes, formatDate } from "../lib/format";
 import { closeDocument, exportImage, newDocument, openFromLibrary, run, saveProject } from "../state/actions";
 import { activeDoc, useDocs } from "../state/docs";
@@ -267,21 +267,18 @@ export function CanvasSizeDialog() {
   );
 }
 
-const COLOR_SPACES: readonly (readonly [ColorSpace, string])[] = [
-  ["srgb", "sRGB IEC61966-2.1"],
-  ["display-p3", "Display P3"],
-  ["adobe-rgb", "Adobe RGB (1998)"],
-  ["rec2020", "Rec. ITU-R BT.2020"],
-  ["linear-srgb", "Linear sRGB"],
-];
 
 export function ColorSpaceDialog() {
   const d = activeDoc();
-  const [space, setSpace] = useState<ColorSpace>(d?.info.colorSpace ?? "srgb");
+  // A kept profile is applied by converting into the space proposed for it.
+  const proposed = d?.info.iccProfile?.applied === false ? d.info.iccProfile.suggested : null;
+  const [space, setSpace] = useState<ColorSpace>(proposed ?? d?.info.colorSpace ?? "srgb");
   const [mode, setMode] = useState<"convert" | "assign">("convert");
   if (!d) return null;
-  const current = COLOR_SPACES.find(([v]) => v === d.info.colorSpace)?.[1] ?? d.info.colorSpace;
-  const unchanged = space === d.info.colorSpace && !d.info.hasIccProfile;
+  const profile = d.info.iccProfile;
+  // A kept profile is applied by converting, even into the same space.
+  const kept = profile !== null && !profile.applied && profile.kind !== null;
+  const unchanged = space === d.info.colorSpace && (mode === "convert" ? !kept : !d.info.hasIccProfile);
   return (
     <Dialog
       open
@@ -305,9 +302,14 @@ export function ColorSpaceDialog() {
     >
       <div className="grid gap-3">
         <p className="text-xs text-muted">
-          Current: {current}
-          {d.info.hasIccProfile && " (with an embedded profile that is preserved but not applied)"}
+          Current: {colorSpaceLabel(d.info.colorSpace)}
+          {profile && (profile.applied ? ` (profile “${profile.description}”)` : ` (embedded profile “${profile.description}” not applied)`)}
         </p>
+        {kept && mode === "convert" && (
+          <p className="text-[11px] text-muted">
+            Converting applies the embedded profile.{proposed && ` ${colorSpaceLabel(proposed)} is the smallest working space that holds its colors.`}
+          </p>
+        )}
         <Field label="Working space">
           <Select ariaLabel="Working space" value={space} onChange={setSpace} options={COLOR_SPACES} />
         </Field>
@@ -322,9 +324,9 @@ export function ColorSpaceDialog() {
         />
         <p className="text-[11px] text-muted">
           {mode === "convert"
-            ? "Recomputes every layer's pixels and colors so they keep their appearance in the new space (relative colorimetric; colors outside the new gamut are clipped). Adjustment settings and layer style colors are kept as they are."
-            : "Keeps the pixel values and only changes the document's label (used by later conversions and saved in projects)."}{" "}
-          An embedded profile is removed. The editor displays pixel values without color management, and exports do not embed a profile for the working space.
+            ? `Recomputes every layer's pixels and colors so they keep their appearance in the new space${kept ? ", converting from the embedded profile" : ""} (relative colorimetric; colors outside the new gamut are clipped). Adjustment settings and layer style colors are kept as they are.`
+            : "Keeps the pixel values and only changes the document's working space (used for display, conversions and exported profiles)."}{" "}
+          An embedded profile is removed. The canvas is shown in sRGB: other working spaces are converted for display, and colors outside sRGB are clipped on screen only.
         </p>
       </div>
     </Dialog>
@@ -389,12 +391,18 @@ export function ExportDialog() {
   const [selectionOnly, setSelectionOnly] = useState(false);
   const [flatten, setFlatten] = useState(false);
   const [icc, setIcc] = useState(true);
+  const [toSrgb, setToSrgb] = useState(false);
   const [name, setName] = useState(baseName(d?.info.name ?? "image"));
   const [busy, setBusy] = useState(false);
   if (!d) return null;
   const f = FORMATS.find((x) => x.value === format) ?? FORMATS[0];
   if (!f) return null;
   const layered = f.layered === true;
+  const profile = d.info.iccProfile;
+  const kept = profile !== null && !profile.applied && profile.kind !== null;
+  // Formats whose files carry an ICC profile (PSD always embeds one).
+  const carriesIcc = ["png", "jpeg", "webp", "tiff"].includes(format);
+  const srgbChoice = d.info.colorSpace !== "srgb" || kept;
   const effDepth = f.depths.includes(depth) ? depth : (f.depths[0] ?? d.info.depth);
   const region = !layered && selectionOnly && d.info.selection.bounds ? d.info.selection.bounds : null;
   const effScale = layered ? 100 : scale;
@@ -411,9 +419,12 @@ export function ExportDialog() {
         background: { ...bg, a: 1 },
         flatten_alpha: !layered && (!f.alpha || flatten),
         compression: 6,
-        embed_icc: icc,
+        // For formats without profiles, asking for one makes the engine warn
+        // that readers will take the (non-sRGB) pixels as sRGB.
+        embed_icc: carriesIcc ? icc : srgbChoice && !toSrgb,
         region,
         scale: layered ? null : effScale / 100,
+        convert_to_srgb: !layered && srgbChoice && toSrgb,
       },
       `${baseName(name)}.${f.ext}`,
     );
@@ -470,7 +481,12 @@ export function ExportDialog() {
           </Field>
           <Check label="Selection area only" checked={selectionOnly} disabled={!d.info.selection.active} onChange={setSelectionOnly} />
           {f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
-          <Check label="Embed color profile (when the document has one)" checked={icc} onChange={setIcc} />
+          {srgbChoice && <Check label={`Convert to sRGB (from ${kept && profile ? `“${profile.description}”` : colorSpaceLabel(d.info.colorSpace)})`} checked={toSrgb} onChange={setToSrgb} />}
+          {carriesIcc ? (
+            <Check label="Embed color profile" checked={icc} onChange={setIcc} />
+          ) : (
+            <p className="text-[11px] text-muted">{f.label} files cannot carry a color profile: readers take the pixels as sRGB{srgbChoice && !toSrgb ? ", so convert to sRGB to keep the colors" : ""}.</p>
+          )}
           </>
         )}
         <p className="text-[11px] text-muted">

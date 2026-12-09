@@ -58,6 +58,14 @@ impl Format {
         }
     }
 
+    /// Whether exported files of this format can embed an ICC profile.
+    pub fn carries_icc(self) -> bool {
+        matches!(
+            self,
+            Format::Png | Format::Jpeg | Format::Webp | Format::Tiff
+        )
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             Format::Png => "png",
@@ -285,11 +293,15 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
         return Err(EngineError::Decode(format!("image is too large ({w}×{h})")));
     }
     let mut warnings = Vec::new();
-    let icc_profile = decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .filter(|p| p.len() <= 4 * 1024 * 1024);
+    let icc_profile = match format {
+        // The generic reader drops TIFF profiles (image 0.25.10); the TIFF
+        // decoder itself reads them.
+        Format::Tiff => image::codecs::tiff::TiffDecoder::new(Cursor::new(bytes))
+            .ok()
+            .and_then(|mut d| d.icc_profile().ok().flatten()),
+        _ => decoder.icc_profile().ok().flatten(),
+    }
+    .filter(|p| p.len() <= 4 * 1024 * 1024);
     let exif = decoder
         .exif_metadata()
         .ok()
@@ -449,6 +461,19 @@ pub fn encode(
     } else {
         None
     };
+    if icc.is_some() && !opts.format.carries_icc() {
+        warnings.push(format!(
+            "{} files cannot carry a color profile; readers will take the pixels as sRGB.",
+            opts.format.extension().to_uppercase()
+        ));
+    }
+    // Encoders that refuse a profile (too large for the format) report it.
+    let embed = |enc: &mut dyn FnMut(Vec<u8>) -> Result<(), image::error::UnsupportedError>,
+                 warnings: &mut Vec<String>| {
+        if let Some(Err(e)) = icc.clone().map(enc) {
+            warnings.push(format!("The color profile could not be embedded: {e}."));
+        }
+    };
     let reduce_warning = |from: BitDepth, to: &str, w: &mut Vec<String>| {
         if from != BitDepth::U8 {
             w.push(format!(
@@ -469,9 +494,7 @@ pub fn encode(
                 compression,
                 image::codecs::png::FilterType::Adaptive,
             );
-            if let Some(p) = icc.clone() {
-                let _ = enc.set_icc_profile(p);
-            }
+            embed(&mut |p| enc.set_icc_profile(p), &mut warnings);
             let want16 = match opts.depth {
                 Some(BitDepth::U8) => false,
                 Some(_) => true,
@@ -500,15 +523,14 @@ pub fn encode(
                 .flat_map(|p| [p[0], p[1], p[2]])
                 .collect();
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
-            if let Some(p) = icc.clone() {
-                let _ = enc.set_icc_profile(p);
-            }
+            embed(&mut |p| enc.set_icc_profile(p), &mut warnings);
             enc.write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
                 .map_err(encode_err)?;
         }
         Format::Webp => {
             reduce_warning(src_depth, "8 bits per channel", &mut warnings);
-            let enc = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+            let mut enc = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+            embed(&mut |p| enc.set_icc_profile(p), &mut warnings);
             enc.write_image(&to_u8(), width, height, image::ExtendedColorType::Rgba8)
                 .map_err(encode_err)?;
         }
@@ -528,7 +550,8 @@ pub fn encode(
         }
         Format::Tiff => {
             let mut cursor = Cursor::new(&mut out);
-            let enc = image::codecs::tiff::TiffEncoder::new(&mut cursor);
+            let mut enc = image::codecs::tiff::TiffEncoder::new(&mut cursor);
+            embed(&mut |p| enc.set_icc_profile(p), &mut warnings);
             match opts.depth.unwrap_or(src_depth) {
                 BitDepth::U8 => {
                     reduce_warning(src_depth, "8 bits per channel", &mut warnings);

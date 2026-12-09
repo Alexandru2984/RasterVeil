@@ -336,16 +336,16 @@ const handlers: Handlers = {
     const doc = need().createDocument(name, width, height, depth, JSON.stringify(background));
     return { doc, info: info(doc), warnings: [] };
   },
-  "open-image"({ bytes, name }) {
-    const r = JSON.parse(need().openImage(new Uint8Array(bytes), name)) as { doc: number; warnings: string[] };
+  "open-image"({ bytes, name, profiles }) {
+    const r = JSON.parse(need().openImage(new Uint8Array(bytes), name, profiles)) as { doc: number; warnings: string[] };
     return { doc: r.doc, info: info(r.doc), warnings: r.warnings };
   },
   "open-project"({ bytes }) {
     const r = JSON.parse(need().openProject(new Uint8Array(bytes))) as { doc: number; warnings: string[] };
     return { doc: r.doc, info: info(r.doc), warnings: r.warnings };
   },
-  "import-layer"({ doc, bytes, name, smart }) {
-    const r = JSON.parse(need().importLayer(doc, new Uint8Array(bytes), name, smart)) as { layer: number; warnings: string[] };
+  "import-layer"({ doc, bytes, name, smart, profiles }) {
+    const r = JSON.parse(need().importLayer(doc, new Uint8Array(bytes), name, smart, profiles)) as { layer: number; warnings: string[] };
     if (doc === viewDoc) scheduleRender();
     return { layer: r.layer, warnings: r.warnings, info: info(doc) };
   },

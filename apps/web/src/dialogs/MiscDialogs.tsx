@@ -4,7 +4,7 @@ import { formatBytes } from "../lib/format";
 import { ACTIONS, shortcutLabel, TOOL_KEYS, type Action } from "../menus/actions";
 import { useDocs } from "../state/docs";
 import { DEFAULT_PREFS, rendererOverride, usePrefs, type CheckerTone } from "../state/prefs";
-import type { RendererPreference } from "@rasterveil/wasm-bridge";
+import type { ProfilePolicy, RendererPreference } from "@rasterveil/wasm-bridge";
 import type { ToolId } from "../state/tools";
 import { useUi } from "../state/ui";
 import { toolLabel } from "../tools";
@@ -264,6 +264,23 @@ export function PreferencesDialog() {
           <p className="text-[11px] text-muted">
             The WebGPU renderer composites and displays the canvas on the graphics card, and also runs blurs, sharpening, edge detection, the histogram and the navigator thumbnail there. Layer styles, other filters and exports use the CPU reference engine. Software WebGPU adapters are not used, because the CPU renderer is faster than them.
             {rendererOverride() && ` The page address currently forces “${rendererOverride()}”.`}
+          </p>
+        </section>
+        <section className="grid gap-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">Color</h3>
+          <Field label="Embedded profiles">
+            <Segmented<ProfilePolicy>
+              ariaLabel="Embedded color profiles"
+              value={p.colorProfiles}
+              onChange={(colorProfiles) => p.setPrefs({ colorProfiles })}
+              options={[
+                { value: "convert", label: "Convert" },
+                { value: "keep", label: "Keep unmanaged" },
+              ]}
+            />
+          </Field>
+          <p className="text-[11px] text-muted">
+            Applies to images opened or placed from now on whose profile is not one of the built-in working spaces (sRGB, Display P3, Adobe RGB, Rec. 2020, linear sRGB). Convert maps their colors into the smallest of those spaces that holds them, so they look as intended. Keep uses the pixel values unchanged, as if they were in the working space; an opened document keeps the profile, which Image ▸ Color Space can apply later. Profiles that reproduce a built-in space are always used as is.
           </p>
         </section>
         <section className="grid gap-2">

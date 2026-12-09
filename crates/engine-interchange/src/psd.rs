@@ -297,7 +297,6 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             icc,
         },
         nodes,
-        &mut ctx.warnings,
     )?;
     Ok(Imported {
         document,
@@ -1222,8 +1221,12 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         resolution.extend_from_slice(&1u16.to_be_bytes());
     }
     resource(1005, &resolution);
+    // The document's own profile, or one generated for its working space:
+    // without one, readers would assume their own working space.
     if let Some(icc) = &doc.metadata.icc_profile {
         resource(1039, icc);
+    } else if let Ok(icc) = engine_color::icc::profile_bytes(doc.color_space) {
+        resource(1039, &icc);
     }
     out.extend_from_slice(&(res.len() as u32).to_be_bytes());
     out.extend_from_slice(&res);

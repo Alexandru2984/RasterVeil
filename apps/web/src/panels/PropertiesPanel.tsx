@@ -7,7 +7,7 @@ import { useUi } from "../state/ui";
 import { AdjustmentEditor } from "../dialogs/editors";
 import { ColorPicker } from "../ui/ColorPicker";
 import { Button, Check, NumberInput, Section, Segmented, Select, Slider } from "../ui/controls";
-import { toCss } from "../lib/color";
+import { colorSpaceLabel, toCss } from "../lib/color";
 
 /**
  * Live editing: intermediate changes go through a preview session and the
@@ -238,11 +238,18 @@ function DocumentProps({ d }: { d: DocEntry }) {
       </dd>
       <dt>Bit depth</dt>
       <dd className="text-right text-fg">{i.depth === "u8" ? "8 bits/channel" : i.depth === "u16" ? "16 bits/channel" : "32 bits/channel (float)"}</dd>
-      <dt>Color</dt>
-      <dd className="text-right text-fg">
-        {i.colorSpace}
-        {i.hasIccProfile && " (embedded profile kept)"}
-      </dd>
+      <dt>Color space</dt>
+      <dd className="text-right text-fg">{colorSpaceLabel(i.colorSpace)}</dd>
+      {i.iccProfile && (
+        <>
+          <dt>Profile</dt>
+          <dd className="text-right text-fg" title={i.iccProfile.error ?? (i.iccProfile.version ? `ICC v${i.iccProfile.version}` : undefined)}>
+            {i.iccProfile.description}
+            {!i.iccProfile.applied && (i.iccProfile.kind ? " (not applied)" : " (unreadable)")}
+          </dd>
+          {!i.iccProfile.applied && i.iccProfile.kind && <dd className="col-span-2">The pixels are used as if they were in the working space; Image ▸ Color Space applies the profile.</dd>}
+        </>
+      )}
       {i.sourceFormat && (
         <>
           <dt>Opened from</dt>

@@ -320,6 +320,8 @@ export interface DocInfo {
   dpi: number;
   colorSpace: ColorSpace;
   hasIccProfile: boolean;
+  /** The embedded color profile, when the document has one. */
+  iccProfile: IccProfileInfo | null;
   sourceFormat: string | null;
   modified: boolean;
   root: LayerId[];
@@ -368,6 +370,23 @@ export interface FaceInfo {
 
 export type ColorSpace = "srgb" | "display-p3" | "adobe-rgb" | "rec2020" | "linear-srgb";
 
+/** What opening or placing an image does with an embedded profile that is not a built-in working space. */
+export type ProfilePolicy = "convert" | "keep";
+
+export interface IccProfileInfo {
+  description: string;
+  /** `null` when the profile cannot be read. */
+  kind: "rgb" | "gray" | "cmyk" | "lab" | "other" | null;
+  version: string | null;
+  /** The built-in space the profile reproduces, if any. */
+  matches: ColorSpace | null;
+  /** False for a profile kept without being applied: the pixels are then shown and edited as if they were in the working space. */
+  applied: boolean;
+  /** The smallest built-in space that holds the profile's gamut. */
+  suggested: ColorSpace | null;
+  error?: string;
+}
+
 export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "unknown";
 
 export interface EncodeOptions {
@@ -384,6 +403,8 @@ export interface ExportOptions extends EncodeOptions {
   region?: IRect | null;
   layers?: LayerId[] | null;
   scale?: number | null;
+  /** Convert the pixels to sRGB (from the working space, or from a kept profile) and embed sRGB's profile. */
+  convert_to_srgb?: boolean;
 }
 
 export interface CommandResult<T = unknown> {

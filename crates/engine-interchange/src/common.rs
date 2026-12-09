@@ -137,11 +137,7 @@ pub(crate) struct Canvas<'a> {
     pub icc: Option<Vec<u8>>,
 }
 
-pub(crate) fn build_document(
-    canvas: Canvas<'_>,
-    nodes: Vec<Node>,
-    warnings: &mut Warnings,
-) -> EngineResult<Document> {
+pub(crate) fn build_document(canvas: Canvas<'_>, nodes: Vec<Node>) -> EngineResult<Document> {
     let Canvas {
         name,
         width,
@@ -151,9 +147,6 @@ pub(crate) fn build_document(
         icc,
     } = canvas;
     let mut doc = Document::new(name, width, height, depth)?;
-    if icc.is_some() {
-        warnings.note("The document has an embedded color profile; it is preserved but not applied (pixels are shown as sRGB).");
-    }
     doc.metadata.icc_profile = icc.map(Arc::new);
     doc.transact("Open", |d| {
         if let Some(dpi) = dpi.filter(|v| v.is_finite() && (1.0..=100_000.0).contains(v)) {

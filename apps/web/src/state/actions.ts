@@ -111,7 +111,7 @@ export async function openFiles(files: Iterable<File>): Promise<void> {
         addDoc(r.doc, r.info);
         notifyWarnings(r.warnings);
       } else {
-        const r = await engine().call("open-image", { bytes, name: file.name }, [bytes]);
+        const r = await engine().call("open-image", { bytes, name: file.name, profiles: usePrefs.getState().colorProfiles }, [bytes]);
         addDoc(r.doc, r.info);
         notifyWarnings([...warnings, ...r.warnings]);
       }
@@ -131,7 +131,7 @@ export async function placeFile(file: File, smart: boolean): Promise<void> {
   try {
     const { bytes, warnings, project } = await readForEngine(file);
     if (project) throw new Error("Projects cannot be placed as layers; open them instead.");
-    const r = await engine().call("import-layer", { doc, bytes, name: baseName(file.name), smart }, [bytes]);
+    const r = await engine().call("import-layer", { doc, bytes, name: baseName(file.name), smart, profiles: usePrefs.getState().colorProfiles }, [bytes]);
     useDocs.getState().setInfo(doc, r.info);
     notifyWarnings([...warnings, ...r.warnings]);
   } catch (e) {

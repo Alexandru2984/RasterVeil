@@ -1,6 +1,19 @@
 // Color conversions for the UI. Colors are straight-alpha sRGB in 0–1.
 
-import type { Rgba } from "@rasterveil/wasm-bridge";
+import type { ColorSpace, Rgba } from "@rasterveil/wasm-bridge";
+
+/** The built-in working spaces and their names. */
+export const COLOR_SPACES: readonly (readonly [ColorSpace, string])[] = [
+  ["srgb", "sRGB IEC61966-2.1"],
+  ["display-p3", "Display P3"],
+  ["adobe-rgb", "Adobe RGB (1998)"],
+  ["rec2020", "Rec. ITU-R BT.2020"],
+  ["linear-srgb", "Linear sRGB"],
+];
+
+export function colorSpaceLabel(space: ColorSpace): string {
+  return COLOR_SPACES.find(([v]) => v === space)?.[1] ?? space;
+}
 
 export const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 1 };
 export const WHITE: Rgba = { r: 1, g: 1, b: 1, a: 1 };

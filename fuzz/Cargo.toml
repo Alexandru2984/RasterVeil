@@ -15,6 +15,7 @@ engine-project = { path = "../crates/engine-project" }
 engine-filters = { path = "../crates/engine-filters" }
 engine-text = { path = "../crates/engine-text" }
 engine-interchange = { path = "../crates/engine-interchange" }
+engine-color = { path = "../crates/engine-color" }
 
 [[bin]]
 name = "decode_image"
@@ -64,6 +65,13 @@ bench = false
 [[bin]]
 name = "ora_load"
 path = "fuzz_targets/ora_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icc_profile"
+path = "fuzz_targets/icc_profile.rs"
 test = false
 doc = false
 bench = false

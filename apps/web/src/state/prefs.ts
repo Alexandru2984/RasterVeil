@@ -1,4 +1,4 @@
-import type { RendererPreference } from "@rasterveil/wasm-bridge";
+import type { ProfilePolicy, RendererPreference } from "@rasterveil/wasm-bridge";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -16,6 +16,8 @@ export interface Prefs {
   warnOnUnload: boolean;
   /** Viewport renderer: WebGPU when available, or always the CPU. */
   renderer: RendererPreference;
+  /** Opened or placed images with a profile that is not a built-in working space: convert their pixels, or keep them unmanaged. */
+  colorProfiles: ProfilePolicy;
 }
 
 interface PrefsState extends Prefs {
@@ -30,6 +32,7 @@ export const DEFAULT_PREFS: Prefs = {
   checkerTone: "light",
   warnOnUnload: true,
   renderer: "auto",
+  colorProfiles: "convert",
 };
 
 /**

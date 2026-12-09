@@ -3,6 +3,7 @@
 //! in `lib.rs` is a thin wrapper around this type, so everything here is
 //! testable natively.
 
+use crate::color::{self, ProfilePolicy};
 use crate::commands::{Command, FillSourceSpec};
 use crate::info;
 use engine_core::error::{EngineError, EngineResult};
@@ -52,6 +53,8 @@ pub struct DocState {
     pub derived_warnings: Vec<(LayerId, String)>,
     /// Invalidation not yet applied to the GPU composite cache.
     pub gpu_dirty: DirtyRegion,
+    /// The embedded profile's description for document info.
+    profile_info: color::ProfileInfoCache,
 }
 
 impl DocState {
@@ -129,6 +132,7 @@ impl EngineHost {
                 session: None,
                 derived_warnings: Vec::new(),
                 gpu_dirty: DirtyRegion::default(),
+                profile_info: color::ProfileInfoCache::default(),
             },
         );
         id
@@ -191,14 +195,24 @@ impl EngineHost {
         Ok(self.insert_doc(doc))
     }
 
-    /// Opens a raster image as a new document.
-    pub fn open_image(&mut self, bytes: &[u8], name: &str) -> EngineResult<(u32, Vec<String>)> {
+    /// Opens a raster image as a new document. An embedded color profile
+    /// is applied according to `profiles` (see [`color::manage_opened`]).
+    pub fn open_image(
+        &mut self,
+        bytes: &[u8],
+        name: &str,
+        profiles: ProfilePolicy,
+    ) -> EngineResult<(u32, Vec<String>)> {
         if let Some(imported) = read_layered(bytes, name)? {
             let mut doc = imported.document;
+            let mut warnings = imported.warnings;
             doc.metadata.source_format = Some(engine_codecs::sniff(bytes).extension().to_string());
+            color::manage_opened(&mut doc, profiles, &mut warnings)?;
+            doc.clear_history();
+            doc.mark_saved();
             let id = self.insert_doc(doc);
             self.refresh(id);
-            return Ok((id, imported.warnings));
+            return Ok((id, warnings));
         }
         let img = engine_codecs::decode(bytes, &engine_codecs::DecodeLimits::default())?;
         let depth = img.pixels.depth();
@@ -226,23 +240,24 @@ impl EngineHost {
             d.active_layer = Some(id);
             Ok(())
         })?;
+        let mut warnings = img.warnings.clone();
+        color::manage_opened(&mut doc, profiles, &mut warnings)?;
         doc.clear_history();
         doc.mark_saved();
-        let mut warnings = img.warnings.clone();
-        if img.icc_profile.is_some() {
-            warnings.push("The image has an embedded color profile; it is preserved but not applied (pixels are shown as sRGB).".into());
-        }
         Ok((self.insert_doc(doc), warnings))
     }
 
     /// Imports a raster image into an existing document as a new layer
-    /// (or a smart object when `smart` is set).
+    /// (or a smart object when `smart` is set). Its pixels are converted
+    /// into the document's working space: from the embedded profile
+    /// (subject to `profiles`), or from sRGB when there is none.
     pub fn import_layer(
         &mut self,
         doc_id: u32,
         bytes: &[u8],
         name: &str,
         smart: bool,
+        profiles: ProfilePolicy,
     ) -> EngineResult<(LayerId, Vec<String>)> {
         let img = match read_layered(bytes, name)? {
             Some(imported) => flatten_imported(imported, engine_codecs::sniff(bytes))?,
@@ -258,8 +273,18 @@ impl EngineHost {
         if img.pixels.depth() != st.doc.depth() {
             warnings.push("The image bit depth was converted to the document's bit depth.".into());
         }
+        let conv = color::into_space(
+            img.icc_profile.as_deref(),
+            profiles,
+            || decoded_is_neutral(&img),
+            st.doc.color_space,
+            &mut warnings,
+        )?;
         let rc = decoded_to_raster(&img)?;
-        let pixels = rc.pixels.converted(st.doc.depth());
+        let mut pixels = rc.pixels.converted(st.doc.depth());
+        if let Some(conv) = conv {
+            engine_document::document::convert_grid(&mut pixels, conv.as_ref())?;
+        }
         let id = if smart {
             engine_tools::vector::place_smart_object(
                 &mut st.doc,
@@ -630,6 +655,7 @@ impl EngineHost {
             None => "none",
         };
         let mut v = info::document_info(&st.doc);
+        v["iccProfile"] = st.profile_info.info(&st.doc);
         v["session"] = json!(session);
         v["id"] = json!(doc_id);
         v["memory"] = serde_json::to_value(MemoryTracker::stats()).unwrap_or(Value::Null);
@@ -776,6 +802,12 @@ impl EngineHost {
             )?;
         }
         buf.unpremultiply();
+        if opts.convert_to_srgb
+            && let Some(conv) = color::document_converter(&st.doc, engine_color::ColorSpace::Srgb)?
+        {
+            conv.convert_straight(&mut buf.data)
+                .map_err(|e| EngineError::Encode(e.to_string()))?;
+        }
         let pixels = match st.doc.depth() {
             BitDepth::U8 => engine_codecs::Pixels::U8(
                 buf.data
@@ -791,8 +823,12 @@ impl EngineHost {
             ),
             BitDepth::F32 => engine_codecs::Pixels::F32(buf.data.clone()),
         };
-        let icc = st.doc.metadata.icc_profile.as_deref().map(|v| v.as_slice());
-        engine_codecs::encode(w, h, &pixels, icc, &opts.encode)
+        let icc = if opts.encode.embed_icc {
+            Some(color::export_profile(&st.doc, opts.convert_to_srgb)?)
+        } else {
+            None
+        };
+        engine_codecs::encode(w, h, &pixels, icc.as_deref(), &opts.encode)
     }
 }
 
@@ -812,6 +848,10 @@ pub struct ExportOptions {
     pub layers: Option<Vec<LayerId>>,
     #[serde(default)]
     pub scale: Option<f64>,
+    /// Convert the pixels to sRGB (from the working space, or from a kept
+    /// profile); the embedded profile is then sRGB's.
+    #[serde(default)]
+    pub convert_to_srgb: bool,
 }
 
 enum Layered {
@@ -835,6 +875,15 @@ fn read_layered(bytes: &[u8], name: &str) -> EngineResult<Option<engine_intercha
         Some(Layered::Ora) => Some(engine_interchange::ora::read(bytes, name, &limits)?),
         None => None,
     })
+}
+
+/// Whether a decoded image is gray (R = G = B everywhere).
+fn decoded_is_neutral(img: &engine_codecs::DecodedImage) -> bool {
+    match &img.pixels {
+        engine_codecs::Pixels::U8(v) => v.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]),
+        engine_codecs::Pixels::U16(v) => v.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]),
+        engine_codecs::Pixels::F32(v) => v.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]),
+    }
 }
 
 /// Flattens an imported layered document into a single image (for Place).
@@ -955,18 +1004,21 @@ fn run(
             Value::Null
         }
         Command::SetColorSpace { space, convert } => {
-            if space != doc.color_space || doc.metadata.icc_profile.is_some() {
-                if doc.metadata.icc_profile.is_some() {
-                    warnings.push("The embedded color profile was removed; it no longer describes the pixels.".into());
-                }
-                if convert {
+            if convert {
+                // From the embedded profile when it is kept unapplied.
+                if let Some(conv) = color::document_converter(doc, space)? {
                     if doc.depth() == BitDepth::U8 {
                         warnings.push("Converting 8-bit pixels between color spaces rounds values; use 16 bits per channel to limit banding.".into());
                     }
-                    doc.transact("Convert Color Space", |d| d.convert_color_space(space))?;
-                } else {
-                    doc.transact("Assign Color Space", |d| d.assign_color_space(space))?;
+                    doc.transact("Convert Color Space", |d| {
+                        d.convert_with(conv.as_ref(), space)
+                    })?;
                 }
+            } else if space != doc.color_space || doc.metadata.icc_profile.is_some() {
+                if doc.metadata.icc_profile.is_some() {
+                    warnings.push("The embedded color profile was removed; it no longer describes the pixels.".into());
+                }
+                doc.transact("Assign Color Space", |d| d.assign_color_space(space))?;
             }
             Value::Null
         }

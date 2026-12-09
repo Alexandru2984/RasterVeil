@@ -8,6 +8,7 @@
 //! Errors are thrown as JavaScript `Error`s whose message is a JSON object
 //! `{"code": "...", "message": "..."}`.
 
+pub mod color;
 pub mod commands;
 #[cfg(target_arch = "wasm32")]
 pub mod gpu;
@@ -133,9 +134,16 @@ impl Engine {
             .map_err(js_err)
     }
 
+    /// `profiles`: "convert" or "keep" (embedded color profiles).
     #[wasm_bindgen(js_name = openImage)]
-    pub fn open_image(&mut self, bytes: &[u8], name: &str) -> Result<String, JsError> {
-        let (id, warnings) = self.host.open_image(bytes, name).map_err(js_err)?;
+    pub fn open_image(
+        &mut self,
+        bytes: &[u8],
+        name: &str,
+        profiles: &str,
+    ) -> Result<String, JsError> {
+        let policy = color::ProfilePolicy::parse(profiles).map_err(js_err)?;
+        let (id, warnings) = self.host.open_image(bytes, name, policy).map_err(js_err)?;
         Ok(json!({"doc": id, "warnings": warnings}).to_string())
     }
 
@@ -146,10 +154,12 @@ impl Engine {
         bytes: &[u8],
         name: &str,
         smart: bool,
+        profiles: &str,
     ) -> Result<String, JsError> {
+        let policy = color::ProfilePolicy::parse(profiles).map_err(js_err)?;
         let (id, warnings) = self
             .host
-            .import_layer(doc, bytes, name, smart)
+            .import_layer(doc, bytes, name, smart, policy)
             .map_err(js_err)?;
         Ok(json!({"layer": id, "warnings": warnings}).to_string())
     }
@@ -437,7 +447,13 @@ mod tests {
             serde_json::from_value(json!({"format": "png"})).expect("opts");
         let png = h.export(doc2, &opts).expect("export");
         assert_eq!(engine_codecs::sniff(&png.bytes), engine_codecs::Format::Png);
-        let (doc3, _) = h.open_image(&png.bytes, "exported.png").expect("reopen");
+        let (doc3, _) = h
+            .open_image(
+                &png.bytes,
+                "exported.png",
+                crate::color::ProfilePolicy::Convert,
+            )
+            .expect("reopen");
         assert_eq!(h.info(doc3).expect("info")["width"], json!(200));
         // Undo everything.
         for _ in 0..labels {

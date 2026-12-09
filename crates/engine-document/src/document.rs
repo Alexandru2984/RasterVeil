@@ -796,31 +796,50 @@ impl Document {
             return Ok(());
         }
         let conv = engine_color::spaces::Conversion::new(self.color_space, space);
-        let rgba = |c: &mut engine_core::pixel::Rgba| {
-            let o = conv.convert([c.r, c.g, c.b]);
-            (c.r, c.g, c.b) = (o[0], o[1], o[2]);
+        self.convert_with(&conv, space)
+    }
+
+    /// Converts every layer's pixels and colors with `conv`, then tags the
+    /// document with `space`: the destination of `conv`. Used for
+    /// conversions between working spaces and from an embedded ICC
+    /// profile. The embedded profile is dropped, since it no longer
+    /// describes the pixels.
+    pub fn convert_with(
+        &mut self,
+        conv: &dyn engine_color::PixelConverter,
+        space: ColorSpace,
+    ) -> EngineResult<()> {
+        self.require_tx()?;
+        let color = |c: [f32; 3]| -> EngineResult<[f32; 3]> {
+            let mut px = [c[0], c[1], c[2], 1.0];
+            conv.convert_straight(&mut px).map_err(color_err)?;
+            Ok([px[0], px[1], px[2]])
+        };
+        let rgba = |c: &mut engine_core::pixel::Rgba| -> EngineResult<()> {
+            [c.r, c.g, c.b] = color([c.r, c.g, c.b])?;
+            Ok(())
         };
         let ids: Vec<LayerId> = self.layers.keys().copied().collect();
         for id in ids {
             let l = self.layer_mut(id)?;
             match &mut l.kind {
-                LayerKind::Raster(r) => convert_grid(&mut r.pixels, &conv)?,
+                LayerKind::Raster(r) => convert_grid(&mut r.pixels, conv)?,
                 LayerKind::Text(t) => {
-                    rgba(&mut t.style.color);
+                    rgba(&mut t.style.color)?;
                     t.cache_valid = false;
                 }
                 LayerKind::Shape(s) => {
                     if let Some(f) = s.fill.as_mut() {
-                        rgba(f);
+                        rgba(f)?;
                     }
                     if let Some(st) = s.stroke.as_mut() {
-                        rgba(&mut st.color);
+                        rgba(&mut st.color)?;
                     }
                     s.cache_valid = false;
                 }
                 LayerKind::SmartObject(s) => {
                     let mut pixels = s.source.pixels.clone();
-                    convert_grid(&mut pixels, &conv)?;
+                    convert_grid(&mut pixels, conv)?;
                     s.source = std::sync::Arc::new(crate::layer::SmartSource {
                         width: s.source.width,
                         height: s.source.height,
@@ -829,10 +848,10 @@ impl Document {
                     });
                     s.cache_valid = false;
                 }
-                LayerKind::Fill(crate::layer::FillContent::Solid { color }) => rgba(color),
+                LayerKind::Fill(crate::layer::FillContent::Solid { color }) => rgba(color)?,
                 LayerKind::Fill(crate::layer::FillContent::Gradient(g)) => {
                     for stop in &mut g.gradient.color_stops {
-                        stop.color = conv.convert(stop.color);
+                        stop.color = color(stop.color)?;
                     }
                 }
                 LayerKind::Group { .. } | LayerKind::Adjustment(_) => {}
@@ -1082,25 +1101,49 @@ impl Document {
     }
 }
 
-/// Converts the colors of every stored tile, keeping alpha.
-fn convert_grid(
+fn color_err(e: engine_color::icc::IccError) -> EngineError {
+    EngineError::InvalidParameter(e.to_string())
+}
+
+/// Converts a tile grid's pixels (premultiplied) through `conv`, which
+/// works on straight alpha. Tiles are converted in parallel, a batch at a
+/// time, so the working copies stay bounded.
+pub fn convert_grid(
     grid: &mut engine_core::tile::TileGrid,
-    conv: &engine_color::spaces::Conversion,
+    conv: &dyn engine_color::PixelConverter,
 ) -> EngineResult<()> {
-    for c in grid.coords() {
-        let rect = c.rect();
-        let mut buf = engine_core::buffer::ImageBuf::new(rect)?;
-        grid.read_into(&mut buf, (0, 0));
-        for p in buf.data.chunks_exact_mut(4) {
-            let a = p[3];
-            if a > 0.0 {
-                let o = conv.convert([p[0] / a, p[1] / a, p[2] / a]);
-                p[0] = o[0] * a;
-                p[1] = o[1] * a;
-                p[2] = o[2] * a;
-            }
+    use engine_core::par::{IntoParallelIterator, ParallelIterator};
+    /// 32 tiles of 256² f32 RGBA: 32 MiB of working copies.
+    const BATCH: usize = 32;
+    for batch in grid.coords().chunks(BATCH) {
+        let grid_ref: &engine_core::tile::TileGrid = grid;
+        let done = batch
+            .to_vec()
+            .into_par_iter()
+            .map(|c| -> EngineResult<engine_core::buffer::ImageBuf> {
+                let mut buf = engine_core::buffer::ImageBuf::new(c.rect())?;
+                grid_ref.read_into(&mut buf, (0, 0));
+                for p in buf.data.chunks_exact_mut(4) {
+                    let a = p[3];
+                    if a > 0.0 {
+                        for v in &mut p[..3] {
+                            *v /= a;
+                        }
+                    }
+                }
+                conv.convert_straight(&mut buf.data).map_err(color_err)?;
+                for p in buf.data.chunks_exact_mut(4) {
+                    let a = p[3];
+                    for v in &mut p[..3] {
+                        *v *= a;
+                    }
+                }
+                Ok(buf)
+            })
+            .collect::<EngineResult<Vec<_>>>()?;
+        for buf in done {
+            grid.write_from(&buf, buf.rect, (0, 0));
         }
-        grid.write_from(&buf, rect, (0, 0));
     }
     Ok(())
 }

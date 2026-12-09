@@ -102,12 +102,12 @@ interface Fixture {
 }
 
 async function fixture(engine: Engine, w: number, h: number): Promise<Fixture> {
-  const base = JSON.parse(engine.openImage(await png(photo(w, h, 7, false)), "bench.png")) as { doc: number };
+  const base = JSON.parse(engine.openImage(await png(photo(w, h, 7, false)), "bench.png", "convert")) as { doc: number };
   const doc = base.doc;
   const layers: number[] = [];
   const modes = ["multiply", "screen", "overlay"];
   for (let i = 0; i < modes.length; i++) {
-    const r = JSON.parse(engine.importLayer(doc, await png(photo(w, h, 11 + i, true)), `Layer ${i + 1}`, false)) as { layer: number };
+    const r = JSON.parse(engine.importLayer(doc, await png(photo(w, h, 11 + i, true)), `Layer ${i + 1}`, false, "convert")) as { layer: number };
     layers.push(r.layer);
     engine.execute(doc, JSON.stringify({ cmd: "set-layer-props", id: r.layer, props: { blend_mode: modes[i], opacity: 0.8 } }));
   }

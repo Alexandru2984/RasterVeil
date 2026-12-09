@@ -16,6 +16,7 @@ import type {
   IRect,
   LayerId,
   MemoryStats,
+  ProfilePolicy,
   Rgba,
   ViewState,
 } from "./types";
@@ -114,10 +115,10 @@ export interface Api {
     args: { name: string; width: number; height: number; depth: BitDepth; background: Rgba | null };
     result: OpenResult;
   };
-  "open-image": { args: { bytes: ArrayBuffer; name: string }; result: OpenResult };
+  "open-image": { args: { bytes: ArrayBuffer; name: string; profiles: ProfilePolicy }; result: OpenResult };
   "open-project": { args: { bytes: ArrayBuffer }; result: OpenResult };
   "import-layer": {
-    args: { doc: number; bytes: ArrayBuffer; name: string; smart: boolean };
+    args: { doc: number; bytes: ArrayBuffer; name: string; smart: boolean; profiles: ProfilePolicy };
     result: { layer: LayerId; warnings: string[]; info: DocInfo };
   };
   "save-project": { args: { doc: number }; result: { bytes: Uint8Array<ArrayBuffer>; thumbnail: Uint8Array<ArrayBuffer> | null } };

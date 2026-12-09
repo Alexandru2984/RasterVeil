@@ -142,7 +142,6 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             icc: None,
         },
         nodes,
-        &mut ctx.warnings,
     )?;
     Ok(Imported {
         document,
@@ -466,8 +465,9 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         "Thumbnails/thumbnail.png",
         &png(tw, th, &Pixels::U8(thumb), BitDepth::U8)?,
     )?;
-    if doc.metadata.icc_profile.is_some() {
-        warnings.note("OpenRaster cannot carry the embedded color profile; it was not exported.");
+    if doc.metadata.icc_profile.is_some() || doc.color_space != engine_color::ColorSpace::Srgb {
+        warnings
+            .note("OpenRaster cannot carry a color profile: readers will take the pixels as sRGB.");
     }
     Ok(Exported {
         bytes: zip.finish()?,

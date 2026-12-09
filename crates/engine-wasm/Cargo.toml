@@ -42,6 +42,7 @@ threads = ["dep:wasm-bindgen-rayon"]
 
 [dev-dependencies]
 pollster = "1.0.3"
+moxcms.workspace = true
 
 [lints]
 workspace = true

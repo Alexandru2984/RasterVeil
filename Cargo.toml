@@ -49,6 +49,7 @@ serde_json = "1"
 thiserror = "2"
 rustc-hash = "2"
 rayon = "1.11"
+moxcms = "0.8"
 proptest = "1.12"
 criterion = { version = "0.8", default-features = false }
 

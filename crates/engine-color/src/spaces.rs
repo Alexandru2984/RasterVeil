@@ -1,9 +1,8 @@
 //! RGB color spaces defined by primaries, white point and transfer function.
 //!
 //! Conversions go through CIE XYZ (D65 for all spaces defined here, D50
-//! adaptation is not needed between these spaces). ICC profile parsing is a
-//! separate concern; see `docs/architecture/color-management.md` for what is
-//! and is not color-managed today.
+//! adaptation is not needed between these spaces). Embedded ICC profiles are
+//! read in [`crate::icc`]; see `docs/architecture/color-management.md`.
 
 use crate::transfer::*;
 use serde::{Deserialize, Serialize};
