@@ -38,11 +38,14 @@ jobs:
       # The GPU compositor tests run on Mesa's software Vulkan driver
       # (lavapipe) and must not be skipped for lack of an adapter.
       RV_REQUIRE_GPU: "1"
-      # A test binary that crashes in native code is re-run under gdb.
+      # A test binary that crashes in native code gets gdb backtraces from
+      # its core dump (scripts/ci-test-runner.sh).
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/ci-test-runner.sh
+      RV_CORE_DIR: /tmp/rv-cores
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 gdb
+      - run: mkdir -p "$RV_CORE_DIR" && sudo sysctl -w kernel.core_pattern="$RV_CORE_DIR/core.%p"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
