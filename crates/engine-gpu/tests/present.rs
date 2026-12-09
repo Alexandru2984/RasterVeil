@@ -135,6 +135,53 @@ fn frames_match_the_cpu_viewport() {
 }
 
 #[test]
+fn display_conversion_matches_the_cpu_viewport() {
+    // Documents in other working spaces are converted to sRGB on their way
+    // to the screen, with the same integer arithmetic on both renderers.
+    // The composite cache is unaffected, so one renderer serves every
+    // space, and the conversion tables follow the document's space.
+    let Some(mut r) = renderer() else { return };
+    let mut d = scene();
+    for (name, v) in views() {
+        d.color_space = engine_color::ColorSpace::Srgb;
+        let cpu0 = cpu_frame(&d, &v);
+        let (gpu0, _) = r.render_rgba(1, &d, &v).expect("gpu render");
+        for space in [
+            engine_color::ColorSpace::DisplayP3,
+            engine_color::ColorSpace::Rec2020,
+            engine_color::ColorSpace::AdobeRgb,
+            engine_color::ColorSpace::LinearSrgb,
+        ] {
+            d.color_space = space;
+            let cpu = cpu_frame(&d, &v);
+            let (gpu, _) = r.render_rgba(1, &d, &v).expect("gpu render");
+            assert_ne!(cpu, cpu0, "{space:?} {name}: the frame is converted");
+            if name == "1:1" {
+                // Every sample is a texel center: the frames agree before
+                // conversion, so the conversion must agree exactly.
+                assert_eq!(cpu0, gpu0, "{name}: unconverted");
+                assert!(cpu == gpu, "{space:?} {name}: converted frames differ");
+            } else if v.zoom >= 1.0 {
+                assert_eq!(unexplained(&cpu, &gpu, &v, 1e-3), 0, "{space:?} {name}");
+            } else {
+                // Bilinear samples may differ by a rounding step (f32 vs f64
+                // positions), which the conversion can amplify where it
+                // darkens a channel. It is a per-pixel function, so it
+                // creates no new disagreements beyond those.
+                let count = |a: &[u8], b: &[u8]| {
+                    a.chunks_exact(4)
+                        .zip(b.chunks_exact(4))
+                        .filter(|(p, q)| p != q)
+                        .count()
+                };
+                let (after, before) = (count(&cpu, &gpu), count(&cpu0, &gpu0));
+                assert!(after <= before, "{space:?} {name}: {after} > {before}");
+            }
+        }
+    }
+}
+
+#[test]
 fn mips_match_the_cpu_cache() {
     let Some(mut r) = renderer() else { return };
     let d = scene();

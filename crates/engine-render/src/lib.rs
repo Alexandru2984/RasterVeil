@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod cache;
 pub mod composite;
+pub mod display;
 pub mod effects;
 pub mod thumbs;
 pub mod viewport;

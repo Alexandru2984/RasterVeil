@@ -150,7 +150,16 @@ struct ViewGpu {
     light: u32,
     dark: u32,
     workspace: u32,
+    /// Display conversion to sRGB (engine-render `display`): 0 = none.
+    display: u32,
+    /// Its fixed-point matrix, row-major.
+    m: [i32; 9],
+    _pad: [u32; 2],
 }
+
+/// Display conversion tables: 256 decode entries, then the 65536-entry
+/// encode table packed four bytes per word.
+const DISPLAY_LUT_WORDS: usize = 256 + 65536 / 4;
 
 /// Processing work submitted to the GPU since the renderer was created
 /// (diagnostics: shows which operations actually ran there).
@@ -396,6 +405,7 @@ impl Pipelines {
                 },
                 storage(1, true, fs),
                 storage(2, true, fs),
+                storage(3, true, fs),
             ],
         });
         let present_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -513,6 +523,10 @@ pub struct GpuRenderer {
     uniforms: Scratch,
     pages: Scratch,
     view_uniform: wgpu::Buffer,
+    /// Tables of the display conversion, and the space they were filled
+    /// for.
+    display_lut: wgpu::Buffer,
+    display_space: Option<engine_color::ColorSpace>,
     pub(crate) consts: u32,
     stack_capacity_levels: u64,
     /// Filter and analysis pipelines and buffers, created on first use.
@@ -553,6 +567,12 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let display_lut = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("display tables"),
+            size: (DISPLAY_LUT_WORDS * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let r = GpuRenderer {
             budget,
             pipes,
@@ -566,6 +586,8 @@ impl GpuRenderer {
             uniforms,
             pages,
             view_uniform,
+            display_lut,
+            display_space: None,
             consts,
             stack_capacity_levels: 2,
             filters: None,
@@ -1184,6 +1206,23 @@ impl GpuRenderer {
         let scale = (1u32 << level) as f64;
         let inv = view.screen_to_doc();
         let pack = |c: [u8; 3]| c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16;
+        let display = engine_render::display::DisplayTransform::for_space(doc.color_space);
+        if let Some(t) = display
+            && self.display_space != Some(doc.color_space)
+        {
+            let mut words = Vec::with_capacity(DISPLAY_LUT_WORDS);
+            words.extend(t.decode.iter().map(|&v| v as u32));
+            words.extend(
+                t.encode
+                    .chunks_exact(4)
+                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+            );
+            self.ctx
+                .queue
+                .write_buffer(&self.display_lut, 0, bytemuck::cast_slice(&words));
+            self.display_space = Some(doc.color_space);
+        }
+        let m = display.map_or([[0; 3]; 3], |t| t.matrix);
         let vg = ViewGpu {
             a: inv.a as f32,
             b: inv.b as f32,
@@ -1205,6 +1244,11 @@ impl GpuRenderer {
             light: pack(view.checker_light),
             dark: pack(view.checker_dark),
             workspace: pack(view.workspace),
+            display: display.is_some() as u32,
+            m: [
+                m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
+            ],
+            _pad: [0; 2],
         };
         let queue = &self.ctx.queue;
         queue.write_buffer(&self.view_uniform, 0, bytemuck::bytes_of(&vg));
@@ -1228,6 +1272,10 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: self.pages.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.display_lut.as_entire_binding(),
                 },
             ],
         });

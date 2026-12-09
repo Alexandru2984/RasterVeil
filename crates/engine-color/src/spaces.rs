@@ -137,6 +137,11 @@ impl Conversion {
         Conversion { from, to, m }
     }
 
+    /// The matrix from linear source RGB to linear destination RGB.
+    pub fn matrix(&self) -> [[f32; 3]; 3] {
+        self.m
+    }
+
     /// Converts an encoded RGB triple. Out-of-gamut results are clipped
     /// (relative colorimetric intent without black point compensation).
     pub fn convert(&self, rgb: [f32; 3]) -> [f32; 3] {

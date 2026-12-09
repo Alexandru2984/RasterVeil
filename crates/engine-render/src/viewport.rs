@@ -157,6 +157,8 @@ pub fn render_view(
     let ws = view.workspace;
     let cs = view.checker_size.max(1) as usize;
     let (cl, cd) = (view.checker_light, view.checker_dark);
+    // The canvas presents sRGB: other working spaces are converted.
+    let display = crate::display::DisplayTransform::for_space(doc.color_space);
     let doc_w = doc.width() as f64;
     let doc_h = doc.height() as f64;
 
@@ -216,6 +218,10 @@ pub fn render_view(
                     r[k] = (top + (bot - top) * ty + 0.5) as u8;
                 }
                 r
+            };
+            let px = match display {
+                Some(d) => d.apply(px),
+                None => px,
             };
             let checker = if ((sx / cs) + (sy / cs)).is_multiple_of(2) {
                 cl

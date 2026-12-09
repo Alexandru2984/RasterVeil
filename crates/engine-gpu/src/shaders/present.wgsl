@@ -1,7 +1,8 @@
 // Viewport presentation: samples the composite cache (packed premultiplied
-// RGBA8 tiles with mips) through the view transform and composites it over
-// a screen-space checkerboard. Port of engine-render `viewport.rs`
-// (`render_view`), including its integer rounding.
+// RGBA8 tiles with mips) through the view transform, converts documents in
+// another working space to sRGB, and composites the result over a
+// screen-space checkerboard. Port of engine-render `viewport.rs`
+// (`render_view`) and `display.rs`, including their integer arithmetic.
 
 const TILE_PX: u32 = 65536u;
 const NONE: u32 = 0xFFFFFFFFu;
@@ -29,11 +30,28 @@ struct View {
     light: u32,
     dark: u32,
     workspace: u32,
+    // Display conversion (0 = none): fixed-point matrix with 12 fractional
+    // bits, row-major.
+    display: u32,
+    m00: i32,
+    m01: i32,
+    m02: i32,
+    m10: i32,
+    m11: i32,
+    m12: i32,
+    m20: i32,
+    m21: i32,
+    m22: i32,
+    pad0: u32,
+    pad1: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cache: array<u32>;
 @group(0) @binding(2) var<storage, read> pages: array<u32>;
+// 256 decode entries (16-bit linear light), then 65536 encode entries
+// (linear → sRGB 8-bit) packed four per word.
+@group(0) @binding(3) var<storage, read> display_lut: array<u32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -61,6 +79,33 @@ fn fetch(lx: i32, ly: i32) -> vec4<u32> {
         return vec4<u32>(0u);
     }
     return unpack(cache[slot * TILE_PX + u32((ly & 255) * 256 + (lx & 255))]);
+}
+
+fn encode_srgb(v: i32) -> u32 {
+    let i = u32(clamp(v, 0, 65535));
+    let w = display_lut[256u + (i >> 2u)];
+    return (w >> ((i & 3u) * 8u)) & 0xFFu;
+}
+
+// Working space → sRGB for a premultiplied pixel (engine-render display.rs).
+fn to_display(p: vec4<u32>) -> vec4<u32> {
+    let a = p.w;
+    if view.display == 0u || a == 0u {
+        return p;
+    }
+    var s = p.xyz;
+    if a != 255u {
+        s = min((p.xyz * 255u + a / 2u) / a, vec3<u32>(255u));
+    }
+    let l = vec3<i32>(i32(display_lut[s.x]), i32(display_lut[s.y]), i32(display_lut[s.z]));
+    let r = (view.m00 * l.x + view.m01 * l.y + view.m02 * l.z + 2048) >> 12u;
+    let g = (view.m10 * l.x + view.m11 * l.y + view.m12 * l.z + 2048) >> 12u;
+    let b = (view.m20 * l.x + view.m21 * l.y + view.m22 * l.z + 2048) >> 12u;
+    let e = vec3<u32>(encode_srgb(r), encode_srgb(g), encode_srgb(b));
+    if a == 255u {
+        return vec4<u32>(e, a);
+    }
+    return vec4<u32>((e * a + 127u) / 255u, a);
 }
 
 fn rgb(w: u32) -> vec3<u32> {
@@ -102,6 +147,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let bot = c + (d - c) * tx;
         p = vec4<u32>(top + (bot - top) * ty + 0.5);
     }
+    p = to_display(p);
     let cs = max(view.checker, 1u);
     var checker = rgb(view.dark);
     if ((sx / cs) + (sy / cs)) % 2u == 0u {

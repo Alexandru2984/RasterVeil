@@ -153,6 +153,39 @@ test("presents through WebGPU and matches the CPU renderer", async ({ page }) =>
   expect((await differingPixels(page, gpu, again, 0)).n).toBe(0);
 });
 
+test("converts non-sRGB documents for display like the CPU renderer", async ({ page }) => {
+  await open(page);
+  await buildScene(page);
+  await expect(badge(page)).toHaveText("WebGPU");
+  const gpuSrgb = await settledFrame(page);
+  await setRenderer(page, "CPU only");
+  const cpuSrgb = await settledFrame(page);
+
+  // Assigning Display P3 keeps the pixel values; the canvas then shows
+  // them converted to sRGB.
+  await page.getByRole("menuitem", { name: "Image" }).click();
+  await page.getByRole("menuitem", { name: "Color Space…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Color Space" });
+  await dlg.getByLabel("Working space").selectOption("display-p3");
+  await dlg.getByRole("radio", { name: "Assign only" }).click();
+  await dlg.getByRole("button", { name: "OK" }).click();
+  await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: "Assign Color Space" })).toHaveAttribute("aria-current", "step");
+  const cpuP3 = await settledFrame(page);
+  await setRenderer(page, "WebGPU when available");
+  await expect(badge(page)).toHaveText("WebGPU");
+  const gpuP3 = await settledFrame(page);
+
+  const shown = await differingPixels(page, gpuSrgb, gpuP3, 2);
+  expect(shown.n, "the P3 document is displayed converted").toBeGreaterThan(shown.total / 10);
+  // Both renderers use the same integer conversion. A one-step difference
+  // in a bilinear sample can grow where the conversion darkens a channel,
+  // so compare the counts of differing pixels with and without it.
+  const before = await differingPixels(page, gpuSrgb, cpuSrgb, 1);
+  const after = await differingPixels(page, gpuP3, cpuP3, 1);
+  test.info().annotations.push({ type: "frame difference", description: `sRGB ${before.n}, P3 ${after.n} of ${after.total} pixels differ by more than 1 (max ${before.max}, ${after.max})` });
+  expect(after.n).toBeLessThanOrEqual(Math.max(before.n * 2, after.total / 1000));
+});
+
 async function loseDevice(page: Page) {
   await page.getByRole("menuitem", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: /About/ }).click();
