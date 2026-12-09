@@ -9,6 +9,7 @@
 use crate::buffer::ImageBuf;
 use crate::geom::IRect;
 use crate::memory::{MemCategory, MemoryTracker};
+use crate::par::{self, IntoParallelIterator, ParallelIterator};
 use crate::pixel::{BitDepth, Rgba, U8_TO_F32, clamp01, f32_to_u8, f32_to_u16};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -438,28 +439,26 @@ impl TileGrid {
         if target.is_empty() {
             return;
         }
-        buf.data.fill(0.0);
         let local = target.translate(-offset.0, -offset.1);
-        let bw = buf.width();
-        for c in tiles_in_rect(local) {
-            let Some(tile) = self.tiles.get(&c) else {
-                continue;
-            };
-            let tr = c.rect();
-            let r = tr.intersect(&local);
-            if r.is_empty() {
-                continue;
+        let pixels = buf.data.len() / 4;
+        // Rows are independent; each walks the tiles it crosses.
+        par::rows_mut(&mut buf.data, buf.rect.w as usize * 4, pixels, |i, row| {
+            row.fill(0.0);
+            let y = local.y + i as i32;
+            let mut x = local.x;
+            while x < local.right() {
+                let c = TileCoord::containing(x, y);
+                let tr = c.rect();
+                let end = tr.right().min(local.right());
+                let n = (end - x) as usize;
+                if let Some(tile) = self.tiles.get(&c) {
+                    let o = (x - local.x) as usize * 4;
+                    let (lx, ly) = ((x - tr.x) as usize, (y - tr.y) as usize);
+                    tile.read_premul(lx, ly, n, &mut row[o..o + n * 4]);
+                }
+                x = end;
             }
-            let n = r.w as usize;
-            for y in r.y..r.bottom() {
-                let lx = (r.x - tr.x) as usize;
-                let ly = (y - tr.y) as usize;
-                let bx = (r.x - local.x) as usize;
-                let by = (y - local.y) as usize;
-                let o = (by * bw + bx) * 4;
-                tile.read_premul(lx, ly, n, &mut buf.data[o..o + n * 4]);
-            }
-        }
+        });
     }
 
     /// Writes the `region` (in buffer space) of `buf` back into the grid.
@@ -471,32 +470,35 @@ impl TileGrid {
         }
         let local = region.translate(-offset.0, -offset.1);
         let bw = buf.width();
-        let mut touched = Vec::new();
+        // Tile parts to write. A missing tile is not allocated for an
+        // all-transparent write.
+        let mut parts: Vec<(TileCoord, IRect)> = Vec::new();
         for c in tiles_in_rect(local) {
-            let tr = c.rect();
-            let r = tr.intersect(&local);
+            let r = c.rect().intersect(&local);
             if r.is_empty() {
                 continue;
             }
-            // Skip allocating a tile for an all-transparent write into a missing tile.
             if !self.tiles.contains_key(&c) {
-                let mut any = false;
-                'scan: for y in r.y..r.bottom() {
+                let any = (r.y..r.bottom()).any(|y| {
                     let by = (y + offset.1 - buf.rect.y) as usize;
                     let bx = (r.x + offset.0 - buf.rect.x) as usize;
                     let o = (by * bw + bx) * 4;
-                    for px in buf.data[o..o + r.w as usize * 4].chunks_exact(4) {
-                        if px[3] > 0.5 / 65535.0 {
-                            any = true;
-                            break 'scan;
-                        }
-                    }
-                }
+                    buf.data[o..o + r.w as usize * 4]
+                        .chunks_exact(4)
+                        .any(|px| px[3] > 0.5 / 65535.0)
+                });
                 if !any {
                     continue;
                 }
+                self.tiles.insert(c, Arc::new(Tile::new(self.depth)));
             }
-            let tile = self.tile_mut(c);
+            parts.push((c, r));
+        }
+        // Each tile is written by one task (copy-on-write included), and
+        // reports whether it ended up fully transparent.
+        let write = |c: TileCoord, r: IRect, arc: &mut Arc<Tile>| -> Option<TileCoord> {
+            let tile = Arc::make_mut(arc);
+            let tr = c.rect();
             let n = r.w as usize;
             for y in r.y..r.bottom() {
                 let lx = (r.x - tr.x) as usize;
@@ -506,12 +508,28 @@ impl TileGrid {
                 let o = (by * bw + bx) * 4;
                 tile.write_premul(lx, ly, n, &buf.data[o..o + n * 4]);
             }
-            touched.push(c);
-        }
-        for c in touched {
-            if self.tiles.get(&c).is_some_and(|t| t.is_transparent()) {
-                self.tiles.remove(&c);
-            }
+            tile.is_transparent().then_some(c)
+        };
+        let written = parts.iter().map(|(_, r)| r.area() as usize).sum();
+        let empty: Vec<TileCoord> = if parts.len() > 1 && par::worth_it(written) {
+            let wanted: FxHashMap<TileCoord, IRect> = parts.into_iter().collect();
+            let targets: Vec<(TileCoord, IRect, &mut Arc<Tile>)> = self
+                .tiles
+                .iter_mut()
+                .filter_map(|(c, t)| wanted.get(c).map(|r| (*c, *r, t)))
+                .collect();
+            targets
+                .into_par_iter()
+                .filter_map(|(c, r, t)| write(c, r, t))
+                .collect()
+        } else {
+            parts
+                .into_iter()
+                .filter_map(|(c, r)| self.tiles.get_mut(&c).and_then(|t| write(c, r, t)))
+                .collect()
+        };
+        for c in empty {
+            self.tiles.remove(&c);
         }
     }
 
@@ -564,6 +582,49 @@ mod tests {
             }
         }
         b
+    }
+
+    #[test]
+    fn reads_and_writes_are_identical_with_any_thread_count() {
+        for depth in [BitDepth::U8, BitDepth::U16, BitDepth::F32] {
+            // Straddles tiles, with an offset and a transparent band that
+            // must not allocate missing tiles.
+            let rect = IRect::new(-70, 33, 900, 610);
+            let mut src = checker(rect);
+            for y in 400..500 {
+                src.row_mut(y).fill(0.0);
+            }
+            let run = |n: usize| {
+                crate::par::with_threads(n, || {
+                    let mut g = TileGrid::new(depth);
+                    g.write_from(&src, rect, (5, -9));
+                    // A second write over part of it (copy-on-write of a clone).
+                    let before = g.clone();
+                    g.write_from(&src, IRect::new(100, 100, 600, 380), (5, -9));
+                    let mut back = ImageBuf::new(IRect::new(-90, 20, 950, 640)).expect("alloc");
+                    g.read_into(&mut back, (5, -9));
+                    (g, before, back)
+                })
+                .expect("pool")
+            };
+            let (g1, b1, r1) = run(1);
+            let (g4, b4, r4) = run(4);
+            assert_eq!(r1.data, r4.data, "{depth:?} read back");
+            for (a, b) in [(&g1, &g4), (&b1, &b4)] {
+                let mut ka: Vec<_> = a.tiles.keys().copied().collect();
+                let mut kb: Vec<_> = b.tiles.keys().copied().collect();
+                ka.sort();
+                kb.sort();
+                assert_eq!(ka, kb, "{depth:?} tiles");
+                for c in ka {
+                    let mut x = vec![0f32; TILE_PIXELS * 4];
+                    let mut y = vec![0f32; TILE_PIXELS * 4];
+                    a.tiles[&c].read_premul(0, 0, TILE_PIXELS, &mut x);
+                    b.tiles[&c].read_premul(0, 0, TILE_PIXELS, &mut y);
+                    assert!(x == y, "{depth:?} tile {c:?}");
+                }
+            }
+        }
     }
 
     #[test]

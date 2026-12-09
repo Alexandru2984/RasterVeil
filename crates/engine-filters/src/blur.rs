@@ -111,33 +111,31 @@ fn box_pass(src: &ImageBuf, dst: &mut ImageBuf, r: i32, horizontal: bool) {
         return;
     }
     let norm = 1.0 / (2 * r + 1) as f32;
+    let parallel = worth_it(w * h);
     if horizontal {
         // Rows are independent: one running sum per row.
         let len = w as i32;
-        dst.data
-            .par_chunks_mut(w * 4)
-            .enumerate()
-            .for_each(|(line, drow)| {
-                let srow = &src.data[line * w * 4..(line + 1) * w * 4];
-                let at = |pos: i32| pos.clamp(0, len - 1) as usize * 4;
-                let mut acc = [0f32; 4];
-                for p in -r..=r {
-                    let i = at(p);
-                    for k in 0..4 {
-                        acc[k] += srow[i + k];
-                    }
+        rows_mut(&mut dst.data, w * 4, w * h, |line, drow| {
+            let srow = &src.data[line * w * 4..(line + 1) * w * 4];
+            let at = |pos: i32| pos.clamp(0, len - 1) as usize * 4;
+            let mut acc = [0f32; 4];
+            for p in -r..=r {
+                let i = at(p);
+                for k in 0..4 {
+                    acc[k] += srow[i + k];
                 }
-                for pos in 0..len {
-                    let o = pos as usize * 4;
-                    for k in 0..4 {
-                        drow[o + k] = acc[k] * norm;
-                    }
-                    let (add, sub) = (at(pos + r + 1), at(pos - r));
-                    for k in 0..4 {
-                        acc[k] += srow[add + k] - srow[sub + k];
-                    }
+            }
+            for pos in 0..len {
+                let o = pos as usize * 4;
+                for k in 0..4 {
+                    drow[o + k] = acc[k] * norm;
                 }
-            });
+                let (add, sub) = (at(pos + r + 1), at(pos - r));
+                for k in 0..4 {
+                    acc[k] += srow[add + k] - srow[sub + k];
+                }
+            }
+        });
         return;
     }
     // Columns: strips of adjacent columns advance row by row with one
@@ -146,42 +144,42 @@ fn box_pass(src: &ImageBuf, dst: &mut ImageBuf, r: i32, horizontal: bool) {
     const STRIP: usize = 64;
     let len = h as i32;
     let row = |y: i32| y.clamp(0, len - 1) as usize * w * 4;
-    let strips: Vec<(usize, Vec<f32>)> = (0..w.div_ceil(STRIP))
-        .into_par_iter()
-        .map(|s| {
-            let x0 = s * STRIP;
-            let sw = STRIP.min(w - x0) * 4;
-            let mut out = vec![0f32; sw * h];
-            let mut acc = vec![0f32; sw];
-            for p in -r..=r {
-                let o = row(p) + x0 * 4;
-                for (a, v) in acc.iter_mut().zip(&src.data[o..o + sw]) {
-                    *a += v;
-                }
+    let strip = |s: usize| {
+        let x0 = s * STRIP;
+        let sw = STRIP.min(w - x0) * 4;
+        let mut out = vec![0f32; sw * h];
+        let mut acc = vec![0f32; sw];
+        for p in -r..=r {
+            let o = row(p) + x0 * 4;
+            for (a, v) in acc.iter_mut().zip(&src.data[o..o + sw]) {
+                *a += v;
             }
-            for pos in 0..len {
-                let d = &mut out[pos as usize * sw..(pos as usize + 1) * sw];
-                for (dv, a) in d.iter_mut().zip(&acc) {
-                    *dv = a * norm;
-                }
-                let add = row(pos + r + 1) + x0 * 4;
-                let sub = row(pos - r) + x0 * 4;
-                for (i, a) in acc.iter_mut().enumerate() {
-                    *a += src.data[add + i] - src.data[sub + i];
-                }
+        }
+        for pos in 0..len {
+            let d = &mut out[pos as usize * sw..(pos as usize + 1) * sw];
+            for (dv, a) in d.iter_mut().zip(&acc) {
+                *dv = a * norm;
             }
-            (x0, out)
-        })
-        .collect();
-    dst.data
-        .par_chunks_mut(w * 4)
-        .enumerate()
-        .for_each(|(y, drow)| {
-            for (x0, out) in &strips {
-                let sw = out.len() / h;
-                drow[x0 * 4..x0 * 4 + sw].copy_from_slice(&out[y * sw..(y + 1) * sw]);
+            let add = row(pos + r + 1) + x0 * 4;
+            let sub = row(pos - r) + x0 * 4;
+            for (i, a) in acc.iter_mut().enumerate() {
+                *a += src.data[add + i] - src.data[sub + i];
             }
-        });
+        }
+        (x0, out)
+    };
+    let n = w.div_ceil(STRIP);
+    let strips: Vec<(usize, Vec<f32>)> = if parallel {
+        (0..n).into_par_iter().map(strip).collect()
+    } else {
+        (0..n).map(strip).collect()
+    };
+    rows_mut(&mut dst.data, w * 4, w * h, |y, drow| {
+        for (x0, out) in &strips {
+            let sw = out.len() / h;
+            drow[x0 * 4..x0 * 4 + sw].copy_from_slice(&out[y * sw..(y + 1) * sw]);
+        }
+    });
 }
 
 /// Box blur with radius `r` (square kernel `2r+1`).

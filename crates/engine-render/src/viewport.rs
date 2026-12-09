@@ -8,6 +8,7 @@
 use crate::cache::{CompositeCache, MAX_LEVELS};
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::{Affine, IRect, Point};
+use engine_core::par;
 use engine_core::tile::{TILE_SHIFT, TILE_SIZE, TileCoord};
 use engine_document::Document;
 use serde::{Deserialize, Serialize};
@@ -159,30 +160,29 @@ pub fn render_view(
     let doc_w = doc.width() as f64;
     let doc_h = doc.height() as f64;
 
-    // Fetch level pixel (premultiplied RGBA8) with a one-entry tile cache.
+    // Rows are independent: each samples the (now complete) tile cache.
     let cache_ref: &CompositeCache = cache;
-    let mut last: Option<(TileCoord, &[u8])> = None;
-    let mut fetch = |lx: i32, ly: i32| -> [u8; 4] {
-        if lx < 0 || ly < 0 || lx >= lw || ly >= lh {
-            return [0; 4];
-        }
-        let c = TileCoord::new(lx >> TILE_SHIFT, ly >> TILE_SHIFT);
-        let data: &[u8] = match last {
-            Some((lc, d)) if lc == c => d,
-            _ => match cache_ref.get(level, c) {
-                Some(t) => {
-                    last = Some((c, &t.data));
-                    &t.data
-                }
-                None => return [0; 4],
-            },
+    par::rows_mut(out, w * 4, w * h, |sy, row| {
+        // Fetch level pixel (premultiplied RGBA8) with a one-entry tile cache.
+        let mut last: Option<(TileCoord, &[u8])> = None;
+        let mut fetch = |lx: i32, ly: i32| -> [u8; 4] {
+            if lx < 0 || ly < 0 || lx >= lw || ly >= lh {
+                return [0; 4];
+            }
+            let c = TileCoord::new(lx >> TILE_SHIFT, ly >> TILE_SHIFT);
+            let data: &[u8] = match last {
+                Some((lc, d)) if lc == c => d,
+                _ => match cache_ref.get(level, c) {
+                    Some(t) => {
+                        last = Some((c, &t.data));
+                        &t.data
+                    }
+                    None => return [0; 4],
+                },
+            };
+            let i = (((ly & (TILE_SIZE - 1)) * TILE_SIZE + (lx & (TILE_SIZE - 1))) * 4) as usize;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
         };
-        let i = (((ly & (TILE_SIZE - 1)) * TILE_SIZE + (lx & (TILE_SIZE - 1))) * 4) as usize;
-        [data[i], data[i + 1], data[i + 2], data[i + 3]]
-    };
-
-    for sy in 0..h {
-        let row = &mut out[sy * w * 4..(sy + 1) * w * 4];
         for sx in 0..w {
             let p = inv.apply(Point::new(sx as f64 + 0.5, sy as f64 + 0.5));
             let o = sx * 4;
@@ -228,7 +228,7 @@ pub fn render_view(
             row[o + 2] = (px[2] as u32 + (checker[2] as u32 * ia + 127) / 255).min(255) as u8;
             row[o + 3] = 255;
         }
-    }
+    });
     cache.evict();
     Ok(())
 }
@@ -276,6 +276,45 @@ mod tests {
         render_view(&doc, &mut cache, &view, &mut out).expect("render");
         // Corner is outside the (92% fitted) document → workspace color.
         assert_eq!(&out[0..4], &[40, 40, 40, 255]);
+    }
+
+    #[test]
+    fn rendering_is_identical_with_any_thread_count() {
+        let mut doc = Document::new("t", 900, 700, BitDepth::U8).expect("doc");
+        doc.begin("l");
+        let id = doc.new_raster_layer("L", None).expect("layer");
+        let r = IRect::new(0, 0, 900, 700);
+        let mut b = ImageBuf::new(r).expect("alloc");
+        for y in 0..700 {
+            for x in 0..900 {
+                let a = ((x + 2 * y) % 7) as f32 / 6.0;
+                b.set(x, y, [0.8 * a, 0.3 * a, ((x % 13) as f32 / 12.0) * a, a]);
+            }
+        }
+        doc.layer_mut(id)
+            .expect("l")
+            .raster_mut()
+            .expect("r")
+            .pixels
+            .write_from(&b, r, (0, 0));
+        doc.commit();
+        let mut views = vec![ViewState::fit(900, 700, 640, 480)];
+        let mut v = ViewState::fit(900, 700, 500, 400);
+        v.zoom = 2.5;
+        v.rotation = 0.3;
+        views.push(v);
+        for view in views {
+            let run = |n: usize| {
+                engine_core::par::with_threads(n, || {
+                    let mut cache = CompositeCache::default();
+                    let mut out = vec![0u8; (view.width * view.height * 4) as usize];
+                    render_view(&doc, &mut cache, &view, &mut out).expect("render");
+                    out
+                })
+                .expect("pool")
+            };
+            assert!(run(1) == run(4));
+        }
     }
 
     #[test]

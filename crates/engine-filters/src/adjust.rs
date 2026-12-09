@@ -820,8 +820,8 @@ impl PreparedAdjustment {
         if matches!(self.op, Op::Identity) {
             return;
         }
-        use engine_core::par::{ParallelIterator, ParallelSliceMut};
-        buf.data.par_chunks_mut(4 * 4096).for_each(|block| {
+        let pixels = buf.data.len() / 4;
+        engine_core::par::rows_mut(&mut buf.data, 4 * 4096, pixels, |_, block| {
             for p in block.chunks_exact_mut(4) {
                 let a = p[3];
                 if a <= 0.0 {
