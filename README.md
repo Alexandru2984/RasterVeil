@@ -63,7 +63,7 @@ Every filter has a live preview.
 
 ### Color
 - Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB, with undoable convert and assign (Image ▸ Color Space).
-- ICC profiles are preserved on import and can be embedded on export.
+- Embedded ICC profiles are applied when images are opened or placed: the pixels are converted into the smallest working space that holds the profile's colors, or kept unmanaged if preferred. Exports embed the document's profile, and can convert to sRGB. Non-sRGB documents are converted to sRGB for display. See [docs/architecture/color-management.md](docs/architecture/color-management.md).
 
 ### File formats
 - **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF and OpenEXR.

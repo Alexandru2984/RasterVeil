@@ -19,9 +19,9 @@ All image processing uses classical, deterministic algorithms. There is no gener
 | 2. Graphics core | Multi-layer documents render correctly and survive undo/redo | Compositor and history unit and property tests; tiled-versus-whole composite equality test |
 | 3. Core editor | Import → edit → save → reopen → export with verified pixels | Playwright: paint, undo, layers, PNG export with dimension checks, local library reopen |
 | 4. Advanced editing | Non-destructive edits on real image data | Adjustment and fill layers, live-preview filters, layer styles, vectors and text; end-to-end filter preview test |
-| 5. Professional | Advanced state preserved through save/load | `.rvl` round-trip tests at 8, 16 and 32-bit with masks and selections, shared-tile storage and forward-compatible placeholders; PSD/OpenRaster import and export; color space conversion with undo |
+| 5. Professional | Advanced state preserved through save/load | `.rvl` round-trip tests at 8, 16 and 32-bit with masks and selections, shared-tile storage and forward-compatible placeholders; PSD/OpenRaster import and export; color space conversion with undo; embedded ICC profiles applied on open, place, export and display |
 | 6. Backend | Auth flows and sync work without interfering with local editing | Six PostgreSQL integration flows: registration, verification, 2FA, reset, sessions, versions, conflicts, quotas, cross-account 404s. Browser cloud round trip |
-| 7. Security and performance | Security tests pass; benchmarks documented | Seven fuzz targets covering every untrusted-input parser; dependency audits clean; native and in-browser benchmarks; a 2.1–2.5× compositor optimization; multithreaded WebAssembly with a single-threaded fallback |
+| 7. Security and performance | Security tests pass; benchmarks documented | Eight fuzz targets covering every untrusted-input parser; dependency audits clean; native and in-browser benchmarks; a 2.1–2.5× compositor optimization; multithreaded WebAssembly with a single-threaded fallback |
 | 8. Deployment | Public hostname passes browser smoke tests | 12-check smoke test and public Playwright suite (headers, CSP, isolation, WebAssembly, service worker) pass. Backup restore validated in isolation |
 
 ## Verification summary (latest runs)
@@ -30,7 +30,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 |---|---|
 | Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 176 passed, including bit-identity across thread counts for filters, adjustments, compositing, the cache, tiles and the viewport |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
-| GPU (`cargo test -p engine-gpu` and `-p engine-wasm --test gpu_commands`, Mesa lavapipe, `RV_REQUIRE_GPU=1`) | 31 passed. They cover:<br>• plan and allocator<br>• CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case<br>• presentation and invalidation<br>• budget fallback and device loss<br>• filters bit-exact at u8/u16/f32, with selection and locks<br>• histogram bins identical<br>• offscreen thumbnails<br>• GPU filter commands and previews through the engine host |
+| GPU (`cargo test -p engine-gpu` and `-p engine-wasm --test gpu_commands`, Mesa lavapipe, `RV_REQUIRE_GPU=1`) | 32 passed. They cover:<br>• plan and allocator<br>• CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case<br>• presentation and invalidation<br>• display conversion of non-sRGB documents, identical to the CPU at 1:1<br>• budget fallback and device loss<br>• filters bit-exact at u8/u16/f32, with selection and locks<br>• histogram bins identical<br>• offscreen thumbnails<br>• GPU filter commands and previews through the engine host |
 | Web unit tests (Vitest) | 24 passed |
 | Browser end-to-end (Playwright, Chromium) | The 7 editor tests and the deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
 | Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 5 passed against the production build:<br>• WebGPU frames equal CPU frames (0 of 839,280 pixels differ)<br>• a GPU-computed Gaussian blur equals the CPU result (no pixel differs by more than 1), with equal histogram statistics<br>• device-loss recovery and CPU fallback<br>• `?renderer=cpu`<br>• software adapters declined by default |
@@ -52,7 +52,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 | Topic | Location |
 |---|---|
 | Architecture | `docs/architecture/` (overview, engine, document model, rendering, GPU rendering, WebAssembly threads, color, storage, authentication, infrastructure, browser support) |
-| Decisions | `docs/adr/` (13 ADRs) |
+| Decisions | `docs/adr/` (14 ADRs) |
 | Formats | `docs/file-formats/` (`.rvl`, PSD, OpenRaster) |
 | Security | `SECURITY.md`, `docs/security/` (fuzzing, dependencies) |
 | API | `docs/api/README.md`, and the OpenAPI document served at `/api/v1/openapi.json` |
@@ -64,7 +64,7 @@ All image processing uses classical, deterministic algorithms. There is no gener
 The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
 - WebGPU composites and presents the viewport, and runs the local filters, the histogram and thumbnails. Layer styles, the other filters and exports run on the CPU reference, multithreaded when the page is cross-origin isolated.
 - The GPU path is verified on software adapters only, and no physical-GPU timings exist. Software adapters measured about 100× slower than the CPU renderer for compositing, so they are not used by default.
-- Embedded ICC profiles are kept but not applied, and there is no display color management.
+- Color management uses relative colorimetric intent only, without CMYK or soft-proofing, and the canvas is sRGB: wider working spaces are clipped to sRGB on screen.
 - PSD layer styles and adjustment layers are not converted.
 - Repair fill is diffusion-based; it does not synthesize texture.
 - Automated browser tests cover Chromium only.

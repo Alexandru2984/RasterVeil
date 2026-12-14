@@ -38,6 +38,7 @@ Every parser for untrusted bytes is bounded:
 - Image decoders enforce dimension, pixel and allocation limits.
 - The `.rvl` container uses checksums, an index and size limits.
 - `.cube` LUTs and fonts are also bounded.
+- Embedded ICC profiles are limited to 4 MiB, with caps on lookup-table and curve sizes. Device-link, abstract and named-color profiles are refused.
 
 All of these parsers are memory-safe Rust and are fuzzed (`fuzz/`). The server validates uploaded projects with the same container reader before storing them.
 

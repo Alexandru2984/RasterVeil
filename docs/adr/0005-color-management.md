@@ -1,6 +1,6 @@
 # ADR-0005: Color management scope
 
-**Status:** accepted (to be revisited)
+**Status:** accepted; amended by [ADR-0014](0014-icc-profiles.md), which applies embedded profiles instead of only preserving them.
 
 ## Context
 

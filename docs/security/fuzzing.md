@@ -12,11 +12,17 @@ The targets are described in `fuzz/README.md`. All runs used cargo-fuzz 0.13.2 w
 | `psd_load` | 300 s | 71 413 | 1 886 / 5 608 | 494 MB | none |
 | `psd_load` (`-max_len=65536`) | 300 s | 187 313 | 1 618 / 4 570 | 390 MB | none |
 | `ora_load` | 300 s | 204 356 | 2 472 / 6 985 | 331 MB | none |
+| `icc_profile` (2026-12-15) | 300 s | 18 339 | 1 761 / 4 042 | 354 MB | none |
 
 ## Observations
 
 ### `psd_load` and `ora_load`
 Their seed corpora include files written by RasterVeil, by psd-tools and by Python's `zipfile` (see `fuzz/README.md`). The first `psd_load` run kept the large seeds (up to 1.3 MB), which limited it to about 240 executions per second. A second run with inputs capped at 64 KiB reached 620 per second.
+
+### `icc_profile`
+It was run on 2026-12-15, with the same flags. Its seeds are the 72 profiles under 64 KiB in Ubuntu's `/usr/share/color/icc`: RGB, gray, CMYK, Lab and named-color profiles from `icc-profiles-free` and related packages.
+
+It runs about 60 inputs per second, slower than the other targets, because every readable profile builds at least one moxcms transform with 64Ki-entry tables. An earlier version of the parser, which built up to eight transforms per profile, managed 24 per second.
 
 ### `project_load`
 Its coverage is low by design. Random mutations break the header and index CRCs, so almost every input stops at the checksum checks. That validates the checks themselves.

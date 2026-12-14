@@ -37,9 +37,9 @@ Every one of these supports everything the editor requires:
 
 ## Tested
 
-- Automated end-to-end tests (Playwright) run in Chromium, both against the production build and against the deployed site. They cover painting, undo/redo, filters with preview, layers, PNG export with pixel checks, local save and reopen, the account and cloud round trip, and deployment headers.
+- Automated end-to-end tests (Playwright) run in Chromium, both against the production build and against the deployed site. They cover painting, undo/redo, filters with preview, layers, PNG export with pixel checks, local save and reopen, embedded ICC profiles (converted on open, or kept and applied later, with the displayed color checked), the account and cloud round trip, and deployment headers.
 - A second Chromium project enables WebGPU on SwiftShader (software Vulkan). Its tests open the editor with `?gpu=software`. They check:
-  - that the viewport uses WebGPU, and that WebGPU frames equal CPU frames;
+  - that the viewport uses WebGPU, and that WebGPU frames equal CPU frames, also for a Display P3 document converted for display;
   - that GPU filters and the GPU histogram equal the CPU results;
   - that without the parameter the software adapter is declined;
   - device loss: recovery first, then the CPU fallback on a new canvas. Headless Chromium needs the flags in `apps/web/playwright.config.ts`; without them it loses the device on the first canvas present.

@@ -14,7 +14,7 @@ Implementation: `crates/engine-interchange/src/psd.rs`, following Adobe's *Photo
 | Groups | Folder records with their section dividers. Pass-through groups stay pass-through; open and closed state is kept |
 | Layer properties | All 27 blend modes, opacity, fill opacity (`iOpa`), clipping, visibility, locks (`lspf`) and Unicode names (`luni`) |
 | Masks | User masks: rectangle, default color, enabled state, density and feather. The real user mask (channel −3) is preferred when a vector mask is also present |
-| Image resources | Resolution (1005) and ICC profile (1039). The profile is kept but not applied, as for other formats |
+| Image resources | Resolution (1005) and ICC profile (1039). The profile is applied as for other formats (see `docs/architecture/color-management.md`) |
 | Files without layers | Read from the flattened image data |
 
 Not imported, each reported as a warning that lists the affected layers:
