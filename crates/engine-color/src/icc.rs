@@ -96,6 +96,8 @@ impl std::error::Error for IccError {}
 pub struct Profile {
     inner: ColorProfile,
     info: ProfileInfo,
+    /// The smallest built-in space that holds the profile's gamut.
+    suggested: ColorSpace,
 }
 
 impl fmt::Debug for Profile {
@@ -165,10 +167,21 @@ impl Profile {
                 version,
                 matches: None,
             },
+            suggested: ColorSpace::Rec2020,
         };
-        // A profile without usable curves or tables fails here, not later.
-        profile.converter(ColorSpace::Srgb)?;
+        // Building a transform validates the profile: one without usable
+        // curves or tables fails here, not later. Either a candidate's
+        // transform or the gamut measurement builds one. Each costs tens
+        // of milliseconds (moxcms fills 64Ki-entry tables), so the gamut
+        // is measured only without a match.
         profile.info.matches = profile.find_match()?;
+        profile.suggested = match profile.info.matches {
+            Some(space) => space,
+            // Neutral colors fit every space; the sRGB candidate's
+            // transform validated the profile.
+            None if kind == ProfileKind::Gray => ColorSpace::Srgb,
+            None => profile.gamut_space()?,
+        };
         Ok(profile)
     }
 
@@ -194,11 +207,13 @@ impl Profile {
 
     /// The smallest built-in space whose gamut holds every color the
     /// profile can encode: sRGB, then Display P3, Adobe RGB and Rec. 2020.
-    /// Rec. 2020 when none does (colors beyond it are clipped).
-    pub fn suggested_space(&self) -> Result<ColorSpace, IccError> {
-        if let Some(m) = self.info.matches {
-            return Ok(m);
-        }
+    /// Rec. 2020 when none does (colors beyond it are clipped). The space
+    /// the profile reproduces, when it matches one.
+    pub fn suggested_space(&self) -> ColorSpace {
+        self.suggested
+    }
+
+    fn gamut_space(&self) -> Result<ColorSpace, IccError> {
         // Linear Rec. 2020 holds the candidates' gamuts; the test then uses
         // exact matrices between linear spaces.
         let exec = self
@@ -282,7 +297,29 @@ impl Profile {
                 ColorSpace::LinearSrgb,
             ]
         };
+        // A matrix/TRC profile can only reproduce spaces with nearly its
+        // colorants. The bound is loose: colorants 0.02 apart already
+        // differ by several 8-bit steps in the primaries, so no candidate
+        // the full comparison would accept is skipped.
+        let shaper = self.inner.is_matrix_shaper()
+            && self.inner.lut_a_to_b_perceptual.is_none()
+            && self.inner.lut_a_to_b_colorimetric.is_none()
+            && self.inner.lut_a_to_b_saturation.is_none();
+        let near = |space: ColorSpace| {
+            let b = builtin(space);
+            let pairs = [
+                (self.inner.red_colorant, b.red_colorant),
+                (self.inner.green_colorant, b.green_colorant),
+                (self.inner.blue_colorant, b.blue_colorant),
+            ];
+            pairs.iter().all(|(p, q)| {
+                (p.x - q.x).abs() < 0.02 && (p.y - q.y).abs() < 0.02 && (p.z - q.z).abs() < 0.02
+            })
+        };
         for &space in candidates {
+            if shaper && !near(space) {
+                continue;
+            }
             let conv = self.converter(space)?;
             let mut out = vec![0f64; n * 4];
             conv.exec
@@ -442,7 +479,7 @@ mod tests {
             assert_eq!(p.info().matches, Some(space), "{space:?}");
             assert_eq!(p.info().kind, ProfileKind::Rgb);
             assert_eq!(p.info().description, space.label());
-            assert_eq!(p.suggested_space().expect("space"), space);
+            assert_eq!(p.suggested_space(), space);
         }
     }
 
@@ -501,7 +538,7 @@ mod tests {
         let p = Profile::parse(&prophoto()).expect("parse");
         assert_eq!(p.info().matches, None);
         assert_eq!(p.info().description, "Test ProPhoto");
-        assert_eq!(p.suggested_space().expect("space"), ColorSpace::Rec2020);
+        assert_eq!(p.suggested_space(), ColorSpace::Rec2020);
         // White and black stay white and black; a mid gray stays neutral.
         let conv = p.converter(ColorSpace::Rec2020).expect("converter");
         let mut px = vec![1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.5, 1.0];
@@ -526,7 +563,7 @@ mod tests {
         p.cicp = None;
         let p = Profile::parse(&p.encode().expect("encode")).expect("parse");
         assert_eq!(p.info().matches, None);
-        assert_eq!(p.suggested_space().expect("space"), ColorSpace::Srgb);
+        assert_eq!(p.suggested_space(), ColorSpace::Srgb);
     }
 
     #[test]

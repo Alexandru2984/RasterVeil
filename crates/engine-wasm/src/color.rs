@@ -155,7 +155,7 @@ pub fn manage_opened(
         Source::Kept => notes
             .push("The profile is kept with the document; Image ▸ Color Space applies it.".into()),
         Source::Profile(p) => {
-            let space = p.suggested_space().map_err(color_err)?;
+            let space = p.suggested_space();
             let conv = p.converter(space).map_err(color_err)?;
             doc.transact("Convert from Profile", |d| d.convert_with(&conv, space))?;
             notes.push(format!(
@@ -268,7 +268,7 @@ impl ProfileInfoCache {
                     "version": i.version,
                     "matches": i.matches,
                     "applied": i.matches == Some(doc.color_space),
-                    "suggested": p.suggested_space().ok(),
+                    "suggested": p.suggested_space(),
                 })
             }
             Err(e) => json!({
