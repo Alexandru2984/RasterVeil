@@ -95,7 +95,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm --filter @rasterveil/web build
-      - run: pnpm --filter @rasterveil/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @rasterveil/web exec playwright install --with-deps chromium firefox webkit
       - run: pnpm --filter @rasterveil/web test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
