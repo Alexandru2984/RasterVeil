@@ -44,4 +44,15 @@ Every one of these supports everything the editor requires:
   - that without the parameter the software adapter is declined;
   - device loss: recovery first, then the CPU fallback on a new canvas. Headless Chromium needs the flags in `apps/web/playwright.config.ts`; without them it loses the device on the first canvas present.
 - `e2e/threads.spec.ts` checks that the production build runs multithreaded when cross-origin isolated (4 threads), and that its exported pixels equal the single-threaded engine's after a blur and an unsharp mask.
-- Firefox and WebKit are not part of the automated suite yet. They meet the feature baseline, but they have not been verified end to end.
+- Firefox and WebKit projects run the editor, ICC, threads and deployment tests with Playwright's builds (Firefox 159 and WebKit 27.2 with Playwright 1.65). Their headless builds have no WebGPU adapter, so they use the CPU renderer. CI installs all three browsers. On a host without the Firefox and WebKit system libraries, run them in the Playwright image:
+
+  ```sh
+  docker run --rm --network none --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD:$PWD" -w "$PWD/apps/web" mcr.microsoft.com/playwright:v1.65.2-noble \
+    npx playwright test --project=firefox --project=webkit
+  ```
+
+  The first run found two incompatibilities, both fixed:
+  - WebKit refuses Blobs in IndexedDB in ephemeral sessions, which Playwright's contexts and Safari private windows use. The library now stores project bytes and thumbnails as ArrayBuffers, and still reads the Blobs that earlier versions wrote.
+  - Firefox fired a `cancel` event before the `change` event of a successful pick, so File ▸ Open ignored the file. Only `change` events now deliver files.
+- Playwright's WebKit is not Safari: Safari itself, Edge, and mobile browsers have not been tested.

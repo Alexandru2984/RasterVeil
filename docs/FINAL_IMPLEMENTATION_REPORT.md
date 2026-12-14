@@ -28,22 +28,22 @@ All image processing uses classical, deterministic algorithms. There is no gener
 
 | Suite | Result |
 |---|---|
-| Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 176 passed, including bit-identity across thread counts for filters, adjustments, compositing, the cache, tiles and the viewport |
+| Engine unit, property and round-trip tests (`cargo test`, excluding the API and GPU suites) | 190 passed, including bit-identity across thread counts for filters, adjustments, compositing, the cache, tiles and the viewport |
 | API unit tests and PostgreSQL integration flows | 16 and 6 passed |
 | GPU (`cargo test -p engine-gpu` and `-p engine-wasm --test gpu_commands`, Mesa lavapipe, `RV_REQUIRE_GPU=1`) | 32 passed. They cover:<br>• plan and allocator<br>• CPU/GPU equivalence for every blend mode, depth, adjustment, group, clipping, mask and fill case<br>• presentation and invalidation<br>• display conversion of non-sRGB documents, identical to the CPU at 1:1<br>• budget fallback and device loss<br>• filters bit-exact at u8/u16/f32, with selection and locks<br>• histogram bins identical<br>• offscreen thumbnails<br>• GPU filter commands and previews through the engine host |
-| Web unit tests (Vitest) | 24 passed |
-| Browser end-to-end (Playwright, Chromium) | The 7 editor tests and the deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
-| Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 5 passed against the production build:<br>• WebGPU frames equal CPU frames (0 of 839,280 pixels differ)<br>• a GPU-computed Gaussian blur equals the CPU result (no pixel differs by more than 1), with equal histogram statistics<br>• device-loss recovery and CPU fallback<br>• `?renderer=cpu`<br>• software adapters declined by default |
+| Web unit tests (Vitest) | 26 passed |
+| Browser end-to-end (Playwright 1.65: Chromium 159, Firefox 159, WebKit 27.2) | Against the production build, the 7 editor tests, the ICC test and the threads test passed in each browser. The deployment checks passed against the public site (release `56e7545264d2`); the cloud round trip passed against a local API |
+| Browser end-to-end, WebGPU (Playwright, Chromium on SwiftShader) | 6 passed against the production build:<br>• WebGPU frames equal CPU frames (0 of 839,280 pixels differ), also for a Display P3 document converted for display<br>• a GPU-computed Gaussian blur equals the CPU result (no pixel differs by more than 1), with equal histogram statistics<br>• device-loss recovery and CPU fallback<br>• `?renderer=cpu`<br>• software adapters declined by default |
 | Lints | `cargo clippy -D warnings`, `cargo fmt --check`, `tsc`, ESLint: clean |
 | Dependencies | `cargo audit`: 0 vulnerabilities (2 accepted "unmaintained" notices). `cargo deny` passes. `pnpm audit`: no vulnerabilities |
-| Fuzzing | 7 targets, 0 crashes; see `docs/security/fuzzing.md` |
+| Fuzzing | 8 targets, 0 crashes; see `docs/security/fuzzing.md` |
 | Interoperability | PSD validated in both directions against psd-tools 1.27 (renders match within 1/255). OpenRaster validated with Python `zipfile` and Pillow |
 
 ## Size and performance
 
 | Item | Value |
 |---|---|
-| Engine | WebAssembly: single-threaded build 5.96 MB (1.93 MB gzip-compressed), multithreaded build 6.25 MB (1.92 MB); a client downloads one |
+| Engine | WebAssembly: single-threaded build 6.01 MiB (1.98 MiB gzip-compressed), multithreaded build 6.29 MiB (1.96 MiB); a client downloads one |
 | Container images | API 66 MB, web 117 MB |
 | Benchmarks | Natively: full recomposite of a 2048², 4-layer document in 301 ms on 1 thread and 61 ms on 8; project save 1.2 GiB/s and load 2.3 GiB/s.<br>In Chromium (WebAssembly, 1080p, 4 layers, medians): recomposite 291 ms on 1 thread, 74 ms on 8; σ 8 Gaussian blur 826 → 152 ms; composite histogram 261 → 68 ms.<br>`/bench.html` compares CPU and WebGPU per operation on any device. All figures, with methodology, are in `docs/performance/` |
 
@@ -67,7 +67,7 @@ The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
 - Color management uses relative colorimetric intent only, without CMYK or soft-proofing, and the canvas is sRGB: wider working spaces are clipped to sRGB on screen.
 - PSD layer styles and adjustment layers are not converted.
 - Repair fill is diffusion-based; it does not synthesize texture.
-- Automated browser tests cover Chromium only.
+- Automated browser tests use Playwright's Chromium, Firefox and WebKit builds; Safari itself, Edge and mobile browsers have not been tested, and WebGPU is tested in Chromium only.
 
 ## Operator actions outstanding
 

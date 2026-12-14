@@ -22,7 +22,7 @@ Their seed corpora include files written by RasterVeil, by psd-tools and by Pyth
 ### `icc_profile`
 It was run on 2026-12-15, with the same flags. Its seeds are the 72 profiles under 64 KiB in Ubuntu's `/usr/share/color/icc`: RGB, gray, CMYK, Lab and named-color profiles from `icc-profiles-free` and related packages.
 
-It runs about 60 inputs per second, slower than the other targets, because every readable profile builds at least one moxcms transform with 64Ki-entry tables. An earlier version of the parser, which built up to eight transforms per profile, managed 24 per second.
+It runs about 60 inputs per second, slower than the other targets, because every readable profile builds at least one moxcms transform with 64Ki-entry tables. An earlier run managed 24 inputs per second. It used a smaller corpus of eight generated profiles, and a parser that built up to eight transforms per profile.
 
 ### `project_load`
 Its coverage is low by design. Random mutations break the header and index CRCs, so almost every input stops at the checksum checks. That validates the checks themselves.
