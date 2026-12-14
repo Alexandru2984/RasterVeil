@@ -4,26 +4,32 @@ import { notifyError } from "../state/ui";
 
 const ACCEPT = "image/*,.rvl,.psd,.psb,.ora,.tif,.tiff,.exr,.avif,.heic,.heif,.jxl,.svg";
 
-function pick(multiple: boolean): Promise<File[]> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ACCEPT;
-    input.multiple = multiple;
-    input.onchange = () => resolve([...(input.files ?? [])]);
-    input.oncancel = () => resolve([]);
-    input.click();
+/**
+ * Shows the browser's file picker and passes the chosen files to `onFiles`.
+ * Only a change event delivers files: Firefox may report a cancel before
+ * the change of a successful pick (observed under Playwright), so a
+ * cancel does not end the pick.
+ */
+function pick(multiple: boolean, onFiles: (files: File[]) => void): void {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ACCEPT;
+  input.multiple = multiple;
+  input.onchange = () => {
+    const files = [...(input.files ?? [])];
+    if (files.length) onFiles(files);
+  };
+  input.click();
+}
+
+export function openFilePicker(): void {
+  pick(true, (files) => void openFiles(files));
+}
+
+export function placeFilePicker(smart: boolean): void {
+  pick(false, ([file]) => {
+    if (file) void placeFile(file, smart);
   });
-}
-
-export async function openFilePicker(): Promise<void> {
-  const files = await pick(true);
-  if (files.length) await openFiles(files);
-}
-
-export async function placeFilePicker(smart: boolean): Promise<void> {
-  const [file] = await pick(false);
-  if (file) await placeFile(file, smart);
 }
 
 /** Pastes an image from the clipboard as a layer (or a new document). */
