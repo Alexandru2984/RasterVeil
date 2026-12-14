@@ -17,9 +17,19 @@ export interface ProjectMeta {
   autosave: boolean;
 }
 
+/**
+ * Stored form of the records. Bytes are written as ArrayBuffers: WebKit
+ * refuses Blobs in IndexedDB in ephemeral sessions (Safari private
+ * windows). Libraries written by earlier versions hold Blobs, which are
+ * still read.
+ */
+interface StoredMeta extends Omit<ProjectMeta, "thumbnail"> {
+  thumbnail: Blob | ArrayBuffer | null;
+}
+
 interface Schema extends DBSchema {
-  projects: { key: string; value: ProjectMeta; indexes: { updated: number } };
-  data: { key: string; value: { id: string; bytes: Blob } };
+  projects: { key: string; value: StoredMeta; indexes: { updated: number } };
+  data: { key: string; value: { id: string; bytes: Blob | ArrayBuffer } };
 }
 
 const DB_NAME = "rasterveil";
@@ -42,9 +52,19 @@ export function newProjectId(): string {
   return crypto.randomUUID();
 }
 
+function toMeta(rec: StoredMeta): ProjectMeta {
+  const t = rec.thumbnail;
+  return { ...rec, thumbnail: t instanceof ArrayBuffer ? new Blob([t], { type: "image/png" }) : t };
+}
+
+/** The view's bytes as an ArrayBuffer, without a copy when it spans its buffer. */
+function ownBuffer(v: Uint8Array<ArrayBuffer>): ArrayBuffer {
+  return v.byteOffset === 0 && v.byteLength === v.buffer.byteLength ? v.buffer : v.slice().buffer;
+}
+
 export async function listProjects(): Promise<ProjectMeta[]> {
   const all = await (await db()).getAll("projects");
-  return all.sort((a, b) => b.updated - a.updated);
+  return all.map(toMeta).sort((a, b) => b.updated - a.updated);
 }
 
 export async function putProject(
@@ -56,26 +76,28 @@ export async function putProject(
   const tx = d.transaction(["projects", "data"], "readwrite");
   const existing = await tx.objectStore("projects").get(meta.id);
   const now = Date.now();
-  const record: ProjectMeta = {
+  const record: StoredMeta = {
     ...meta,
     created: existing?.created ?? now,
     updated: now,
     size: bytes.byteLength,
-    thumbnail: thumbnail ? new Blob([thumbnail], { type: "image/png" }) : null,
+    thumbnail: thumbnail ? ownBuffer(thumbnail) : null,
   };
   await tx.objectStore("projects").put(record);
-  await tx.objectStore("data").put({ id: meta.id, bytes: new Blob([bytes], { type: "application/x-rasterveil" }) });
+  await tx.objectStore("data").put({ id: meta.id, bytes: ownBuffer(bytes) });
   await tx.done;
-  return record;
+  return toMeta(record);
 }
 
 export async function getProjectBytes(id: string): Promise<ArrayBuffer | null> {
   const rec = await (await db()).get("data", id);
-  return rec ? await rec.bytes.arrayBuffer() : null;
+  if (!rec) return null;
+  return rec.bytes instanceof ArrayBuffer ? rec.bytes : await rec.bytes.arrayBuffer();
 }
 
 export async function getProject(id: string): Promise<ProjectMeta | null> {
-  return (await (await db()).get("projects", id)) ?? null;
+  const rec = await (await db()).get("projects", id);
+  return rec ? toMeta(rec) : null;
 }
 
 export async function deleteProject(id: string): Promise<void> {
