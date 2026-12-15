@@ -52,7 +52,7 @@ export function ParamEditor<T extends object>({ params, value, onChange }: { par
             return (
               <label key={p.path} className="flex items-center justify-between gap-3 text-[11px] text-muted">
                 {p.label}
-                <Select ariaLabel={p.label} value={String(v)} onChange={(x) => onChange(setPath(value, p.path, x), true)} options={p.options} />
+                <Select ariaLabel={p.label} value={String(v)} onChange={(x) => onChange(setPath(value, p.path, p.numeric ? Number(x) : x), true)} options={p.options} />
               </label>
             );
           case "seed":
@@ -71,10 +71,81 @@ export function ParamEditor<T extends object>({ params, value, onChange }: { par
               </div>
             );
           }
+          case "matrix":
+            return <MatrixEditor key={p.path} param={p} value={Array.isArray(v) ? (v as number[]) : []} onChange={(m) => onChange(setPath(value, p.path, m), true)} />;
+          case "pins":
+            return <PinsEditor key={p.path} label={p.label} value={Array.isArray(v) ? (v as Pin[]) : []} onChange={(pins, final) => onChange(setPath(value, p.path, pins), final)} />;
         }
         return null;
       })}
     </div>
+  );
+}
+
+/** A square grid of number fields (Custom filter kernels). */
+function MatrixEditor({ param, value, onChange }: { param: Extract<Param, { kind: "matrix" }>; value: number[]; onChange: (m: number[]) => void }) {
+  const n = param.size;
+  return (
+    <fieldset className="grid gap-1">
+      <legend className="mb-1 text-[11px] text-muted">{param.label}</legend>
+      <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+        {Array.from({ length: n * n }, (_, i) => (
+          <input
+            key={i}
+            type="number"
+            aria-label={`${param.label} row ${Math.floor(i / n) + 1}, column ${(i % n) + 1}`}
+            className="h-7 w-full min-w-0 rounded border border-line bg-input px-1 text-center text-xs tabular-nums text-fg outline-none focus:border-accent"
+            min={param.min}
+            max={param.max}
+            step={1}
+            value={value[i] ?? 0}
+            onChange={(e) => {
+              const x = Number(e.target.value);
+              if (!Number.isFinite(x)) return;
+              const m = Array.from({ length: n * n }, (_, j) => value[j] ?? 0);
+              m[i] = Math.max(param.min, Math.min(param.max, Math.round(x)));
+              onChange(m);
+            }}
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+interface Pin {
+  x: number;
+  y: number;
+  blur: number;
+}
+
+/** Field Blur pins: each one's blur; pins are added and moved on the canvas. */
+function PinsEditor({ label, value, onChange }: { label: string; value: Pin[]; onChange: (pins: Pin[], final: boolean) => void }) {
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-[11px] text-muted">{label}</legend>
+      <p className="text-[11px] text-muted">Click the image to add a pin; drag a pin to move it.</p>
+      {value.map((pin, i) => (
+        <div key={i} className="flex items-end gap-2">
+          <div className="min-w-0 flex-1">
+            <Slider
+              label={`Pin ${i + 1} blur`}
+              value={pin.blur}
+              min={0}
+              max={500}
+              step={1}
+              decimals={0}
+              unit="px"
+              onChange={(b) => onChange(value.map((p, j) => (j === i ? { ...p, blur: b } : p)), false)}
+              onCommit={(b) => onChange(value.map((p, j) => (j === i ? { ...p, blur: b } : p)), true)}
+            />
+          </div>
+          <Button aria-label={`Remove pin ${i + 1}`} disabled={value.length <= 1} onClick={() => onChange(value.filter((_, j) => j !== i), true)}>
+            Remove
+          </Button>
+        </div>
+      ))}
+    </fieldset>
   );
 }
 

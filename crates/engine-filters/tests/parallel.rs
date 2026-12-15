@@ -50,6 +50,30 @@ fn filters() -> Vec<Filter> {
         Filter::EdgeDetect {
             operator: EdgeOperator::Laplacian,
         },
+        Filter::ReduceNoise(engine_filters::denoise::ReduceNoise {
+            strength: 8.0,
+            preserve_details: 0.3,
+            color_noise: 0.6,
+            sharpen_details: 0.4,
+        }),
+        Filter::SmartSharpen(engine_filters::sharpen::SmartSharpen::default()),
+        Filter::LensBlur(Box::new(engine_filters::bokeh::LensBlur {
+            radius: 40.0,
+            brightness: 0.5,
+            threshold: 0.8,
+            depth_source: engine_filters::bokeh::DepthSource::Transparency,
+            ..Default::default()
+        })),
+        Filter::Clouds {
+            foreground: [0.0; 3],
+            background: [1.0; 3],
+            seed: 9,
+        },
+        Filter::Wind {
+            method: engine_filters::stylize_extra::WindMethod::Wind,
+            direction: engine_filters::stylize_extra::WindDirection::FromRight,
+            seed: 2,
+        },
     ]
 }
 

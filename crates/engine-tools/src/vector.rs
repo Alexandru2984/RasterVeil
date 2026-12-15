@@ -109,7 +109,11 @@ pub fn render_smart(
                 c.haze = None;
                 c.apply(&cur, area)?
             }
-            other => other.apply(&cur, area)?,
+            other => {
+                let mut other = other.clone();
+                other.set_space(space);
+                other.apply(&cur, area)?
+            }
         };
         let mut next = cur.clone();
         let opacity = f.opacity.clamp(0.0, 1.0);
@@ -437,6 +441,17 @@ pub fn set_smart_filters(
 ) -> EngineResult<()> {
     for f in &filters {
         f.filter.validate()?;
+        if let engine_filters::Filter::LensBlur(l) = &f.filter
+            && matches!(
+                l.depth_source,
+                engine_filters::bokeh::DepthSource::LayerMask
+                    | engine_filters::bokeh::DepthSource::Channel
+            )
+        {
+            return Err(EngineError::InvalidParameter(
+                "Lens Blur as a smart filter reads depth only from transparency".into(),
+            ));
+        }
         if !(0.0..=1.0).contains(&f.opacity) {
             return Err(EngineError::InvalidParameter(
                 "filter opacity out of range".into(),

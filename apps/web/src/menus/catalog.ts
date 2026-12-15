@@ -1,17 +1,29 @@
 // Filters and adjustments with their parameter schemas. Values are in the
 // engine's units; `display` maps them to what the UI shows.
 
-import type { Adjustment, AdjustmentType, Filter, FilterType } from "@rasterveil/wasm-bridge";
+import type { Adjustment, AdjustmentType, BlurEffects, DocInfo, Filter, FilterType } from "@rasterveil/wasm-bridge";
 
 export type Display = "percent" | "byte" | "plain";
 
 export type Param =
   | { kind: "number"; path: string; label: string; min: number; max: number; step?: number; decimals?: number; unit?: string; display?: Display }
   | { kind: "bool"; path: string; label: string }
-  | { kind: "select"; path: string; label: string; options: readonly (readonly [string, string])[] }
+  | { kind: "select"; path: string; label: string; options: readonly (readonly [string, string])[]; numeric?: boolean }
   | { kind: "color"; path: string; label: string }
   | { kind: "seed"; path: string; label: string }
-  | { kind: "heading"; label: string };
+  | { kind: "heading"; label: string }
+  /** A square matrix of numbers (row by row). */
+  | { kind: "matrix"; path: string; label: string; size: number; min: number; max: number }
+  /** Field Blur pins, added and moved on the canvas. */
+  | { kind: "pins"; path: string; label: string };
+
+/** Current colors, for filters that render with them. */
+export interface FilterColors {
+  foreground: [number, number, number];
+  background: [number, number, number];
+}
+
+const DEFAULT_COLORS: FilterColors = { foreground: [0, 0, 0], background: [1, 1, 1] };
 
 export interface FilterDef {
   type: FilterType;
@@ -19,14 +31,41 @@ export interface FilterDef {
   group: string;
   params: Param[];
   /** Default value; `w`/`h` are the document size (for centers). */
-  make: (w: number, h: number) => Filter;
-  /** Whether the filter uses a center point (shown as % of the canvas). */
+  make: (w: number, h: number, colors?: FilterColors) => Filter;
+  /** Whether the filter uses a center point (set by clicking the canvas). */
   centered?: boolean;
+  /** The parameters for a document (e.g. listing its channels). */
+  dynamic?: (info: DocInfo, value: Filter, params: Param[]) => Param[];
+  /** Keeps a value consistent with the document after an edit. */
+  normalize?: (value: Filter, info: DocInfo) => Filter;
 }
 
 const pct = (path: string, label: string, min = 0, max = 1): Param => ({ kind: "number", path, label, min, max, step: 0.01, display: "percent", unit: "%" });
 const px = (path: string, label: string, min: number, max: number, decimals = 1): Param => ({ kind: "number", path, label, min, max, step: decimals ? 0.1 : 1, decimals, unit: "px" });
 const deg = (path: string, label: string, min = -360, max = 360): Param => ({ kind: "number", path, label, min, max, step: 1, decimals: 0, unit: "°" });
+const int = (path: string, label: string, min: number, max: number, unit?: string): Param => ({ kind: "number", path, label, min, max, step: 1, decimals: 0, unit });
+const levels = (path: string, label: string): Param => ({ kind: "number", path, label, min: 0, max: 1, step: 1 / 255, display: "byte", unit: "levels" });
+const color = (path: string, label: string): Param => ({ kind: "color", path, label });
+const seed: Param = { kind: "seed", path: "seed", label: "Seed" };
+const sel = (path: string, label: string, options: readonly (readonly [string, string])[]): Param => ({ kind: "select", path, label, options });
+
+const blurEffects = (): BlurEffects => ({ light_bokeh: 0, bokeh_color: 0, light_range: [0.75, 1], noise: 0, monochromatic: false, seed: 1 });
+const BLUR_EFFECT_PARAMS: Param[] = [
+  { kind: "heading", label: "Bokeh" },
+  pct("effects.light_bokeh", "Light bokeh"),
+  pct("effects.bokeh_color", "Bokeh color"),
+  levels("effects.light_range.0", "Light range from"),
+  levels("effects.light_range.1", "Light range to"),
+  { kind: "heading", label: "Noise" },
+  pct("effects.noise", "Amount", 0, 0.5),
+  { kind: "bool", path: "effects.monochromatic", label: "Monochromatic" },
+  { kind: "seed", path: "effects.seed", label: "Seed" },
+];
+const EDGE_MODES = [
+  ["wrap", "Wrap Around"],
+  ["repeat", "Repeat Edge Pixels"],
+  ["transparent", "Set to Transparent"],
+] as const;
 
 export const FILTERS: FilterDef[] = [
   { type: "gaussian-blur", label: "Gaussian Blur", group: "Blur", params: [px("radius", "Radius", 0.1, 250)], make: () => ({ type: "gaussian-blur", radius: 4 }) },
@@ -126,9 +165,380 @@ export const FILTERS: FilterDef[] = [
     ],
     make: () => ({ type: "lens-correction", k1: -0.1, k2: 0, scale: 1 }),
   },
+
+  // Blur
+  {
+    type: "lens-blur",
+    label: "Lens Blur",
+    group: "Blur",
+    params: [
+      { kind: "heading", label: "Iris" },
+      px("radius", "Radius", 0, 100),
+      {
+        kind: "select",
+        path: "blades",
+        label: "Shape",
+        numeric: true,
+        options: [
+          ["0", "Circle"],
+          ["3", "Triangle (3)"],
+          ["4", "Square (4)"],
+          ["5", "Pentagon (5)"],
+          ["6", "Hexagon (6)"],
+          ["7", "Heptagon (7)"],
+          ["8", "Octagon (8)"],
+        ],
+      },
+      pct("curvature", "Blade curvature"),
+      deg("rotation", "Rotation", 0, 360),
+      { kind: "heading", label: "Specular highlights" },
+      pct("brightness", "Brightness"),
+      levels("threshold", "Threshold"),
+      { kind: "heading", label: "Depth map" },
+      sel("depth_source", "Source", [
+        ["none", "None"],
+        ["transparency", "Transparency"],
+        ["layer-mask", "Layer Mask"],
+        ["channel", "Alpha channel"],
+      ]),
+      levels("focal_distance", "Blur focal distance"),
+      { kind: "bool", path: "invert", label: "Invert" },
+      { kind: "heading", label: "Noise" },
+      pct("noise", "Amount", 0, 0.5),
+      sel("distribution", "Distribution", [
+        ["uniform", "Uniform"],
+        ["gaussian", "Gaussian"],
+      ]),
+      { kind: "bool", path: "monochromatic", label: "Monochromatic" },
+      seed,
+    ],
+    dynamic: (info, v, params) => {
+      if (v.type !== "lens-blur" || v.depth_source !== "channel") return params;
+      const at = params.findIndex((p) => p.kind !== "heading" && p.path === "depth_source") + 1;
+      const channel: Param = { kind: "select", path: "depth_channel", label: "Depth channel", numeric: true, options: info.channels.length ? info.channels.map((c) => [String(c.id), c.name] as const) : [["0", "(no alpha channels)"]] };
+      return [...params.slice(0, at), channel, ...params.slice(at)];
+    },
+    // Reading depth from a channel starts with the first one.
+    normalize: (v, info) => (v.type === "lens-blur" && v.depth_source === "channel" && info.channels.length && !info.channels.some((c) => c.id === v.depth_channel) ? { ...v, depth_channel: info.channels[0]!.id } : v),
+    make: () => ({
+      type: "lens-blur",
+      radius: 15,
+      blades: 6,
+      curvature: 0,
+      rotation: 0,
+      brightness: 0,
+      threshold: 1,
+      depth_source: "none",
+      depth_channel: 0,
+      focal_distance: 0,
+      invert: false,
+      noise: 0,
+      distribution: "uniform",
+      monochromatic: false,
+      seed: 1,
+    }),
+  },
+
+  // Blur Gallery
+  {
+    type: "field-blur",
+    label: "Field Blur",
+    group: "Blur Gallery",
+    params: [{ kind: "pins", path: "pins", label: "Pins" }, ...BLUR_EFFECT_PARAMS],
+    make: (w, h) => ({ type: "field-blur", pins: [{ x: w / 2, y: h / 2, blur: 15 }], effects: blurEffects() }),
+  },
+  {
+    type: "iris-blur",
+    label: "Iris Blur",
+    group: "Blur Gallery",
+    centered: true,
+    params: [
+      px("blur", "Blur", 0, 500, 0),
+      px("radius.0", "Horizontal radius", 1, 10000, 0),
+      px("radius.1", "Vertical radius", 1, 10000, 0),
+      deg("angle", "Rotation", -180, 180),
+      pct("feather", "Transition"),
+      ...BLUR_EFFECT_PARAMS,
+    ],
+    make: (w, h) => ({ type: "iris-blur", center: [w / 2, h / 2], radius: [Math.round(w / 4), Math.round(h / 4)], angle: 0, feather: 0.5, blur: 15, effects: blurEffects() }),
+  },
+  {
+    type: "tilt-shift",
+    label: "Tilt-Shift",
+    group: "Blur Gallery",
+    centered: true,
+    params: [px("blur", "Blur", 0, 500, 0), deg("angle", "Rotation", -180, 180), px("focus", "Sharp band (half)", 0, 10000, 0), px("transition", "Transition", 0, 10000, 0), ...BLUR_EFFECT_PARAMS],
+    make: (w, h) => ({ type: "tilt-shift", center: [w / 2, h / 2], angle: 0, focus: Math.round(h / 10), transition: Math.round(h / 5), blur: 15, effects: blurEffects() }),
+  },
+
+  // Noise and sharpening
+  {
+    type: "reduce-noise",
+    label: "Reduce Noise",
+    group: "Noise",
+    params: [int("strength", "Strength", 0, 10), pct("preserve_details", "Preserve details"), pct("color_noise", "Reduce color noise"), pct("sharpen_details", "Sharpen details")],
+    make: () => ({ type: "reduce-noise", strength: 6, preserve_details: 0.6, color_noise: 0.45, sharpen_details: 0.25 }),
+  },
+  { type: "dust-and-scratches", label: "Dust & Scratches", group: "Noise", params: [px("radius", "Radius", 1, 100, 0), levels("threshold", "Threshold")], make: () => ({ type: "dust-and-scratches", radius: 1, threshold: 0 }) },
+  {
+    type: "smart-sharpen",
+    label: "Smart Sharpen",
+    group: "Sharpen",
+    params: [
+      pct("amount", "Amount", 0, 5),
+      px("radius", "Radius", 0.1, 64),
+      pct("reduce_noise", "Reduce noise"),
+      sel("remove", "Remove", [
+        ["gaussian", "Gaussian Blur"],
+        ["lens", "Lens Blur"],
+        ["motion", "Motion Blur"],
+      ]),
+      deg("angle", "Motion angle", -180, 180),
+      { kind: "heading", label: "Shadows" },
+      pct("shadow_fade", "Fade amount"),
+      pct("shadow_width", "Tonal width"),
+      { kind: "heading", label: "Highlights" },
+      pct("highlight_fade", "Fade amount"),
+      pct("highlight_width", "Tonal width"),
+    ],
+    make: () => ({ type: "smart-sharpen", amount: 2, radius: 1, reduce_noise: 0.1, remove: "lens", angle: 0, shadow_fade: 0, shadow_width: 0.5, highlight_fade: 0, highlight_width: 0.5 }),
+  },
+
+  // Render
+  {
+    type: "clouds",
+    label: "Clouds",
+    group: "Render",
+    params: [color("foreground", "Foreground"), color("background", "Background"), seed],
+    make: (_w, _h, c = DEFAULT_COLORS) => ({ type: "clouds", foreground: c.foreground, background: c.background, seed: 1 }),
+  },
+  {
+    type: "difference-clouds",
+    label: "Difference Clouds",
+    group: "Render",
+    params: [color("foreground", "Foreground"), color("background", "Background"), seed],
+    make: (_w, _h, c = DEFAULT_COLORS) => ({ type: "difference-clouds", foreground: c.foreground, background: c.background, seed: 1 }),
+  },
+  {
+    type: "lens-flare",
+    label: "Lens Flare",
+    group: "Render",
+    centered: true,
+    params: [
+      pct("brightness", "Brightness", 0.1, 3),
+      sel("lens", "Lens type", [
+        ["zoom", "50–300 mm Zoom"],
+        ["prime35", "35 mm Prime"],
+        ["prime105", "105 mm Prime"],
+        ["movie-prime", "Movie Prime"],
+      ]),
+    ],
+    make: (w, h) => ({ type: "lens-flare", center: [Math.round(w * 0.3), Math.round(h * 0.3)], brightness: 1, lens: "zoom" }),
+  },
+  {
+    type: "lighting-effects",
+    label: "Lighting Effects",
+    group: "Render",
+    centered: true,
+    params: [
+      sel("light", "Light", [
+        ["spot", "Spot"],
+        ["point", "Point"],
+        ["infinite", "Infinite"],
+      ]),
+      color("color", "Color"),
+      pct("intensity", "Intensity", 0, 2),
+      deg("direction", "Direction", -180, 180),
+      deg("elevation", "Elevation", 1, 90),
+      px("height", "Height", 1, 10000, 0),
+      deg("cone", "Spot cone", 1, 89),
+      pct("hotspot", "Spot softness"),
+      px("radius", "Point reach", 1, 20000, 0),
+      { kind: "heading", label: "Surface" },
+      pct("ambient", "Ambience"),
+      pct("gloss", "Gloss"),
+      pct("metallic", "Metallic"),
+      sel("texture", "Texture", [
+        ["none", "None"],
+        ["luminosity", "Luminosity"],
+        ["red", "Red"],
+        ["green", "Green"],
+        ["blue", "Blue"],
+        ["alpha", "Transparency"],
+      ]),
+      int("texture_height", "Texture height", 0, 100),
+    ],
+    make: (w, h) => ({
+      type: "lighting-effects",
+      light: "spot",
+      center: [w / 2, h / 2],
+      direction: 135,
+      elevation: 45,
+      height: Math.round(Math.max(w, h) / 2),
+      cone: 35,
+      hotspot: 0.5,
+      radius: Math.round(Math.max(w, h) / 2),
+      intensity: 1,
+      color: [1, 1, 1],
+      ambient: 0.2,
+      gloss: 0.3,
+      metallic: 0,
+      texture: "none",
+      texture_height: 50,
+    }),
+  },
+
+  // Distort
+  {
+    type: "ripple",
+    label: "Ripple",
+    group: "Distort",
+    params: [
+      pct("amount", "Amount", -9.99, 9.99),
+      sel("size", "Size", [
+        ["small", "Small"],
+        ["medium", "Medium"],
+        ["large", "Large"],
+      ]),
+    ],
+    make: () => ({ type: "ripple", amount: 1, size: "medium" }),
+  },
+  {
+    type: "shear",
+    label: "Shear",
+    group: "Distort",
+    params: [
+      pct("offsets.0", "Top", -1, 1),
+      pct("offsets.1", "Upper", -1, 1),
+      pct("offsets.2", "Middle", -1, 1),
+      pct("offsets.3", "Lower", -1, 1),
+      pct("offsets.4", "Bottom", -1, 1),
+      sel("mode", "Undefined areas", EDGE_MODES.slice(0, 2)),
+    ],
+    make: () => ({ type: "shear", offsets: [0, 0, 0.1, 0, 0], mode: "wrap" }),
+  },
+  {
+    type: "spherize",
+    label: "Spherize",
+    group: "Distort",
+    params: [
+      pct("amount", "Amount", -1, 1),
+      sel("mode", "Mode", [
+        ["normal", "Normal"],
+        ["horizontal", "Horizontal only"],
+        ["vertical", "Vertical only"],
+      ]),
+    ],
+    make: () => ({ type: "spherize", amount: 1, mode: "normal" }),
+  },
+  {
+    type: "zig-zag",
+    label: "ZigZag",
+    group: "Distort",
+    params: [
+      pct("amount", "Amount", -1, 1),
+      int("ridges", "Ridges", 1, 20),
+      sel("style", "Style", [
+        ["pond-ripples", "Pond ripples"],
+        ["out-from-center", "Out from center"],
+        ["around-center", "Around center"],
+      ]),
+    ],
+    make: () => ({ type: "zig-zag", amount: 0.1, ridges: 5, style: "pond-ripples" }),
+  },
+
+  // Stylize
+  {
+    type: "wind",
+    label: "Wind",
+    group: "Stylize",
+    params: [
+      sel("method", "Method", [
+        ["wind", "Wind"],
+        ["blast", "Blast"],
+        ["stagger", "Stagger"],
+      ]),
+      sel("direction", "Direction", [
+        ["from-right", "From the right"],
+        ["from-left", "From the left"],
+      ]),
+      seed,
+    ],
+    make: () => ({ type: "wind", method: "wind", direction: "from-right", seed: 1 }),
+  },
+  {
+    type: "tiles",
+    label: "Tiles",
+    group: "Stylize",
+    params: [
+      int("count", "Number of tiles", 1, 99),
+      pct("max_offset", "Maximum offset", 0.01, 0.99),
+      sel("fill", "Fill empty area with", [
+        ["background", "Background color"],
+        ["foreground", "Foreground color"],
+        ["inverse", "Inverse image"],
+        ["unaltered", "Unaltered image"],
+        ["transparent", "Transparency"],
+      ]),
+      color("foreground", "Foreground"),
+      color("background", "Background"),
+      seed,
+    ],
+    make: (_w, _h, c = DEFAULT_COLORS) => ({ type: "tiles", count: 10, max_offset: 0.1, fill: "background", foreground: c.foreground, background: c.background, seed: 1 }),
+  },
+  {
+    type: "extrude",
+    label: "Extrude",
+    group: "Stylize",
+    params: [
+      sel("kind", "Type", [
+        ["blocks", "Blocks"],
+        ["pyramids", "Pyramids"],
+      ]),
+      px("size", "Size", 2, 255, 0),
+      px("depth", "Depth", 1, 255, 0),
+      { kind: "bool", path: "random", label: "Random depth (else level-based)" },
+      { kind: "bool", path: "solid_front", label: "Solid front faces" },
+      { kind: "bool", path: "mask_incomplete", label: "Mask incomplete blocks" },
+      seed,
+    ],
+    make: () => ({ type: "extrude", kind: "blocks", size: 30, depth: 30, random: true, solid_front: false, mask_incomplete: false, seed: 1 }),
+  },
+  {
+    type: "diffuse",
+    label: "Diffuse",
+    group: "Stylize",
+    params: [
+      sel("mode", "Mode", [
+        ["normal", "Normal"],
+        ["darken-only", "Darken only"],
+        ["lighten-only", "Lighten only"],
+        ["anisotropic", "Anisotropic"],
+      ]),
+      seed,
+    ],
+    make: () => ({ type: "diffuse", mode: "normal", seed: 1 }),
+  },
+  { type: "glowing-edges", label: "Glowing Edges", group: "Stylize", params: [int("width", "Edge width", 1, 14), int("brightness", "Edge brightness", 0, 20), int("smoothness", "Smoothness", 1, 15)], make: () => ({ type: "glowing-edges", width: 2, brightness: 6, smoothness: 5 }) },
+
+  // Other
+  {
+    type: "custom",
+    label: "Custom",
+    group: "Other",
+    params: [{ kind: "matrix", path: "kernel", label: "Kernel", size: 5, min: -999, max: 999 }, int("scale", "Scale", 1, 9999), int("offset", "Offset", -9999, 9999)],
+    make: () => ({ type: "custom", kernel: [0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, -1, 5, -1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0], scale: 1, offset: 0 }),
+  },
+  {
+    type: "offset",
+    label: "Offset",
+    group: "Other",
+    params: [int("horizontal", "Horizontal", -30000, 30000, "px"), int("vertical", "Vertical", -30000, 30000, "px"), sel("mode", "Undefined areas", EDGE_MODES)],
+    make: (w, h) => ({ type: "offset", horizontal: Math.round(w / 2), vertical: Math.round(h / 2), mode: "wrap" }),
+  },
 ];
 
-export const FILTER_GROUPS = ["Blur", "Sharpen", "Noise", "Stylize", "Pixelate", "Distort", "Other"];
+export const FILTER_GROUPS = ["Blur", "Blur Gallery", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Other"];
 
 export function filterDef(type: string): FilterDef | undefined {
   return FILTERS.find((f) => f.type === type);

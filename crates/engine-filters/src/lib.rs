@@ -8,15 +8,20 @@
 
 pub mod adjust;
 pub mod blur;
+pub mod bokeh;
 pub mod camera_raw;
 pub mod curves;
+pub mod denoise;
 pub mod distort;
 pub mod filter;
 pub mod freq;
 pub mod generate;
 pub mod morph;
+pub mod render;
 pub mod resample;
+pub mod sharpen;
 pub mod stylize;
+pub mod stylize_extra;
 
 pub use adjust::{Adjustment, PreparedAdjustment};
 pub use camera_raw::CameraRaw;

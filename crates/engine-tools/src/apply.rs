@@ -14,7 +14,9 @@ use engine_core::ids::LayerId;
 use engine_core::mask::MaskGrid;
 use engine_document::Document;
 use engine_document::layer::{LayerKind, Locks, RasterContent};
+use engine_filters::bokeh::{DepthMap, DepthSource};
 use engine_filters::{Adjustment, Filter, Halo, PreparedAdjustment, camera_raw};
+use std::sync::Arc;
 
 pub const CHUNK: i32 = 1024;
 
@@ -293,9 +295,10 @@ pub fn apply_filter(
     })
 }
 
-/// Camera Raw takes its frame, color space and, for Dehaze, the
-/// atmospheric light of the whole region from the document, so that every
-/// chunk is developed alike.
+/// What filters take from the document: the color space (filters that work
+/// in linear light), Lens Blur's depth map, and Camera Raw's frame and, for
+/// Dehaze, the atmospheric light of the whole region, so that every chunk
+/// is developed alike.
 fn with_context(
     doc: &Document,
     id: LayerId,
@@ -303,20 +306,47 @@ fn with_context(
     region: IRect,
     filter: &Filter,
 ) -> EngineResult<Filter> {
-    let Filter::CameraRaw(c) = filter else {
-        return Ok(filter.clone());
-    };
-    let mut c = c.clone();
-    c.space = doc.color_space;
-    c.frame = Some(region);
-    c.haze = None;
-    if c.dehaze > 0.0 && !region.is_empty() {
-        c.haze = Some(camera_raw::estimate_haze(
-            &reduced(doc, id, target, region, 1 << 20)?,
-            c.space,
-        ));
+    let mut filter = filter.clone();
+    filter.set_space(doc.color_space);
+    match &mut filter {
+        Filter::CameraRaw(c) => {
+            c.frame = Some(region);
+            c.haze = None;
+            if c.dehaze > 0.0 && !region.is_empty() {
+                c.haze = Some(camera_raw::estimate_haze(
+                    &reduced(doc, id, target, region, 1 << 20)?,
+                    c.space,
+                ));
+            }
+        }
+        Filter::LensBlur(l) => {
+            l.depth = match l.depth_source {
+                DepthSource::LayerMask => {
+                    let mask = doc
+                        .layer(id)
+                        .and_then(|l| l.mask.as_ref())
+                        .filter(|_| target == Target::Pixels)
+                        .ok_or_else(|| {
+                            EngineError::InvalidParameter(
+                                "Lens Blur: the layer has no mask to read depth from".into(),
+                            )
+                        })?;
+                    DepthMap(Some((Arc::new(mask.grid.clone()), mask.offset)))
+                }
+                DepthSource::Channel => {
+                    let ch = doc.channel(l.depth_channel).ok_or_else(|| {
+                        EngineError::InvalidParameter(
+                            "Lens Blur: the depth channel does not exist".into(),
+                        )
+                    })?;
+                    DepthMap(Some((Arc::new(ch.mask.clone()), (0, 0))))
+                }
+                DepthSource::None | DepthSource::Transparency => DepthMap::default(),
+            };
+        }
+        _ => {}
     }
-    Ok(Filter::CameraRaw(c))
+    Ok(filter)
 }
 
 /// `region` of a plane box-averaged down to about `max_pixels`.
@@ -450,6 +480,80 @@ mod tests {
         doc.undo();
         let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
         assert!(r.pixels.shares_all_tiles(&snap.pixels));
+    }
+
+    #[test]
+    fn lens_blur_reads_depth_from_a_channel_or_the_layer_mask() {
+        let (mut doc, id) = doc_with_content(200, 100);
+        // Depth: black (in focus at 0) on the left half, white on the right.
+        let mut depth = MaskGrid::new(0);
+        depth.fill_rect(IRect::new(100, 0, 100, 100), 255);
+        let ch = doc
+            .transact("c", |d| d.add_channel("Depth", depth.clone()))
+            .expect("channel");
+        let before = doc
+            .layer(id)
+            .and_then(|l| l.raster())
+            .cloned()
+            .expect("raster");
+        let blur = |source, channel| {
+            Filter::LensBlur(Box::new(engine_filters::bokeh::LensBlur {
+                radius: 8.0,
+                depth_source: source,
+                depth_channel: channel,
+                ..Default::default()
+            }))
+        };
+        apply_filter(
+            &mut doc,
+            id,
+            Target::Pixels,
+            &blur(DepthSource::Channel, ch),
+        )
+        .expect("apply");
+        let after = doc.layer(id).and_then(|l| l.raster()).expect("raster");
+        let same = |x, y| before.pixels.pixel(x, y) == after.pixels.pixel(x, y);
+        assert!(same(20, 50) && same(80, 50));
+        assert!(!same(150, 50));
+        // Missing sources are errors.
+        assert!(
+            apply_filter(
+                &mut doc,
+                id,
+                Target::Pixels,
+                &blur(DepthSource::Channel, ch + 7)
+            )
+            .is_err()
+        );
+        assert!(
+            apply_filter(
+                &mut doc,
+                id,
+                Target::Pixels,
+                &blur(DepthSource::LayerMask, 0)
+            )
+            .is_err()
+        );
+        // A layer mask works the same way.
+        doc.transact("m", |d| {
+            let mut mask = engine_document::layer::LayerMask::reveal_all();
+            mask.grid = depth.clone();
+            d.layer_mut(id)?.mask = Some(mask);
+            Ok(())
+        })
+        .expect("mask");
+        let ctx = with_context(
+            &doc,
+            id,
+            Target::Pixels,
+            IRect::new(0, 0, 200, 100),
+            &blur(DepthSource::LayerMask, 0),
+        )
+        .expect("context");
+        let Filter::LensBlur(l) = ctx else {
+            panic!("not lens blur")
+        };
+        assert!(l.depth.0.is_some());
     }
 
     #[test]

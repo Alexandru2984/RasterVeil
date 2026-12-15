@@ -12,7 +12,7 @@ Last reviewed: 2026-12-15. The status columns describe the code on `main`.
 | Tools | Move, transform (free, skew, distort, perspective, mesh warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, brush, clone, eraser, gradient, bucket, blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
 | Camera Raw | Camera Raw Filter (white balance, exposure, tone, texture, clarity, dehaze, vibrance, color mixer, color grading, noise reduction, sharpening, vignette), also as a smart filter; DNG import developed with the file's camera profile |
 | Adjustments | Brightness/Contrast, Exposure, Gamma, Levels, Curves, Hue/Saturation, Vibrance, Color Balance, White Balance, Channel Mixer, Black & White, Invert, Threshold, Posterize, Gradient Map, Photo Filter, Selective Color, 3D LUT, Shadows/Highlights |
-| Filters | Gaussian, box, motion, spin, zoom, surface and bilateral blur; median; sharpen, unsharp mask, high pass; noise; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither; morphology; frequency filters; twirl, pinch, wave, polar coordinates, displace, lens correction; liquify |
+| Filters | Gaussian, box, motion, spin, zoom, surface, bilateral and lens blur; Field, Iris and Tilt-Shift blur; median, Reduce Noise, Dust & Scratches; sharpen, unsharp mask, Smart Sharpen, high pass; noise; Clouds, Difference Clouds, Lens Flare, Lighting Effects; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither, Wind, Tiles, Extrude, Diffuse, Glowing Edges; morphology, Custom, Offset; frequency filters; twirl, pinch, wave, ripple, shear, spherize, zigzag, polar coordinates, displace, lens correction; liquify |
 | Automation | Actions panel (record, play, stop steps, dialog toggles, tool recording, sets saved to files), Batch on files, folders or open documents |
 | Selection | Quick Selection, Select and Mask (edge refinement, smooth, feather, contrast, shift edge, color decontamination, output to selection, layer mask or new layer), Color Range, feather, expand, contract, border, smooth, transparency and mask as selection, alpha channels, Save/Load Selection, Quick Mask, luminosity selection |
 | Engine | Multithreaded WebAssembly, WebGPU compositing and filters, deterministic results across thread counts |
@@ -28,7 +28,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 3 | Select and Mask (refine edge, decontaminate colors), Quick Selection tool | P1 | Guided-filter matting; graph cut on brushed seeds | Done (no Refine Edge Brush, Smart Radius or brushes inside the dialog) |
 | 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Done (DNG only: proprietary raw files need conversion to DNG; adjustments apply to the rendered 16-bit image) |
 | 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Done (no `.atn` import; recorded coordinates are in pixels) |
-| 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Planned |
+| 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Done (Blur Gallery filters run one at a time; Lighting Effects has one light) |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Planned |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Planned |
 | 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Planned |
@@ -77,3 +77,11 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
   - Coordinates are recorded in pixels.
   - Opening, saving and exporting are not steps; Batch writes the output.
   - Actions live in the browser's storage, not in cloud projects.
+
+### Filters
+
+- Blur: Lens Blur (aperture shape, specular highlights, depth from transparency, a layer mask or an alpha channel, noise). Blur Gallery: Field Blur with pins placed on the canvas, Iris Blur and Tilt-Shift, with light bokeh and noise.
+- Noise: Reduce Noise and Dust & Scratches. Sharpen: Smart Sharpen (Gaussian, lens or motion blur removal, noise reduction, shadow and highlight fades).
+- Render: Clouds, Difference Clouds, Lens Flare (four lens types) and Lighting Effects (spot, point or infinite light, texture channel).
+- Distort: Ripple, Shear, Spherize and ZigZag. Stylize: Wind, Tiles, Extrude, Diffuse and Glowing Edges. Other: Custom (5×5) and Offset.
+- Algorithms, differences from Photoshop and tests: [algorithms/filters.md](algorithms/filters.md).

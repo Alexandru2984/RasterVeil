@@ -341,10 +341,11 @@ pub fn canny(input: &ImageBuf, sigma: f32, low: f32, high: f32) -> EngineResult<
     Ok(dst)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NoiseDistribution {
     Uniform,
+    #[default]
     Gaussian,
 }
 

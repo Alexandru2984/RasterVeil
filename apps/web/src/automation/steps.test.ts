@@ -1,5 +1,6 @@
 // @vitest-environment node
 import type { Command, DocInfo, LayerInfo } from "@rasterveil/wasm-bridge";
+import { FILTERS } from "../menus/catalog";
 import { describe, expect, it } from "vitest";
 import { outputName } from "./batch";
 import { DEFAULT_SETS } from "./defaults";
@@ -109,6 +110,12 @@ describe("recorded commands", () => {
     const other = doc([[8, "Background"]], 8, { channels: [{ id: 11, name: "Alpha 1", color: [255, 0, 0], opacity: 0.5 }] });
     expect(resolve(load, other, new Map())).toMatchObject({ channel: 11 });
     expect(resolve(fill, other, new Map([["save", { layers: [], channels: [11] }]]))).toMatchObject({ id: 8, target: { channel: 11 } });
+    // Lens Blur's depth channel.
+    const lens = FILTERS.find((f) => f.type === "lens-blur")?.make(10, 10);
+    if (lens?.type !== "lens-blur") throw new Error("no lens blur");
+    const blur = generalize({ cmd: "apply-filter", id: 1, target: "pixels", filter: { ...lens, depth_source: "channel", depth_channel: 3 } }, before, ctx());
+    expect(blur.filter).toMatchObject({ depth_channel: { $channel: "name", name: "Alpha 1" } });
+    expect(resolve(blur, other, new Map())).toMatchObject({ filter: { depth_channel: 11 } });
   });
 
   it("are recorded when they add a history state, or select layers", () => {

@@ -153,6 +153,9 @@ export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): R
   if ("channel" in out) out.channel = channelRef(out.channel, before, ctx);
   const t = out.target;
   if (t && typeof t === "object" && "channel" in t) out.target = { channel: channelRef((t as { channel: unknown }).channel, before, ctx) };
+  // Lens Blur can read depth from an alpha channel.
+  const f = out.filter;
+  if (isObj(f) && f.type === "lens-blur" && f.depth_source === "channel") out.filter = { ...f, depth_channel: channelRef(f.depth_channel, before, ctx) };
   return out;
 }
 
@@ -214,6 +217,8 @@ export function resolve(rec: RecordedCommand, info: DocInfo, created: Created): 
   if ("channel" in out) out.channel = resolveChannel(out.channel, info, created);
   const t = out.target;
   if (isObj(t) && "channel" in t) out.target = { channel: resolveChannel(t.channel, info, created) };
+  const f = out.filter;
+  if (isObj(f) && f.type === "lens-blur" && f.depth_source === "channel") out.filter = { ...f, depth_channel: resolveChannel(f.depth_channel, info, created) };
   return out as unknown as Command;
 }
 

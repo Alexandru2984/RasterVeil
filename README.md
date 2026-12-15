@@ -38,12 +38,17 @@ Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color b
 All of them are available destructively or as adjustment layers.
 
 ### Filters
-- **Blur:** Gaussian, box, motion, spin, zoom, surface, bilateral, median.
-- **Sharpen:** sharpen, unsharp mask, high pass.
-- **Noise and edges:** noise, emboss, find edges, Canny edges.
-- **Stylize:** oil paint, mosaic, halftone, dither, morphology.
-- **Frequency:** FFT low-pass and high-pass.
-- **Distort:** twirl, pinch, wave, polar coordinates, lens correction, displace.
+- **Blur:** Gaussian, box, motion, spin, zoom, surface, bilateral, Lens Blur (aperture shape, specular highlights, depth map).
+- **Blur Gallery:** Field Blur (pins placed on the image), Iris Blur, Tilt-Shift, with light bokeh and grain.
+- **Noise:** add noise, median, Reduce Noise, Dust & Scratches.
+- **Sharpen:** sharpen, unsharp mask, Smart Sharpen (removes Gaussian, lens or motion blur), high pass.
+- **Render:** Clouds, Difference Clouds, Lens Flare, Lighting Effects.
+- **Stylize:** emboss, find edges, Canny edges, oil paint, Wind, Tiles, Extrude, Diffuse, Glowing Edges.
+- **Pixelate:** mosaic, halftone, dither.
+- **Distort:** twirl, pinch, wave, ripple, shear, spherize, zigzag, polar coordinates, lens correction, displace.
+- **Other:** morphology, Custom (5×5 kernel), Offset, FFT low-pass and high-pass.
+
+See [docs/algorithms/filters.md](docs/algorithms/filters.md) for how the newer filters work.
 
 - **Camera Raw Filter** (Shift+Ctrl+A):
   - white balance, exposure, contrast, highlights, shadows, whites, blacks;

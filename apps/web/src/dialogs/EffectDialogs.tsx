@@ -2,7 +2,8 @@ import { BLEND_MODES, type Adjustment, type BlendMode, type Command, type Combin
 import { ArrowDown, ArrowUp, Plus, Trash } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { rgb3, toCss } from "../lib/color";
-import { adjustmentDef, filterDef, FILTERS, SHADOWS_HIGHLIGHTS, type FilterDef, type Param } from "../menus/catalog";
+import { setCanvasPick } from "../canvas/pick";
+import { adjustmentDef, filterDef, FILTERS, SHADOWS_HIGHLIGHTS, type FilterColors, type FilterDef, type Param } from "../menus/catalog";
 import { BLEND_OPTIONS } from "../panels/OptionsBar";
 import { Preview } from "../state/actions";
 import { activeDoc, isPlaneTarget, layerById, targetLabel, useActiveDoc } from "../state/docs";
@@ -91,11 +92,56 @@ function centerParams(def: FilterDef): Param[] {
     : [];
 }
 
+/** The foreground and background colors, for filters that render with them. */
+export function filterColors(): FilterColors {
+  const t = useTools.getState();
+  return { foreground: rgb3(t.foreground), background: rgb3(t.background) };
+}
+
+const MAX_PINS = 32;
+
+/**
+ * Lets a filter dialog place its center (or Field Blur's pins) by clicking
+ * and dragging on the canvas.
+ */
+function useFilterPoints(def: FilterDef | undefined, value: Filter | null, setValue: (f: (v: Filter | null) => Filter | null) => void) {
+  const pins = value?.type === "field-blur" ? value.pins : null;
+  const center = value && "center" in value && def?.centered ? value.center : null;
+  const key = JSON.stringify(pins ?? center);
+  useEffect(() => {
+    if (pins) {
+      setCanvasPick({
+        marks: pins.map((p) => ({ x: p.x, y: p.y })),
+        place: () => (pins.length < MAX_PINS ? pins.length : null),
+        move: (i, p) =>
+          setValue((v) => {
+            if (v?.type !== "field-blur") return v;
+            const next = [...v.pins];
+            next[i] = { x: Math.round(p.x), y: Math.round(p.y), blur: next[i]?.blur ?? next[next.length - 1]?.blur ?? 15 };
+            return { ...v, pins: next };
+          }),
+      });
+    } else if (center) {
+      setCanvasPick({
+        marks: [{ x: center[0], y: center[1] }],
+        place: () => 0,
+        move: (_i, p) => setValue((v) => (v && "center" in v ? ({ ...v, center: [Math.round(p.x), Math.round(p.y)] } as Filter) : v)),
+      });
+    } else {
+      return;
+    }
+    return () => setCanvasPick(null);
+    // The points are in `key`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}
+
 export function FilterDialog({ filter, initial }: { filter: string; initial?: Filter }) {
   const d = activeDoc();
   const def = filter === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(filter);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
-  const [value, setValue] = useState<Filter | null>(() => (def && d ? (initial?.type === def.type ? structuredClone(initial) : def.make(d.info.width, d.info.height)) : null));
+  const [value, setValue] = useState<Filter | null>(() => (def && d ? (initial?.type === def.type ? structuredClone(initial) : def.make(d.info.width, d.info.height, filterColors())) : null));
+  useFilterPoints(def, value, setValue);
   const [preview, setPreview] = useState(true);
   const plane = !!d && isPlaneTarget(d.target);
   const smart = layer?.kind === "smart-object" && !plane;
@@ -108,10 +154,11 @@ export function FilterDialog({ filter, initial }: { filter: string; initial?: Fi
   const p = useDialogPreview(def?.label ?? "Filter", command, preview);
   if (!def || !value || !d || !(layer || plane)) return null;
   const on = targetLabel(d);
-  const params = [...def.params, ...centerParams(def).map((x) => (x.kind === "number" ? { ...x, max: x.path.endsWith(".0") ? d.info.width : d.info.height } : x))];
+  const params = [...(def.dynamic ? def.dynamic(d.info, value, def.params) : def.params), ...centerParams(def).map((x) => (x.kind === "number" ? { ...x, max: x.path.endsWith(".0") ? d.info.width : d.info.height } : x))];
   return (
     <Dialog open modal={false} onClose={() => void p.cancel()} title={`${def.label}${smart ? " (smart filter)" : on ? ` (${on})` : ""}`} footer={<PreviewFooter preview={preview} setPreview={setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready} />}>
-      {params.length ? <ParamEditor params={params} value={value} onChange={(v) => setValue(v)} /> : <p className="text-xs text-muted">This filter has no settings.</p>}
+      {params.length ? <ParamEditor params={params} value={value} onChange={(v) => setValue(def.normalize ? def.normalize(v, d.info) : v)} /> : <p className="text-xs text-muted">This filter has no settings.</p>}
+      {def.centered && <p className="mt-3 text-[11px] text-muted">Click or drag on the image to move the center.</p>}
       {d.info.selection.active && d.target !== "selection" && <p className="mt-3 text-[11px] text-muted">Applied inside the selection.</p>}
     </Dialog>
   );
@@ -567,7 +614,7 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
                 const src = layer.smart;
                 if (!src) return;
                 const f = add === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(add);
-                const filter = add === CAMERA_RAW_TYPE ? cameraRawFilter(CAMERA_RAW_DEFAULTS) : f?.make(src.sourceWidth, src.sourceHeight);
+                const filter = add === CAMERA_RAW_TYPE ? cameraRawFilter(CAMERA_RAW_DEFAULTS) : f?.make(src.sourceWidth, src.sourceHeight, filterColors());
                 if (!filter) return;
                 setFilters([...filters, { filter, enabled: true, opacity: 1, blend_mode: "normal" }]);
                 setSel(filters.length);

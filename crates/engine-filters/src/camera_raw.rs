@@ -896,7 +896,7 @@ fn white_balance_matrix(t: f32, m: f32, to_xyz: &[[f64; 3]; 3]) -> [[f32; 3]; 3]
 // ------------------------------------------------------------- filters
 
 /// Box mean with radius `r`, windows clipped at the borders.
-fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let n = w * h;
     let mut tmp = vec![0.0f32; n];
     rows_mut(&mut tmp, w, n, |y, row| {
@@ -961,7 +961,7 @@ fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 }
 
 /// Guided filter mean coefficients `(ā, b̄)` of `p` guided by `guide`.
-fn guided_coefficients(
+pub(crate) fn guided_coefficients(
     guide: &[f32],
     p: &[f32],
     w: usize,
@@ -1048,7 +1048,7 @@ fn guided(guide: &[f32], p: &[f32], g: Grid, r: usize, eps: f32) -> Vec<f32> {
 }
 
 /// Gaussian blur of one channel (edges clamped).
-fn gauss1(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+pub(crate) fn gauss1(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     let k = gaussian_kernel(sigma);
     let r = k.len() / 2;
     let n = w * h;

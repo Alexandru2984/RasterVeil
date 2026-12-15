@@ -188,9 +188,104 @@ export type Filter =
   | { type: "polar-coordinates" }
   | { type: "lens-correction"; k1: number; k2: number; scale: number }
   | { type: "shadows-highlights"; shadows: number; highlights: number; radius: number }
-  | ({ type: "camera-raw" } & CameraRawSettings);
+  | ({ type: "camera-raw" } & CameraRawSettings)
+  | { type: "reduce-noise"; strength: number; preserve_details: number; color_noise: number; sharpen_details: number }
+  | { type: "dust-and-scratches"; radius: number; threshold: number }
+  | {
+      type: "smart-sharpen";
+      amount: number;
+      radius: number;
+      reduce_noise: number;
+      remove: "gaussian" | "lens" | "motion";
+      angle: number;
+      shadow_fade: number;
+      shadow_width: number;
+      highlight_fade: number;
+      highlight_width: number;
+    }
+  | {
+      type: "lens-blur";
+      radius: number;
+      /** 0 for a circle, or 3–8. */
+      blades: number;
+      curvature: number;
+      rotation: number;
+      brightness: number;
+      threshold: number;
+      depth_source: "none" | "transparency" | "layer-mask" | "channel";
+      depth_channel: number;
+      focal_distance: number;
+      invert: boolean;
+      noise: number;
+      distribution: "uniform" | "gaussian";
+      monochromatic: boolean;
+      seed: number;
+    }
+  | { type: "field-blur"; pins: BlurPin[]; effects: BlurEffects }
+  | { type: "iris-blur"; center: [number, number]; radius: [number, number]; angle: number; feather: number; blur: number; effects: BlurEffects }
+  | { type: "tilt-shift"; center: [number, number]; angle: number; focus: number; transition: number; blur: number; effects: BlurEffects }
+  | { type: "clouds"; foreground: [number, number, number]; background: [number, number, number]; seed: number }
+  | { type: "difference-clouds"; foreground: [number, number, number]; background: [number, number, number]; seed: number }
+  | { type: "lens-flare"; center: [number, number]; brightness: number; lens: "zoom" | "prime35" | "prime105" | "movie-prime" }
+  | {
+      type: "lighting-effects";
+      light: "point" | "spot" | "infinite";
+      center: [number, number];
+      direction: number;
+      elevation: number;
+      height: number;
+      cone: number;
+      hotspot: number;
+      radius: number;
+      intensity: number;
+      color: [number, number, number];
+      ambient: number;
+      gloss: number;
+      metallic: number;
+      texture: "none" | "luminosity" | "red" | "green" | "blue" | "alpha";
+      texture_height: number;
+    }
+  | { type: "ripple"; amount: number; size: "small" | "medium" | "large" }
+  | { type: "shear"; offsets: number[]; mode: EdgeMode }
+  | { type: "spherize"; amount: number; mode: "normal" | "horizontal" | "vertical" }
+  | { type: "zig-zag"; amount: number; ridges: number; style: "around-center" | "out-from-center" | "pond-ripples" }
+  | { type: "offset"; horizontal: number; vertical: number; mode: EdgeMode }
+  | { type: "wind"; method: "wind" | "blast" | "stagger"; direction: "from-right" | "from-left"; seed: number }
+  | {
+      type: "tiles";
+      count: number;
+      max_offset: number;
+      fill: "background" | "foreground" | "inverse" | "unaltered" | "transparent";
+      foreground: [number, number, number];
+      background: [number, number, number];
+      seed: number;
+    }
+  | { type: "extrude"; kind: "blocks" | "pyramids"; size: number; depth: number; random: boolean; solid_front: boolean; mask_incomplete: boolean; seed: number }
+  | { type: "diffuse"; mode: "normal" | "darken-only" | "lighten-only" | "anisotropic"; seed: number }
+  | { type: "glowing-edges"; width: number; brightness: number; smoothness: number }
+  | { type: "custom"; kernel: number[]; scale: number; offset: number };
 
 export type FilterType = Filter["type"];
+
+/** How Shear and Offset fill what moves out of the region. */
+export type EdgeMode = "wrap" | "repeat" | "transparent";
+
+/** A Field Blur pin: a document position and the blur there (px). */
+export interface BlurPin {
+  x: number;
+  y: number;
+  blur: number;
+}
+
+/** Bokeh and grain of the Blur Gallery filters (all 0–1). */
+export interface BlurEffects {
+  light_bokeh: number;
+  bokeh_color: number;
+  light_range: [number, number];
+  noise: number;
+  monochromatic: boolean;
+  seed: number;
+}
 
 /** A Color Grading wheel: hue 0–360, saturation 0–100, luminance −100–100. */
 export interface CameraRawWheel {

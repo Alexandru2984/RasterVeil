@@ -16,6 +16,7 @@ import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../too
 import { panBy } from "../tools/navigation";
 import type { ToolContext, ToolEvent } from "../tools/types";
 import { MaskOverlay, hidesAnts } from "./maskOverlay";
+import { canvasPick, drawPickMarks, pickAt } from "./pick";
 import { TextEditor } from "./TextEditor";
 import { Welcome } from "./Welcome";
 
@@ -58,7 +59,7 @@ export function Viewport() {
   entryRef.current = entry;
   const outlineRef = useRef<{ doc: number; revision: number; path: Path2D | null; complex: boolean } | null>(null);
   const dirtyRef = useRef(true);
-  const pressed = useRef<{ pan: { screen: Vec; view: ViewParams } | null; tool: boolean; guide: boolean }>({ pan: null, tool: false, guide: false });
+  const pressed = useRef<{ pan: { screen: Vec; view: ViewParams } | null; tool: boolean; guide: boolean; pick: number | null }>({ pan: null, tool: false, guide: false, pick: null });
   const spaceRef = useRef(false);
 
   const redraw = useCallback(() => {
@@ -264,7 +265,8 @@ export function Viewport() {
       const e = entryRef.current;
       if (ui.showSelection && !(e && hidesAnts(e))) drawSelection(g, ctx, outlineRef.current, phase);
       if (ui.showGuides) drawGuides(g, ctx);
-      TOOLS[useTools.getState().tool].overlay?.(g, ctx);
+      if (canvasPick()) drawPickMarks(g, ctx);
+      else TOOLS[useTools.getState().tool].overlay?.(g, ctx);
       if (ui.showRulers && Math.abs(ctx.view.rotation) < 1e-9) drawRulers(g, ctx);
     };
     raf = requestAnimationFrame(frame);
@@ -351,6 +353,15 @@ export function Viewport() {
       pressed.current.guide = true;
       return;
     }
+    const pick = canvasPick();
+    if (pick) {
+      // A dialog is placing points: drag the one under the pointer, or
+      // place a new one.
+      const i = pickAt(ctx, te.screen) ?? pick.place(te.doc);
+      pressed.current.pick = i;
+      if (i !== null) pick.move(i, te.doc, false);
+      return;
+    }
     pressed.current.tool = true;
     TOOLS[useTools.getState().tool].down?.(te, ctx);
     setCursor(TOOLS[useTools.getState().tool].cursor(ctx, te));
@@ -373,6 +384,12 @@ export function Viewport() {
     }
     if (p.guide) {
       dragGuide(te, ctx);
+      return;
+    }
+    const pick = canvasPick();
+    if (pick) {
+      if (p.pick !== null) pick.move(p.pick, te.doc, false);
+      if (!spaceRef.current) setCursor(p.pick !== null || pickAt(ctx, te.screen) !== null ? "move" : "crosshair");
       return;
     }
     const t = TOOLS[useTools.getState().tool];
@@ -399,6 +416,12 @@ export function Viewport() {
     if (p.guide) {
       p.guide = false;
       if (ctx) void finishGuideDrag(ctx);
+      return;
+    }
+    if (p.pick !== null) {
+      const i = p.pick;
+      p.pick = null;
+      if (ctx) canvasPick()?.move(i, toEvent(e, ctx).doc, true);
       return;
     }
     if (!p.tool) return;
