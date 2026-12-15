@@ -4,6 +4,7 @@ use crate::channels::AlphaChannel;
 use crate::dirty::DirtyRegion;
 use crate::history::{CanvasProps, History, HistoryEntry, Snapshot, visit_layer_tiles};
 use crate::layer::{Layer, LayerKind, RasterContent};
+use crate::mode::{ImageMode, Projector};
 use crate::selection::Selection;
 use engine_color::ColorSpace;
 use engine_core::MAX_DIMENSION;
@@ -56,6 +57,7 @@ pub struct Document {
     pub dpi: f64,
     depth: BitDepth,
     pub color_space: ColorSpace,
+    mode: ImageMode,
     pub metadata: DocMetadata,
     layers: FxHashMap<LayerId, Layer>,
     root: Vec<LayerId>,
@@ -76,6 +78,35 @@ pub struct Document {
     dirty: DirtyRegion,
     saved_state: Option<u64>,
     structure_revision: u64,
+}
+
+/// Projects a raster layer's pixels inside `rects` (document space) onto a
+/// mode, in blocks. Returns whether anything changed.
+fn project_raster(r: &mut RasterContent, rects: &[IRect], proj: &Projector) -> bool {
+    let bounds = r.bounds();
+    let mut changed = false;
+    for rect in rects {
+        let area = rect.intersect(&bounds);
+        let mut y = area.y;
+        while y < area.bottom() {
+            let h = 512.min(area.bottom() - y);
+            let mut x = area.x;
+            while x < area.right() {
+                let w = 512.min(area.right() - x);
+                let block = IRect::new(x, y, w, h);
+                if let Ok(mut b) = engine_core::buffer::ImageBuf::new(block) {
+                    r.pixels.read_into(&mut b, r.offset);
+                    if proj.project(&mut b, false) {
+                        r.pixels.write_from(&b, block, r.offset);
+                        changed = true;
+                    }
+                }
+                x += w;
+            }
+            y += h;
+        }
+    }
+    changed
 }
 
 pub fn validate_dimensions(width: u32, height: u32) -> EngineResult<()> {
@@ -103,6 +134,7 @@ impl Document {
             dpi: 72.0,
             depth,
             color_space: ColorSpace::Srgb,
+            mode: ImageMode::Rgb,
             metadata: DocMetadata::default(),
             layers: FxHashMap::default(),
             root: Vec::new(),
@@ -281,6 +313,7 @@ impl Document {
             tx.depth -= 1;
             return false;
         }
+        self.project_touched();
         let Some(tx) = self.tx.take() else {
             return false;
         };
@@ -423,6 +456,60 @@ impl Document {
             depth: self.depth,
             color_space: self.color_space,
             icc_profile: self.metadata.icc_profile.clone(),
+            mode: self.mode.clone(),
+        }
+    }
+
+    /// Image ▸ Mode: the values pixels may take.
+    pub fn mode(&self) -> &ImageMode {
+        &self.mode
+    }
+
+    /// Sets the mode (one undoable step with the rest of the transaction).
+    /// Pixels are not converted: callers convert them first.
+    pub fn set_mode(&mut self, mode: ImageMode) -> EngineResult<()> {
+        self.require_tx()?;
+        mode.validate()?;
+        self.touch_canvas();
+        self.mode = mode;
+        self.mark_all_dirty();
+        Ok(())
+    }
+
+    /// Internal: sets the mode without history (project loading).
+    pub fn load_mode(&mut self, mode: ImageMode) -> EngineResult<()> {
+        mode.validate()?;
+        self.mode = mode;
+        self.dirty.add_full();
+        Ok(())
+    }
+
+    /// Projects the pixels the open transaction changed onto the mode.
+    fn project_touched(&mut self) {
+        let Some(tx) = &self.tx else { return };
+        if self.mode == ImageMode::Rgb || tx.dirty.is_empty() {
+            return;
+        }
+        let canvas = self.canvas_rect();
+        let rects: Vec<IRect> = if tx.dirty.is_full() {
+            vec![canvas]
+        } else {
+            tx.dirty.rects().to_vec()
+        };
+        let mut ids: Vec<LayerId> = tx.touched.iter().copied().collect();
+        ids.sort();
+        let proj = Projector::new(&self.mode, self.color_space);
+        for id in ids {
+            let rev = self.next_revision();
+            let Some(l) = self.layers.get_mut(&id) else {
+                continue;
+            };
+            let LayerKind::Raster(r) = &mut l.kind else {
+                continue;
+            };
+            if project_raster(r, &rects, &proj) {
+                l.revision = rev;
+            }
         }
     }
 
@@ -925,6 +1012,19 @@ impl Document {
         conv: &dyn engine_color::PixelConverter,
         space: ColorSpace,
     ) -> EngineResult<()> {
+        self.map_colors(conv)?;
+        self.touch_canvas();
+        self.color_space = space;
+        self.metadata.icc_profile = None;
+        self.mark_all_dirty();
+        Ok(())
+    }
+
+    /// Converts every layer's pixels and colors (text, shapes, fills,
+    /// gradient stops, smart object sources) with `conv`, keeping the
+    /// document's color space. Adjustment parameters and layer style colors
+    /// are kept as they are.
+    pub fn map_colors(&mut self, conv: &dyn engine_color::PixelConverter) -> EngineResult<()> {
         self.require_tx()?;
         let color = |c: [f32; 3]| -> EngineResult<[f32; 3]> {
             let mut px = [c[0], c[1], c[2], 1.0];
@@ -973,9 +1073,6 @@ impl Document {
                 LayerKind::Group { .. } | LayerKind::Adjustment(_) => {}
             }
         }
-        self.touch_canvas();
-        self.color_space = space;
-        self.metadata.icc_profile = None;
         self.mark_all_dirty();
         Ok(())
     }
@@ -1102,6 +1199,7 @@ impl Document {
             self.depth = c.depth;
             self.color_space = c.color_space;
             self.metadata.icc_profile = c.icc_profile.clone();
+            self.mode = c.mode.clone();
             self.dirty.add_full();
         }
         if !snap.layers.is_empty() {

@@ -94,6 +94,7 @@ pub fn document_info(doc: &Document) -> Value {
         "depth": doc.depth(),
         "dpi": doc.dpi,
         "colorSpace": doc.color_space,
+        "mode": doc.mode(),
         "hasIccProfile": doc.metadata.icc_profile.is_some(),
         "sourceFormat": doc.metadata.source_format,
         "modified": doc.is_modified(),

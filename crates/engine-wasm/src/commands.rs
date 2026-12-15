@@ -21,6 +21,7 @@ use engine_tools::channels::{ChannelProps, CompositeChannel};
 use engine_tools::fill::{FillOptions, MagicEraseOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
+use engine_tools::mode::ModeTarget;
 use engine_tools::refine::{QuickSelectOptions, RefineOptions};
 use engine_tools::region::Target;
 use engine_tools::retouch::ContentAwareFill;
@@ -108,6 +109,14 @@ pub enum Command {
     },
     SetDepth {
         depth: BitDepth,
+    },
+    /// Image ▸ Mode: RGB Color, Grayscale, Indexed Color or Duotone.
+    ConvertMode {
+        mode: ModeTarget,
+    },
+    /// Image ▸ Mode ▸ Color Table (Indexed Color).
+    SetColorTable {
+        palette: Vec<[u8; 3]>,
     },
     /// Converts pixels to `space` (`convert`), or only re-tags the document.
     SetColorSpace {
@@ -666,6 +675,8 @@ impl Command {
             self,
             Command::ApplyFilter { .. }
                 | Command::ApplyImage { .. }
+                | Command::ConvertMode { .. }
+                | Command::SetColorTable { .. }
                 | Command::ApplyAdjustment { .. }
                 | Command::AutoAdjust { .. }
                 | Command::Equalize { .. }

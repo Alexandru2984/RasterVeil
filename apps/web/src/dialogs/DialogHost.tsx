@@ -7,6 +7,7 @@ import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 import { ApplyImageDialog, CalculationsDialog, TrimDialog } from "./ImageDialogs";
+import { ColorTableDialog, DuotoneDialog, GrayscaleDialog, IndexedColorDialog } from "./ModeDialogs";
 import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
@@ -29,6 +30,14 @@ export function DialogHost() {
       return <CalculationsDialog key={key} />;
     case "trim":
       return <TrimDialog key={key} />;
+    case "grayscale":
+      return <GrayscaleDialog key={key} />;
+    case "indexed-color":
+      return <IndexedColorDialog key={key} />;
+    case "duotone":
+      return <DuotoneDialog key={key} />;
+    case "color-table":
+      return <ColorTableDialog key={key} />;
     case "rotate-arbitrary":
       return <RotateArbitraryDialog key={key} />;
     case "color-space":

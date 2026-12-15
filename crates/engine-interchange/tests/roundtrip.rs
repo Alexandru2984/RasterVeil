@@ -283,3 +283,86 @@ fn malformed_input_is_rejected_without_panicking() {
     assert!(psd::read(&psd_bytes, "x", &small).is_err());
     assert!(ora::read(&ora_bytes, "x", &small).is_err());
 }
+
+/// Grays every color of the document and sets Grayscale, as Image ▸ Mode does.
+struct Gray;
+impl engine_color::PixelConverter for Gray {
+    fn convert_straight(&self, rgba: &mut [f32]) -> Result<(), engine_color::icc::IccError> {
+        for p in rgba.chunks_exact_mut(4) {
+            let g =
+                engine_document::mode::gray_of(engine_color::ColorSpace::Srgb, [p[0], p[1], p[2]]);
+            p[..3].fill(g);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn psd_round_trip_keeps_grayscale_and_indexed_modes() {
+    use engine_document::mode::{ImageMode, IndexedColors};
+    let mut doc = sample(BitDepth::U8);
+    doc.transact("gray", |d| {
+        d.map_colors(&Gray)?;
+        d.set_mode(ImageMode::Grayscale)
+    })
+    .expect("gray");
+    let out = psd::write(&doc).expect("write");
+    // Mode 1, two channels (gray and transparency).
+    assert_eq!(u16::from_be_bytes([out.bytes[24], out.bytes[25]]), 1);
+    assert_eq!(u16::from_be_bytes([out.bytes[12], out.bytes[13]]), 2);
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read")
+        .document;
+    assert_eq!(back.mode(), &ImageMode::Grayscale);
+    let (mut n1, mut n2) = (vec![], vec![]);
+    names(&doc, doc.root(), &mut n1);
+    names(&back, back.root(), &mut n2);
+    assert_eq!(n1, n2, "layer tree");
+    let d = max_diff(&doc, &back);
+    assert!(d <= 3.0 / 255.0, "composite differs by {d}");
+
+    // Indexed: a flat image on a three-color table with transparency.
+    let mut doc = Document::new("i", 40, 20, BitDepth::U8).expect("doc");
+    let table = vec![[255, 0, 0], [0, 128, 0], [0, 0, 255]];
+    doc.transact("setup", |d| {
+        let id = d.alloc_id();
+        let mut rc = RasterContent::new(BitDepth::U8);
+        let mut b = ImageBuf::new(IRect::new(0, 0, 40, 20))?;
+        for y in 0..20 {
+            for x in 0..40 {
+                let c = table[(x / 10) as usize % 3];
+                let a = if x >= 30 { 0.0 } else { 1.0 };
+                b.set(
+                    x,
+                    y,
+                    [
+                        c[0] as f32 / 255.0 * a,
+                        c[1] as f32 / 255.0 * a,
+                        c[2] as f32 / 255.0 * a,
+                        a,
+                    ],
+                );
+            }
+        }
+        rc.pixels.write_from(&b, b.rect, (0, 0));
+        d.insert_above(Layer::new(id, "Index", LayerKind::Raster(rc)), None)?;
+        d.set_mode(ImageMode::Indexed(IndexedColors {
+            palette: table.clone(),
+            transparency: true,
+        }))
+    })
+    .expect("indexed");
+    let out = psd::write(&doc).expect("write");
+    assert_eq!(u16::from_be_bytes([out.bytes[24], out.bytes[25]]), 2);
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read")
+        .document;
+    assert_eq!(
+        back.mode(),
+        &ImageMode::Indexed(IndexedColors {
+            palette: table,
+            transparency: true
+        })
+    );
+    assert_eq!(max_diff(&doc, &back), 0.0);
+}

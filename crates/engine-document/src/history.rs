@@ -23,6 +23,7 @@ pub struct CanvasProps {
     pub depth: BitDepth,
     pub color_space: engine_color::ColorSpace,
     pub icc_profile: Option<std::sync::Arc<Vec<u8>>>,
+    pub mode: crate::mode::ImageMode,
 }
 
 #[derive(Clone, Debug, Default)]

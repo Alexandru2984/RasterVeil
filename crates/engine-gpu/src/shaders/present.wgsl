@@ -42,8 +42,10 @@ struct View {
     m20: i32,
     m21: i32,
     m22: i32,
-    pad0: u32,
-    pad1: u32,
+    // View transform (0 = none, engine-render `ViewLut`) and its gamut
+    // warning color, packed RGB.
+    lut: u32,
+    warning: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -52,6 +54,51 @@ struct View {
 // 256 decode entries (16-bit linear light), then 65536 encode entries
 // (linear → sRGB 8-bit) packed four per word.
 @group(0) @binding(3) var<storage, read> display_lut: array<u32>;
+// 33³ grid points (red fastest): RGB and a gamut flag, 16 bits each.
+@group(0) @binding(4) var<storage, read> view_lut: array<u32>;
+
+const LUT_LAST: u32 = 32u;
+
+fn lut_at(r: u32, g: u32, b: u32) -> vec4<u32> {
+    let i = ((b * 33u + g) * 33u + r) * 2u;
+    let w0 = view_lut[i];
+    let w1 = view_lut[i + 1u];
+    return vec4<u32>(w0 & 0xFFFFu, w0 >> 16u, w1 & 0xFFFFu, w1 >> 16u);
+}
+
+fn lerp_lut(x: vec4<u32>, y: vec4<u32>, t: u32) -> vec4<u32> {
+    return (x * (255u - t) + y * t + 127u) / 255u;
+}
+
+// View transform of a premultiplied pixel (engine-render display.rs
+// `ViewLut::apply`): integer trilinear interpolation.
+fn apply_lut(p: vec4<u32>) -> vec4<u32> {
+    let a = p.w;
+    if view.lut == 0u || a == 0u {
+        return p;
+    }
+    var s = p.xyz;
+    if a != 255u {
+        s = min((p.xyz * 255u + a / 2u) / a, vec3<u32>(255u));
+    }
+    let pos = s * LUT_LAST;
+    let i0 = pos / 255u;
+    let f = pos % 255u;
+    let i1 = min(i0 + 1u, vec3<u32>(LUT_LAST));
+    let c00 = lerp_lut(lut_at(i0.x, i0.y, i0.z), lut_at(i1.x, i0.y, i0.z), f.x);
+    let c10 = lerp_lut(lut_at(i0.x, i1.y, i0.z), lut_at(i1.x, i1.y, i0.z), f.x);
+    let c01 = lerp_lut(lut_at(i0.x, i0.y, i1.z), lut_at(i1.x, i0.y, i1.z), f.x);
+    let c11 = lerp_lut(lut_at(i0.x, i1.y, i1.z), lut_at(i1.x, i1.y, i1.z), f.x);
+    let c = lerp_lut(lerp_lut(c00, c10, f.y), lerp_lut(c01, c11, f.y), f.z);
+    var e = (c.xyz * 255u + 32767u) / 65535u;
+    if c.w >= 32768u {
+        e = vec3<u32>(view.warning & 0xFFu, (view.warning >> 8u) & 0xFFu, (view.warning >> 16u) & 0xFFu);
+    }
+    if a == 255u {
+        return vec4<u32>(e, a);
+    }
+    return vec4<u32>((e * a + 127u) / 255u, a);
+}
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -147,7 +194,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let bot = c + (d - c) * tx;
         p = vec4<u32>(top + (bot - top) * ty + 0.5);
     }
-    p = to_display(p);
+    p = to_display(apply_lut(p));
     let cs = max(view.checker, 1u);
     var checker = rgb(view.dark);
     if ((sx / cs) + (sy / cs)) % 2u == 0u {

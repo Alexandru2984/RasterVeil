@@ -154,8 +154,14 @@ struct ViewGpu {
     display: u32,
     /// Its fixed-point matrix, row-major.
     m: [i32; 9],
-    _pad: [u32; 2],
+    /// View transform (engine-render `ViewLut`): 0 = none.
+    lut: u32,
+    /// Its gamut warning color, packed RGB.
+    warning: u32,
 }
+
+/// The view transform grid: two words (RGB and flag, 16 bits each) per point.
+const VIEW_LUT_WORDS: usize = 2 * engine_render::display::VIEW_LUT_SIZE.pow(3);
 
 /// Display conversion tables: 256 decode entries, then the 65536-entry
 /// encode table packed four bytes per word.
@@ -406,6 +412,7 @@ impl Pipelines {
                 storage(1, true, fs),
                 storage(2, true, fs),
                 storage(3, true, fs),
+                storage(4, true, fs),
             ],
         });
         let present_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -527,6 +534,10 @@ pub struct GpuRenderer {
     /// for.
     display_lut: wgpu::Buffer,
     display_space: Option<engine_color::ColorSpace>,
+    /// View transform grid, the transform to apply and the one uploaded.
+    view_lut: wgpu::Buffer,
+    view_lut_want: Option<std::sync::Arc<engine_render::display::ViewLut>>,
+    view_lut_loaded: Option<std::sync::Arc<engine_render::display::ViewLut>>,
     pub(crate) consts: u32,
     stack_capacity_levels: u64,
     /// Filter and analysis pipelines and buffers, created on first use.
@@ -573,6 +584,12 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let view_lut = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("view transform"),
+            size: (VIEW_LUT_WORDS * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let r = GpuRenderer {
             budget,
             pipes,
@@ -588,6 +605,9 @@ impl GpuRenderer {
             view_uniform,
             display_lut,
             display_space: None,
+            view_lut,
+            view_lut_want: None,
+            view_lut_loaded: None,
             consts,
             stack_capacity_levels: 2,
             filters: None,
@@ -1158,6 +1178,12 @@ impl GpuRenderer {
 
     /// Renders `view` of the document into `target` (a surface texture or
     /// an offscreen texture of `format`).
+    /// The view transform (Duotone inks, soft proof) of the next frames;
+    /// `None` for none. Uploaded once per transform.
+    pub fn set_view_lut(&mut self, lut: Option<std::sync::Arc<engine_render::display::ViewLut>>) {
+        self.view_lut_want = lut;
+    }
+
     pub fn render(
         &mut self,
         doc_id: u32,
@@ -1223,6 +1249,28 @@ impl GpuRenderer {
             self.display_space = Some(doc.color_space);
         }
         let m = display.map_or([[0; 3]; 3], |t| t.matrix);
+        if let Some(l) = &self.view_lut_want
+            && !self
+                .view_lut_loaded
+                .as_ref()
+                .is_some_and(|u| std::sync::Arc::ptr_eq(u, l))
+        {
+            let words: Vec<u32> = l
+                .data
+                .iter()
+                .flat_map(|e| {
+                    [
+                        e[0] as u32 | (e[1] as u32) << 16,
+                        e[2] as u32 | (e[3] as u32) << 16,
+                    ]
+                })
+                .collect();
+            self.ctx
+                .queue
+                .write_buffer(&self.view_lut, 0, bytemuck::cast_slice(&words));
+            self.view_lut_loaded = Some(l.clone());
+        }
+        let lut_warning = self.view_lut_want.as_ref().map(|l| pack(l.warning));
         let vg = ViewGpu {
             a: inv.a as f32,
             b: inv.b as f32,
@@ -1248,7 +1296,8 @@ impl GpuRenderer {
             m: [
                 m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
             ],
-            _pad: [0; 2],
+            lut: lut_warning.is_some() as u32,
+            warning: lut_warning.unwrap_or(0),
         };
         let queue = &self.ctx.queue;
         queue.write_buffer(&self.view_uniform, 0, bytemuck::bytes_of(&vg));
@@ -1276,6 +1325,10 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: self.display_lut.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.view_lut.as_entire_binding(),
                 },
             ],
         });

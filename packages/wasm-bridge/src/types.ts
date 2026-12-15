@@ -496,6 +496,17 @@ export interface MemoryStats {
   budget: number;
 }
 
+/** One ink of a duotone. `curve`: `[input, output]` coverage pairs in 0–1,
+ *  from input 0 to 1; input coverage is `1 − gray`. */
+export interface Ink {
+  name: string;
+  color: [number, number, number];
+  curve: [number, number][];
+}
+
+/** Image ▸ Mode. Pixels stay RGBA; the mode restricts their values. */
+export type ImageMode = { type: "rgb" } | { type: "grayscale" } | { type: "indexed"; palette: [number, number, number][]; transparency: boolean } | { type: "duotone"; inks: Ink[] };
+
 export interface DocInfo {
   id: number;
   name: string;
@@ -504,6 +515,8 @@ export interface DocInfo {
   depth: BitDepth;
   dpi: number;
   colorSpace: ColorSpace;
+  /** Image ▸ Mode. */
+  mode: ImageMode;
   hasIccProfile: boolean;
   /** The embedded color profile, when the document has one. */
   iccProfile: IccProfileInfo | null;

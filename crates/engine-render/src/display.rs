@@ -103,9 +103,121 @@ impl DisplayTransform {
     }
 }
 
+/// Grid points per axis of a [`ViewLut`].
+pub const VIEW_LUT_SIZE: usize = 33;
+
+/// A per-pixel view transform applied before the display conversion:
+/// Duotone inks and the soft proof of Proof Colors, with the gamut warning.
+/// A 33³ grid over 8-bit working-space RGB, interpolated trilinearly in
+/// integer arithmetic that the WebGPU presenter reproduces exactly.
+pub struct ViewLut {
+    /// Per grid point (red fastest, then green, then blue): RGB as 16-bit
+    /// encoded working-space values, and a flag (65535: out of gamut).
+    pub data: Vec<[u16; 4]>,
+    /// Color shown for out-of-gamut pixels (8-bit working-space RGB).
+    pub warning: [u8; 3],
+}
+
+impl ViewLut {
+    /// Samples `f` (encoded RGB in 0–1 → encoded RGB, out of gamut) at the
+    /// grid points.
+    pub fn build(warning: [u8; 3], f: impl Fn([f32; 3]) -> ([f32; 3], bool)) -> ViewLut {
+        let n = VIEW_LUT_SIZE;
+        let step = 1.0 / (n - 1) as f32;
+        let mut data = Vec::with_capacity(n * n * n);
+        for b in 0..n {
+            for g in 0..n {
+                for r in 0..n {
+                    let (c, out) = f([r as f32 * step, g as f32 * step, b as f32 * step]);
+                    let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                    data.push([q(c[0]), q(c[1]), q(c[2]), if out { 65535 } else { 0 }]);
+                }
+            }
+        }
+        ViewLut { data, warning }
+    }
+
+    fn at(&self, r: u32, g: u32, b: u32) -> [u32; 4] {
+        let n = VIEW_LUT_SIZE as u32;
+        self.data[((b * n + g) * n + r) as usize].map(u32::from)
+    }
+
+    /// Transforms one premultiplied RGBA8 pixel.
+    #[inline]
+    pub fn apply(&self, p: [u8; 4]) -> [u8; 4] {
+        let a = p[3] as u32;
+        if a == 0 {
+            return p;
+        }
+        let s = |v: u8| {
+            if a == 255 {
+                v as u32
+            } else {
+                ((v as u32 * 255 + a / 2) / a).min(255)
+            }
+        };
+        let last = VIEW_LUT_SIZE as u32 - 1;
+        let pos = [s(p[0]), s(p[1]), s(p[2])].map(|v| v * last);
+        let i0 = pos.map(|v| v / 255);
+        let f = pos.map(|v| v % 255);
+        let i1 = i0.map(|v| (v + 1).min(last));
+        let lerp = |x: [u32; 4], y: [u32; 4], t: u32| -> [u32; 4] {
+            std::array::from_fn(|k| (x[k] * (255 - t) + y[k] * t + 127) / 255)
+        };
+        let c00 = lerp(
+            self.at(i0[0], i0[1], i0[2]),
+            self.at(i1[0], i0[1], i0[2]),
+            f[0],
+        );
+        let c10 = lerp(
+            self.at(i0[0], i1[1], i0[2]),
+            self.at(i1[0], i1[1], i0[2]),
+            f[0],
+        );
+        let c01 = lerp(
+            self.at(i0[0], i0[1], i1[2]),
+            self.at(i1[0], i0[1], i1[2]),
+            f[0],
+        );
+        let c11 = lerp(
+            self.at(i0[0], i1[1], i1[2]),
+            self.at(i1[0], i1[1], i1[2]),
+            f[0],
+        );
+        let c0 = lerp(c00, c10, f[1]);
+        let c1 = lerp(c01, c11, f[1]);
+        let c = lerp(c0, c1, f[2]);
+        let e: [u32; 3] = if c[3] >= 32768 {
+            self.warning.map(u32::from)
+        } else {
+            [0, 1, 2].map(|k| (c[k] * 255 + 32767) / 65535)
+        };
+        let pm = |v: u32| if a == 255 { v } else { (v * a + 127) / 255 } as u8;
+        [pm(e[0]), pm(e[1]), pm(e[2]), p[3]]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_luts_interpolate_and_flag() {
+        // The identity reproduces every 8-bit color.
+        let id = ViewLut::build([128, 128, 128], |c| (c, false));
+        for v in 0..=255u8 {
+            assert_eq!(id.apply([v, 255 - v, v / 2, 255]), [v, 255 - v, v / 2, 255]);
+        }
+        assert_eq!(id.apply([0, 0, 0, 0]), [0, 0, 0, 0]);
+        assert_eq!(id.apply([64, 32, 16, 128]), [64, 32, 16, 128]);
+        // Grid points are exact; between them, linear interpolation.
+        let inv = ViewLut::build([0; 3], |c| (c.map(|v| 1.0 - v), false));
+        assert_eq!(inv.apply([0, 255, 128, 255]), [255, 0, 127, 255]);
+        // Out-of-gamut regions show the warning color.
+        let warn = ViewLut::build([10, 20, 30], |c| (c, c[0] > 0.5));
+        assert_eq!(warn.apply([255, 0, 0, 255]), [10, 20, 30, 255]);
+        assert_eq!(warn.apply([0, 0, 0, 255]), [0, 0, 0, 255]);
+    }
 
     #[test]
     fn srgb_is_presented_unchanged() {

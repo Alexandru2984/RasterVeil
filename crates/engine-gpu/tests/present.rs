@@ -182,6 +182,57 @@ fn display_conversion_matches_the_cpu_viewport() {
 }
 
 #[test]
+fn view_transforms_match_the_cpu_viewport() {
+    // Duotone inks and soft proofs are a 33³ grid with integer trilinear
+    // interpolation and a gamut flag: both renderers apply it identically,
+    // before the display conversion.
+    use engine_render::display::ViewLut;
+    let Some(mut r) = renderer() else { return };
+    let mut d = scene();
+    let lut = std::sync::Arc::new(ViewLut::build([200, 0, 200], |c| {
+        ([c[2], c[0] * c[0], 1.0 - c[1]], c[0] > 0.7 && c[1] < 0.3)
+    }));
+    for (name, v) in views() {
+        for space in [
+            engine_color::ColorSpace::Srgb,
+            engine_color::ColorSpace::DisplayP3,
+        ] {
+            d.color_space = space;
+            r.set_view_lut(None);
+            let cpu0 = cpu_frame(&d, &v);
+            let (gpu0, _) = r.render_rgba(1, &d, &v).expect("gpu render");
+            r.set_view_lut(Some(lut.clone()));
+            let mut cache = CompositeCache::default();
+            let mut cpu = vec![0u8; (v.width * v.height * 4) as usize];
+            engine_render::render_view_with(&d, &mut cache, &v, Some(&lut), &mut cpu).expect("cpu");
+            let (gpu, _) = r.render_rgba(1, &d, &v).expect("gpu render");
+            assert_ne!(cpu, cpu0, "{space:?} {name}: the transform applies");
+            if name == "1:1" {
+                assert_eq!(cpu0, gpu0, "{name}: untransformed");
+                assert!(cpu == gpu, "{space:?} {name}: transformed frames differ");
+            } else {
+                let count = |a: &[u8], b: &[u8]| {
+                    a.chunks_exact(4)
+                        .zip(b.chunks_exact(4))
+                        .filter(|(p, q)| p != q)
+                        .count()
+                };
+                // Bilinear samples may differ by a rounding step (f32 vs
+                // f64 positions) that the checkerboard hides; a transform
+                // with gain can show such a pixel. Allow 0.1 % more.
+                let (after, before) = (count(&cpu, &gpu), count(&cpu0, &gpu0));
+                let slack = cpu.len() / 4 / 1000;
+                assert!(
+                    after <= before + slack,
+                    "{space:?} {name}: {after} > {before} + {slack}"
+                );
+            }
+        }
+    }
+    r.set_view_lut(None);
+}
+
+#[test]
 fn mips_match_the_cpu_cache() {
     let Some(mut r) = renderer() else { return };
     let d = scene();

@@ -113,6 +113,11 @@ impl<'a> Plan<'a> {
         // The backdrop starts transparent, like the CPU's fresh buffer.
         b.push(PlanOp::Clear { dst: 0 });
         b.stack(doc.root(), 0, 1);
+        // Grayscale and Indexed composites are projected onto the mode by
+        // the CPU reference.
+        if *doc.mode() != engine_document::ImageMode::Rgb {
+            b.plan.cpu_regions = vec![b.canvas];
+        }
         b.plan
     }
 

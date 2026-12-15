@@ -10,6 +10,7 @@ import type {
   FillContent,
   Filter,
   GradientFill,
+  Ink,
   IRect,
   LayerEffect,
   LayerId,
@@ -112,6 +113,22 @@ export interface CalcOptions {
 }
 
 export type CalcResult = "new-channel" | "selection";
+
+/** Image ▸ Mode ▸ Indexed Color options. `colors` (2–256) is the table
+ *  size for Uniform and Adaptive; `amount` (0–1) the diffusion amount;
+ *  `matte` null: white without transparency, the pixel's own color with it. */
+export interface IndexedOptions {
+  palette: "exact" | "web" | "uniform" | "adaptive" | "custom";
+  colors?: number;
+  custom?: [number, number, number][];
+  forced?: "none" | "black-and-white" | "primaries";
+  transparency?: boolean;
+  matte?: [number, number, number] | null;
+  dither?: "none" | "diffusion";
+  amount?: number;
+}
+
+export type ModeTarget = { type: "rgb" } | { type: "grayscale" } | ({ type: "indexed" } & IndexedOptions) | { type: "duotone"; inks: Ink[] };
 export type TrimBasis = "transparent" | "top-left" | "bottom-right";
 
 /** Magic Eraser options; `tolerance` in 8-bit levels. */
@@ -333,6 +350,8 @@ export type Command =
   | { cmd: "rename-document"; name: string }
   | { cmd: "set-dpi"; dpi: number }
   | { cmd: "set-depth"; depth: BitDepth }
+  | { cmd: "convert-mode"; mode: ModeTarget }
+  | { cmd: "set-color-table"; palette: [number, number, number][] }
   | { cmd: "set-color-space"; space: ColorSpace; convert: boolean }
   | { cmd: "add-guide"; horizontal: boolean; position: number }
   | { cmd: "remove-guide"; index: number }

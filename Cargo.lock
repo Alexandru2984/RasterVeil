@@ -855,8 +855,10 @@ version = "0.1.0"
 dependencies = [
  "engine-color",
  "engine-core",
+ "gif",
  "image",
  "miniz_oxide 0.8.9",
+ "png",
  "proptest",
  "serde",
 ]

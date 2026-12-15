@@ -154,6 +154,9 @@ pub struct DocumentManifest {
     pub depth: BitDepth,
     #[serde(default)]
     pub color_space: ColorSpace,
+    /// Image ▸ Mode (RGB when absent).
+    #[serde(default)]
+    pub mode: engine_document::ImageMode,
     #[serde(default)]
     pub guides: Vec<Guide>,
     #[serde(default)]
@@ -393,6 +396,7 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
             dpi: doc.dpi,
             depth: doc.depth(),
             color_space: doc.color_space,
+            mode: doc.mode().clone(),
             guides: doc.guides.clone(),
             active_layer: doc.active_layer.map(|i| i.0),
             selected_layers: doc.selected_layers.iter().map(|i| i.0).collect(),
@@ -542,6 +546,7 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
         72.0
     };
     doc.color_space = d.color_space;
+    doc.load_mode(d.mode.clone())?;
     doc.guides = d
         .guides
         .iter()
@@ -875,6 +880,21 @@ mod tests {
                 Some(&b"\x89PNG fake thumbnail"[..])
             );
         }
+    }
+
+    #[test]
+    fn roundtrip_preserves_the_image_mode() {
+        let mut doc = sample_doc(BitDepth::U8);
+        let mode = engine_document::ImageMode::Indexed(engine_document::mode::IndexedColors {
+            palette: vec![[0, 0, 0], [255, 255, 255]],
+            transparency: true,
+        });
+        doc.transact("mode", |d| d.set_mode(mode.clone()))
+            .expect("mode");
+        let bytes = save(&doc, None).expect("save");
+        let d2 = load(&bytes).expect("load").document;
+        assert_eq!(d2.mode(), &mode);
+        assert_eq!(composite_signature(&doc), composite_signature(&d2));
     }
 
     #[test]

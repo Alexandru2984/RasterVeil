@@ -187,6 +187,38 @@ test("converts non-sRGB documents for display like the CPU renderer", async ({ p
   expect(after.n).toBeLessThanOrEqual(Math.max(before.n * 2, after.total / 1000));
 });
 
+test("shows Duotone inks through WebGPU like the CPU renderer", async ({ page }) => {
+  await open(page);
+  await openTestImage(page);
+  await page.getByRole("menuitem", { name: "Image" }).click();
+  await page.getByRole("menuitem", { name: "Mode", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Grayscale" }).click();
+  await page.getByRole("dialog", { name: "Grayscale" }).getByRole("button", { name: "Discard" }).click();
+  const history = page.getByRole("list", { name: "History states" });
+  await expect(history.getByRole("button", { name: "Grayscale", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(badge(page)).toHaveText("WebGPU");
+  const gray = await settledFrame(page);
+
+  await page.getByRole("menuitem", { name: "Image" }).click();
+  await page.getByRole("menuitem", { name: "Mode", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Duotone…" }).click();
+  const duo = page.getByRole("dialog", { name: "Duotone Options" });
+  await duo.getByRole("combobox", { name: "Type" }).selectOption({ label: "Tritone" });
+  await duo.getByRole("button", { name: "OK" }).click();
+  await expect(history.getByRole("button", { name: "Duotone", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(badge(page)).toHaveText("WebGPU");
+  const gpu = await settledFrame(page);
+  const tinted = await differingPixels(page, gray, gpu, 8);
+  expect(tinted.n, "the inks tint the image").toBeGreaterThan(tinted.total / 10);
+
+  await setRenderer(page, "CPU only");
+  await expect(badge(page)).toHaveText("CPU");
+  const cpu = await settledFrame(page);
+  const d = await differingPixels(page, gpu, cpu, 2);
+  test.info().annotations.push({ type: "frame difference", description: `${d.n}/${d.total} pixels differ by more than 2 (max ${d.max})` });
+  expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBeLessThanOrEqual(d.total / 1000);
+});
+
 async function loseDevice(page: Page) {
   await page.getByRole("menuitem", { name: "Help" }).click();
   await page.getByRole("menuitem", { name: /About/ }).click();

@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { BrushesPanel, BrushSettingsPanel } from "../panels/BrushPanels";
 import { useEffect, useRef, type ReactNode } from "react";
-import { formatBytes, formatZoom } from "../lib/format";
+import { formatBytes, formatZoom, modeLabel } from "../lib/format";
 import { closeDocument } from "../state/actions";
 import { useAccount } from "../state/account";
 import { useActiveDoc, useDocs } from "../state/docs";
@@ -56,7 +56,7 @@ export function StatusBar() {
       {d && (
         <>
           <span>
-            {d.info.width} × {d.info.height} px · {d.info.depth === "u8" ? "8" : d.info.depth === "u16" ? "16" : "32"}-bit
+            {d.info.width} × {d.info.height} px · {modeLabel(d.info.mode)} · {d.info.depth === "u8" ? "8" : d.info.depth === "u16" ? "16" : "32"}-bit
           </span>
           {d.view && <span>{formatZoom(d.view.zoom)}</span>}
           <span>{formatBytes(d.info.memory.total)}</span>

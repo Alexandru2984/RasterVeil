@@ -250,6 +250,12 @@ pub struct DecodedImage {
     pub orientation: u8,
     /// True when the source had an alpha channel.
     pub has_alpha: bool,
+    /// True when the source was a gray image.
+    pub gray: bool,
+    /// The colors of a palette-based source (GIF, palette PNG) and whether
+    /// some pixels are fully transparent, when at most 256 opaque colors
+    /// and no partial transparency occur.
+    pub palette: Option<(Vec<[u8; 3]>, bool)>,
     pub warnings: Vec<String>,
 }
 
@@ -335,6 +341,15 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let color = decoder.color_type();
     let has_alpha = color.has_alpha();
+    let gray = matches!(
+        color,
+        image::ColorType::L8
+            | image::ColorType::La8
+            | image::ColorType::L16
+            | image::ColorType::La16
+    );
+    // PNG color type 3 (byte 25 of the IHDR chunk) is palette-based.
+    let paletted = format == Format::Gif || (format == Format::Png && bytes.get(25) == Some(&3));
     let mut img = DynamicImage::from_decoder(decoder).map_err(decode_err)?;
     img.apply_orientation(orientation);
     if format == Format::Gif {
@@ -352,6 +367,10 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
         | DynamicImage::ImageRgba16(_) => Pixels::U16(img.into_rgba16().into_raw()),
         _ => Pixels::F32(img.into_rgba32f().into_raw()),
     };
+    let palette = match &pixels {
+        Pixels::U8(v) if paletted => palette_of(v),
+        _ => None,
+    };
     Ok(DecodedImage {
         width,
         height,
@@ -361,8 +380,36 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
         exif,
         orientation: orientation_code(orientation),
         has_alpha,
+        gray,
+        palette,
         warnings,
     })
+}
+
+/// The distinct opaque colors of RGBA8 pixels, in order of appearance, and
+/// whether some pixels are transparent. `None` with more than 256 entries
+/// or partly transparent pixels.
+fn palette_of(rgba: &[u8]) -> Option<(Vec<[u8; 3]>, bool)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut colors = Vec::new();
+    let mut transparent = false;
+    for p in rgba.chunks_exact(4) {
+        match p[3] {
+            0 => transparent = true,
+            255 => {
+                let c = [p[0], p[1], p[2]];
+                if seen.insert(c) {
+                    colors.push(c);
+                    if colors.len() > 256 {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    (!colors.is_empty() && colors.len() + usize::from(transparent) <= 256)
+        .then_some((colors, transparent))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -422,6 +469,22 @@ fn encode_err(e: impl std::fmt::Display) -> EngineError {
     EngineError::Encode(e.to_string())
 }
 
+/// How an encoder lays out the pixels it is given.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Layout {
+    #[default]
+    Rgba,
+    /// One gray channel (the pixels' red channel), with alpha when the image
+    /// has transparency. PNG, JPEG and TIFF; other formats write RGB(A).
+    Gray,
+    /// Indices into `palette` (8-bit RGB), with one more, transparent index
+    /// when `transparency`. PNG and GIF; other formats write RGB(A).
+    Indexed {
+        palette: Vec<[u8; 3]>,
+        transparency: bool,
+    },
+}
+
 /// Encodes straight-alpha RGBA pixels.
 pub fn encode(
     width: u32,
@@ -429,6 +492,32 @@ pub fn encode(
     pixels: &Pixels,
     icc: Option<&[u8]>,
     opts: &EncodeOptions,
+) -> EngineResult<Encoded> {
+    encode_with(width, height, pixels, icc, opts, &Layout::Rgba)
+}
+
+/// Index of the palette color nearest to `c` (squared distance).
+fn nearest(palette: &[[u8; 3]], c: [u8; 3]) -> u8 {
+    let mut best = (u32::MAX, 0usize);
+    for (i, e) in palette.iter().enumerate() {
+        let d: u32 = (0..3)
+            .map(|k| (c[k] as i32 - e[k] as i32).pow(2) as u32)
+            .sum();
+        if d < best.0 {
+            best = (d, i);
+        }
+    }
+    best.1 as u8
+}
+
+/// Encodes straight-alpha RGBA pixels as `layout` where the format has it.
+pub fn encode_with(
+    width: u32,
+    height: u32,
+    pixels: &Pixels,
+    icc: Option<&[u8]>,
+    opts: &EncodeOptions,
+    layout: &Layout,
 ) -> EngineResult<Encoded> {
     if width == 0 || height == 0 || pixels.len_pixels() != width as usize * height as usize {
         return Err(EngineError::Encode("invalid image buffer".into()));
@@ -505,6 +594,156 @@ pub fn encode(
             ));
         }
     };
+    let keep_alpha = has_translucency && !flatten;
+    match (layout, opts.format) {
+        (Layout::Gray, Format::Png | Format::Jpeg | Format::Tiff) => {
+            let deep = opts.format != Format::Jpeg
+                && match opts.depth {
+                    Some(BitDepth::U8) => false,
+                    Some(_) => true,
+                    None => src_depth != BitDepth::U8,
+                };
+            let alpha = keep_alpha && opts.format == Format::Png;
+            if keep_alpha && opts.format == Format::Tiff {
+                warnings.push("Grayscale TIFF files are written without transparency; transparent areas were filled with the background color.".into());
+            }
+            let ch = if alpha { 2 } else { 1 };
+            // Without alpha, translucent pixels are shown over the background.
+            let px = |i: usize| -> [f32; 2] {
+                let p = straight(i);
+                if alpha || p[3] >= 1.0 {
+                    [p[0], p[3]]
+                } else {
+                    [p[0] * p[3] + bg.r * (1.0 - p[3]), 1.0]
+                }
+            };
+            if deep {
+                if src_depth == BitDepth::F32 {
+                    warnings.push("32-bit float data was converted to 16-bit integer (values outside 0–1 are clipped).".into());
+                }
+                let mut bytes = Vec::with_capacity(n * ch * 2);
+                for i in 0..n {
+                    for c in &px(i)[..ch] {
+                        bytes.extend_from_slice(
+                            &((c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16).to_ne_bytes(),
+                        );
+                    }
+                }
+                let ty = if alpha {
+                    image::ExtendedColorType::La16
+                } else {
+                    image::ExtendedColorType::L16
+                };
+                write_gray(
+                    opts,
+                    &mut out,
+                    &bytes,
+                    width,
+                    height,
+                    ty,
+                    &icc,
+                    &mut warnings,
+                )?;
+            } else {
+                reduce_warning(src_depth, "8 bits per channel", &mut warnings);
+                let mut bytes = Vec::with_capacity(n * ch);
+                for i in 0..n {
+                    for c in &px(i)[..ch] {
+                        bytes.push((c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                    }
+                }
+                let ty = if alpha {
+                    image::ExtendedColorType::La8
+                } else {
+                    image::ExtendedColorType::L8
+                };
+                write_gray(
+                    opts,
+                    &mut out,
+                    &bytes,
+                    width,
+                    height,
+                    ty,
+                    &icc,
+                    &mut warnings,
+                )?;
+            }
+            return Ok(Encoded {
+                bytes: out,
+                mime: opts.format.mime(),
+                warnings,
+            });
+        }
+        (
+            Layout::Indexed {
+                palette,
+                transparency,
+            },
+            Format::Png | Format::Gif,
+        ) => {
+            reduce_warning(src_depth, "8 bits per channel", &mut warnings);
+            let t = palette.len();
+            if palette.is_empty() || t + usize::from(*transparency) > 256 {
+                return Err(EngineError::Encode("invalid color table".into()));
+            }
+            let rgba = to_u8();
+            let mut memo: std::collections::HashMap<[u8; 3], u8> = std::collections::HashMap::new();
+            let idx: Vec<u8> = rgba
+                .chunks_exact(4)
+                .map(|p| {
+                    if *transparency && !flatten && p[3] < 128 {
+                        return t as u8;
+                    }
+                    let c = [p[0], p[1], p[2]];
+                    *memo.entry(c).or_insert_with(|| nearest(palette, c))
+                })
+                .collect();
+            let mut table: Vec<u8> = palette.iter().flatten().copied().collect();
+            if *transparency {
+                table.extend_from_slice(&[0, 0, 0]);
+            }
+            if opts.format == Format::Png {
+                let mut info = png::Info::with_size(width, height);
+                info.color_type = png::ColorType::Indexed;
+                info.bit_depth = png::BitDepth::Eight;
+                info.palette = Some(table.into());
+                if *transparency {
+                    let mut trns = vec![255u8; t];
+                    trns.push(0);
+                    info.trns = Some(trns.into());
+                }
+                info.icc_profile = icc.clone().map(Into::into);
+                let mut enc = png::Encoder::with_info(&mut out, info).map_err(encode_err)?;
+                enc.set_compression(match opts.compression {
+                    0 => png::Compression::Fast,
+                    1 => png::Compression::Balanced,
+                    _ => png::Compression::High,
+                });
+                let mut w = enc.write_header().map_err(encode_err)?;
+                w.write_image_data(&idx).map_err(encode_err)?;
+                w.finish().map_err(encode_err)?;
+            } else {
+                let (Ok(w16), Ok(h16)) = (u16::try_from(width), u16::try_from(height)) else {
+                    return Err(EngineError::Encode(
+                        "GIF images are at most 65535 pixels wide and high".into(),
+                    ));
+                };
+                // GIF tables have a power-of-two size.
+                let size = (table.len() / 3).next_power_of_two().max(2);
+                table.resize(size * 3, 0);
+                let mut enc = gif::Encoder::new(&mut out, w16, h16, &table).map_err(encode_err)?;
+                let frame =
+                    gif::Frame::from_indexed_pixels(w16, h16, idx, transparency.then_some(t as u8));
+                enc.write_frame(&frame).map_err(encode_err)?;
+            }
+            return Ok(Encoded {
+                bytes: out,
+                mime: opts.format.mime(),
+                warnings,
+            });
+        }
+        _ => {}
+    }
     match opts.format {
         Format::Png => {
             let compression = match opts.compression {
@@ -625,6 +864,64 @@ pub fn encode(
     })
 }
 
+/// Writes a gray image with the `image` encoders.
+#[allow(clippy::too_many_arguments)]
+fn write_gray(
+    opts: &EncodeOptions,
+    out: &mut Vec<u8>,
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    ty: image::ExtendedColorType,
+    icc: &Option<Vec<u8>>,
+    warnings: &mut Vec<String>,
+) -> EngineResult<()> {
+    let embed = |r: Result<(), image::error::UnsupportedError>, warnings: &mut Vec<String>| {
+        if let Err(e) = r {
+            warnings.push(format!("The color profile could not be embedded: {e}."));
+        }
+    };
+    match opts.format {
+        Format::Png => {
+            let compression = match opts.compression {
+                0 => image::codecs::png::CompressionType::Fast,
+                1 => image::codecs::png::CompressionType::Default,
+                _ => image::codecs::png::CompressionType::Best,
+            };
+            let mut enc = image::codecs::png::PngEncoder::new_with_quality(
+                &mut *out,
+                compression,
+                image::codecs::png::FilterType::Adaptive,
+            );
+            if let Some(p) = icc {
+                embed(enc.set_icc_profile(p.clone()), warnings);
+            }
+            enc.write_image(bytes, width, height, ty)
+                .map_err(encode_err)
+        }
+        Format::Jpeg => {
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut *out,
+                opts.quality.clamp(1, 100),
+            );
+            if let Some(p) = icc {
+                embed(enc.set_icc_profile(p.clone()), warnings);
+            }
+            enc.write_image(bytes, width, height, ty)
+                .map_err(encode_err)
+        }
+        _ => {
+            let mut cursor = Cursor::new(&mut *out);
+            let mut enc = image::codecs::tiff::TiffEncoder::new(&mut cursor);
+            if let Some(p) = icc {
+                embed(enc.set_icc_profile(p.clone()), warnings);
+            }
+            enc.write_image(bytes, width, height, ty)
+                .map_err(encode_err)
+        }
+    }
+}
+
 fn depth_name(d: BitDepth) -> &'static str {
     match d {
         BitDepth::U8 => "8 bits per channel",
@@ -677,6 +974,67 @@ mod tests {
             };
             assert_eq!(a, b, "{f:?}");
         }
+    }
+
+    #[test]
+    fn gray_and_indexed_layouts() {
+        // Gray: PNG keeps alpha, 8 and 16 bits; JPEG and TIFF are one channel.
+        let mut v = Vec::new();
+        for i in 0..16u8 {
+            v.extend_from_slice(&[i * 16, i * 16, i * 16, if i < 8 { 255 } else { 128 }]);
+        }
+        let px = Pixels::U8(v.clone());
+        let png = encode_with(4, 4, &px, None, &opts(Format::Png), &Layout::Gray).expect("png");
+        assert_eq!(png.bytes[25], 4, "gray + alpha color type");
+        let dec = decode(&png.bytes, &DecodeLimits::default()).expect("decode");
+        let Pixels::U8(d) = dec.pixels else {
+            panic!("depth")
+        };
+        assert_eq!(d, v);
+        let mut o = opts(Format::Png);
+        o.depth = Some(BitDepth::U16);
+        let png16 = encode_with(4, 4, &px, None, &o, &Layout::Gray).expect("png16");
+        assert_eq!((png16.bytes[24], png16.bytes[25]), (16, 4));
+        let jpeg = encode_with(4, 4, &px, None, &opts(Format::Jpeg), &Layout::Gray).expect("jpeg");
+        let img = image::load_from_memory(&jpeg.bytes).expect("jpeg decode");
+        assert_eq!(img.color(), image::ColorType::L8);
+        let tiff = encode_with(4, 4, &px, None, &opts(Format::Tiff), &Layout::Gray).expect("tiff");
+        assert!(
+            tiff.warnings
+                .iter()
+                .any(|w| w.contains("without transparency"))
+        );
+        assert_eq!(
+            image::load_from_memory(&tiff.bytes)
+                .expect("tiff decode")
+                .color(),
+            image::ColorType::L8
+        );
+        // Indexed: palette PNG and GIF, with a transparent index.
+        let palette = vec![[255, 0, 0], [0, 0, 255]];
+        let px = Pixels::U8(vec![
+            255, 0, 0, 255, 0, 0, 250, 255, 9, 9, 9, 0, 255, 0, 0, 255,
+        ]);
+        let layout = Layout::Indexed {
+            palette,
+            transparency: true,
+        };
+        for f in [Format::Png, Format::Gif] {
+            let enc = encode_with(2, 2, &px, None, &opts(f), &layout).expect("indexed");
+            let dec = decode(&enc.bytes, &DecodeLimits::default()).expect("decode");
+            let Pixels::U8(d) = dec.pixels else {
+                panic!("depth")
+            };
+            assert_eq!(&d[..8], &[255, 0, 0, 255, 0, 0, 255, 255], "{f:?}");
+            assert_eq!(d[11], 0, "{f:?} transparent");
+        }
+        let png = encode_with(2, 2, &px, None, &opts(Format::Png), &layout).expect("png");
+        assert_eq!(png.bytes[25], 3, "palette color type");
+        let bad = Layout::Indexed {
+            palette: vec![[0, 0, 0]; 256],
+            transparency: true,
+        };
+        assert!(encode_with(2, 2, &px, None, &opts(Format::Png), &bad).is_err());
     }
 
     #[test]

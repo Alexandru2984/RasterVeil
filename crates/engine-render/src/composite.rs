@@ -64,8 +64,12 @@ pub fn composite_region(
     opts: &CompositeOptions,
 ) -> EngineResult<ImageBuf> {
     let mut buf = ImageBuf::new(rect)?;
+    // Grayscale and Indexed images show only their mode's values, whatever
+    // adjustment layers and blend modes produce.
+    let proj = engine_document::mode::Projector::new(doc.mode(), doc.color_space);
     if rect.area() <= 2 * TILE_AREA {
         composite_stack(doc, doc.root(), &mut buf, opts)?;
+        proj.project(&mut buf, true);
         return Ok(buf);
     }
     // Large regions are composited tile by tile: the per-layer working
@@ -108,6 +112,7 @@ pub fn composite_region(
         .try_for_each(|(part, rows)| -> EngineResult<()> {
             let mut block = ImageBuf::new(part)?;
             composite_stack(doc, doc.root(), &mut block, opts)?;
+            proj.project(&mut block, true);
             for (dst, src) in rows
                 .into_iter()
                 .zip(block.data.chunks_exact(part.w as usize * 4))

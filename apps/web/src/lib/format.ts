@@ -1,3 +1,5 @@
+import type { ImageMode } from "@rasterveil/wasm-bridge";
+
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "—";
   const units = ["B", "KB", "MB", "GB"];
@@ -37,4 +39,30 @@ export function clamp(v: number, lo: number, hi: number): number {
 export function round(v: number, decimals = 2): number {
   const f = 10 ** decimals;
   return Math.round(v * f) / f;
+}
+
+const INK_TYPES = ["Monotone", "Duotone", "Tritone", "Quadtone"] as const;
+
+/** Duotone type by ink count: Monotone to Quadtone. */
+export function duotoneType(inks: number): string {
+  return INK_TYPES[Math.min(Math.max(inks, 1), 4) - 1]!;
+}
+
+/** Image ▸ Mode name of a document's mode. */
+export function modeLabel(m: ImageMode): string {
+  switch (m.type) {
+    case "rgb":
+      return "RGB Color";
+    case "grayscale":
+      return "Grayscale";
+    case "indexed":
+      return "Indexed Color";
+    case "duotone":
+      return duotoneType(m.inks.length);
+  }
+}
+
+/** The composite channel's name in the Channels panel. */
+export function compositeChannelLabel(m: ImageMode): string {
+  return m.type === "rgb" ? "RGB" : m.type === "grayscale" ? "Gray" : m.type === "indexed" ? "Index" : duotoneType(m.inks.length);
 }

@@ -59,9 +59,33 @@ pub struct DocState {
     pub gpu_dirty: DirtyRegion,
     /// The embedded profile's description for document info.
     profile_info: color::ProfileInfoCache,
+    /// The view transform and what it was built for.
+    view_lut: Option<(String, Arc<engine_render::display::ViewLut>)>,
 }
 
 impl DocState {
+    /// The view transform of the document's frames: Duotone inks. `None`
+    /// when pixels are shown as they are.
+    pub fn view_lut(&mut self) -> Option<Arc<engine_render::display::ViewLut>> {
+        let engine_document::ImageMode::Duotone(duo) = self.doc.mode() else {
+            self.view_lut = None;
+            return None;
+        };
+        let space = self.doc.color_space;
+        let key = serde_json::to_string(&(duo, space)).unwrap_or_default();
+        if let Some((k, l)) = &self.view_lut
+            && *k == key
+        {
+            return Some(l.clone());
+        }
+        let duo = duo.clone();
+        let lut = Arc::new(engine_render::display::ViewLut::build([0; 3], |c| {
+            (duo.render(engine_document::mode::gray_of(space, c)), false)
+        }));
+        self.view_lut = Some((key, lut.clone()));
+        Some(lut)
+    }
+
     /// Takes the document's dirty region and applies it to every composite
     /// cache. While the GPU renderer is active the CPU cache is simply
     /// dropped (it is only refilled by occasional thumbnails/histograms),
@@ -159,6 +183,7 @@ impl EngineHost {
                 derived_warnings: Vec::new(),
                 gpu_dirty: DirtyRegion::default(),
                 profile_info: color::ProfileInfoCache::default(),
+                view_lut: None,
             },
         );
         id
@@ -234,6 +259,7 @@ impl EngineHost {
             let mut warnings = imported.warnings;
             doc.metadata.source_format = Some(engine_codecs::sniff(bytes).extension().to_string());
             color::manage_opened(&mut doc, profiles, &mut warnings)?;
+            color::drop_gray_profile(&mut doc);
             doc.clear_history();
             doc.mark_saved();
             let id = self.insert_doc(doc);
@@ -268,6 +294,19 @@ impl EngineHost {
         })?;
         let mut warnings = img.warnings.clone();
         color::manage_opened(&mut doc, profiles, &mut warnings)?;
+        // Gray and palette files open in Grayscale and Indexed Color, as
+        // in Photoshop.
+        if let Some((palette, transparency)) = img.palette.clone() {
+            doc.load_mode(engine_document::ImageMode::Indexed(
+                engine_document::mode::IndexedColors {
+                    palette,
+                    transparency,
+                },
+            ))?;
+        } else if img.gray {
+            doc.load_mode(engine_document::ImageMode::Grayscale)?;
+        }
+        color::drop_gray_profile(&mut doc);
         doc.clear_history();
         doc.mark_saved();
         Ok((self.insert_doc(doc), warnings))
@@ -826,7 +865,8 @@ impl EngineHost {
         st.sync_dirty(gpu)?;
         st.cache.begin_frame();
         let before = st.cache.tiles_composited;
-        engine_render::render_view(&st.doc, &mut st.cache, view, out)?;
+        let lut = st.view_lut();
+        engine_render::render_view_with(&st.doc, &mut st.cache, view, lut.as_deref(), out)?;
         Ok(RenderStats {
             tiles_composited: st.cache.tiles_composited - before,
             cache_tiles: st.cache.tile_count() as u64,
@@ -835,6 +875,11 @@ impl EngineHost {
 
     /// Prepares a GPU frame: applies pending invalidation and returns the
     /// document with the region the GPU cache must drop.
+    /// The document's view transform (see [`DocState::view_lut`]).
+    pub fn view_lut(&mut self, doc_id: u32) -> Option<Arc<engine_render::display::ViewLut>> {
+        self.doc_mut(doc_id).ok()?.view_lut()
+    }
+
     pub fn gpu_frame(&mut self, doc_id: u32) -> EngineResult<(&Document, DirtyRegion)> {
         let gpu = self.gpu_active;
         let st = self.doc_mut(doc_id)?;
@@ -903,7 +948,8 @@ impl EngineHost {
         let mut out = vec![0u8; (view.width * view.height * 4) as usize];
         st.sync_dirty(gpu)?;
         st.cache.begin_frame();
-        engine_render::render_view(&st.doc, &mut st.cache, &view, &mut out)?;
+        let lut = st.view_lut();
+        engine_render::render_view_with(&st.doc, &mut st.cache, &view, lut.as_deref(), &mut out)?;
         encode_thumbnail(view.width, view.height, out)
     }
 
@@ -1128,11 +1174,48 @@ impl EngineHost {
             )?;
         }
         buf.unpremultiply();
+        // Duotones are written as the colors their inks print; Grayscale
+        // and Indexed Color as gray and palette files where the format can.
+        let space = st.doc.color_space;
+        let mut layout = match st.doc.mode() {
+            engine_document::ImageMode::Duotone(d) => {
+                for p in buf.data.chunks_exact_mut(4) {
+                    let c = d.render(p[0]);
+                    p[..3].copy_from_slice(&c);
+                }
+                engine_codecs::Layout::Rgba
+            }
+            engine_document::ImageMode::Grayscale => engine_codecs::Layout::Gray,
+            engine_document::ImageMode::Indexed(t) => engine_codecs::Layout::Indexed {
+                palette: t.palette.clone(),
+                transparency: t.transparency,
+            },
+            engine_document::ImageMode::Rgb => engine_codecs::Layout::Rgba,
+        };
         if opts.convert_to_srgb
             && let Some(conv) = color::document_converter(&st.doc, engine_color::ColorSpace::Srgb)?
         {
             conv.convert_straight(&mut buf.data)
                 .map_err(|e| EngineError::Encode(e.to_string()))?;
+            // The color table is converted with the pixels.
+            if let engine_codecs::Layout::Indexed { palette, .. } = &mut layout {
+                let mut px: Vec<f32> = palette
+                    .iter()
+                    .flat_map(|c| {
+                        [
+                            c[0] as f32 / 255.0,
+                            c[1] as f32 / 255.0,
+                            c[2] as f32 / 255.0,
+                            1.0,
+                        ]
+                    })
+                    .collect();
+                conv.convert_straight(&mut px)
+                    .map_err(|e| EngineError::Encode(e.to_string()))?;
+                for (c, p) in palette.iter_mut().zip(px.chunks_exact(4)) {
+                    *c = [0, 1, 2].map(|i| engine_core::pixel::f32_to_u8(p[i]));
+                }
+            }
         }
         let pixels = match st.doc.depth() {
             BitDepth::U8 => engine_codecs::Pixels::U8(
@@ -1149,12 +1232,26 @@ impl EngineHost {
             ),
             BitDepth::F32 => engine_codecs::Pixels::F32(buf.data.clone()),
         };
-        let icc = if opts.encode.embed_icc {
-            Some(color::export_profile(&st.doc, opts.convert_to_srgb)?)
-        } else {
+        let icc = if !opts.encode.embed_icc {
             None
+        } else if layout == engine_codecs::Layout::Gray {
+            let (space, rgb) = if opts.convert_to_srgb {
+                (engine_color::ColorSpace::Srgb, None)
+            } else {
+                (
+                    space,
+                    st.doc.metadata.icc_profile.as_deref().map(|v| v.as_slice()),
+                )
+            };
+            Some(
+                engine_color::icc::gray_profile_bytes(space, rgb)
+                    .map_err(|e| EngineError::Encode(e.to_string()))?,
+            )
+        } else {
+            Some(color::export_profile(&st.doc, opts.convert_to_srgb)?)
         };
-        let mut out = engine_codecs::encode(w, h, &pixels, icc.as_deref(), &opts.encode)?;
+        let mut out =
+            engine_codecs::encode_with(w, h, &pixels, icc.as_deref(), &opts.encode, &layout)?;
         if !st.doc.channels().is_empty() {
             out.warnings.push(CHANNELS_NOT_SAVED.into());
         }
@@ -1257,6 +1354,8 @@ fn flatten_imported(
         exif: None,
         orientation: 1,
         has_alpha: true,
+        gray: false,
+        palette: None,
         warnings,
     })
 }
@@ -1324,7 +1423,29 @@ fn run(
             doc.transact("Resolution", |d| d.set_dpi(dpi))?;
             Value::Null
         }
+        Command::ConvertMode { mode } => {
+            if matches!(mode, mode::ModeTarget::Indexed(_)) && doc.depth() != BitDepth::U8 {
+                warnings.push("Indexed Color images are 8 bits per channel; the image was converted to 8 bits.".into());
+            }
+            if matches!(mode, mode::ModeTarget::Indexed(_)) && doc.root().len() > 1 {
+                warnings
+                    .push("The layers were flattened: Indexed Color images have one layer.".into());
+            }
+            mode::convert_mode(doc, &mode)?;
+            Value::Null
+        }
+        Command::SetColorTable { palette } => {
+            mode::set_color_table(doc, palette)?;
+            Value::Null
+        }
         Command::SetDepth { depth } => {
+            if matches!(doc.mode(), engine_document::ImageMode::Indexed(_)) && depth != BitDepth::U8
+            {
+                return Err(EngineError::InvalidParameter(
+                    "Indexed Color images are 8 bits per channel; convert to RGB Color first"
+                        .into(),
+                ));
+            }
             let rank = |d: BitDepth| match d {
                 BitDepth::U8 => 0,
                 BitDepth::U16 => 1,
@@ -1337,6 +1458,12 @@ fn run(
             Value::Null
         }
         Command::SetColorSpace { space, convert } => {
+            if convert && matches!(doc.mode(), engine_document::ImageMode::Indexed(_)) {
+                return Err(EngineError::InvalidParameter(
+                    "convert Indexed Color images to RGB Color before converting their color space"
+                        .into(),
+                ));
+            }
             if convert {
                 // From the embedded profile when it is kept unapplied.
                 if let Some(conv) = color::document_converter(doc, space)? {

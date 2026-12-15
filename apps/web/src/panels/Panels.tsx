@@ -3,7 +3,7 @@ import { History } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { engine } from "../engine/client";
 import { toCss, toHex } from "../lib/color";
-import { formatBytes } from "../lib/format";
+import { formatBytes, modeLabel } from "../lib/format";
 import { fitView, screenToDoc, apply } from "../lib/geometry";
 import { run } from "../state/actions";
 import { useActiveDoc, useDocs } from "../state/docs";
@@ -370,7 +370,7 @@ export function InfoPanel() {
           <>
             <dt>Document</dt>
             <dd className="text-right tabular-nums text-fg">
-              {d.info.width} × {d.info.height} · {d.info.depth === "u8" ? "8" : d.info.depth === "u16" ? "16" : "32"}-bit · {Math.round(d.info.dpi)} ppi
+              {d.info.width} × {d.info.height} · {modeLabel(d.info.mode)} · {d.info.depth === "u8" ? "8" : d.info.depth === "u16" ? "16" : "32"}-bit · {Math.round(d.info.dpi)} ppi
             </dd>
             <dt>Memory</dt>
             <dd className="text-right tabular-nums text-fg">

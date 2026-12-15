@@ -200,6 +200,8 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
         exif: None,
         orientation,
         has_alpha: false,
+        gray: false,
+        palette: None,
         warnings,
     })
 }

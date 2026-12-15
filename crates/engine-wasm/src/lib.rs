@@ -1081,6 +1081,99 @@ mod tests {
     }
 
     #[test]
+    fn image_modes_open_convert_and_export() {
+        let mut h = EngineHost::new();
+        let export = |h: &mut EngineHost, doc: u32, v: serde_json::Value| {
+            let o: super::ExportOptions = serde_json::from_value(v).expect("opts");
+            h.export(doc, &o).expect("export")
+        };
+        let red = engine_core::pixel::Rgba::new(1.0, 0.0, 0.0, 1.0);
+        let doc = h.create_document("m", 8, 4, None, Some(red)).expect("doc");
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "convert-mode", "mode": {"type": "grayscale"}}),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["mode"],
+            json!({"type": "grayscale"})
+        );
+        let png = export(&mut h, doc, json!({"format": "png", "embed_icc": true}));
+        // A gray PNG (color type 0) with a gray profile.
+        assert_eq!(png.bytes[25], 0);
+        let (gray, _) = h
+            .open_image(&png.bytes, "gray.png", crate::color::ProfilePolicy::Convert)
+            .expect("open gray");
+        assert_eq!(
+            h.info(gray).expect("info")["mode"],
+            json!({"type": "grayscale"})
+        );
+        let px = h.sample_color(gray, 1, 1, 0, true, None).expect("sample");
+        assert!(
+            (px[0] - 127.0 / 255.0).abs() < 1.5 / 255.0 && px[0] == px[1],
+            "{px:?}"
+        );
+        // Duotone inks show in exports; the PSD is gray.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "convert-mode", "mode": {"type": "duotone", "inks": [
+                {"name": "Blue", "color": [0, 0, 1], "curve": [[0, 0], [1, 1]]}]}}),
+        );
+        let png = export(&mut h, doc, json!({"format": "png"}));
+        let img = engine_codecs::decode(&png.bytes, &engine_codecs::DecodeLimits::default())
+            .expect("decode");
+        let engine_codecs::Pixels::U8(v) = img.pixels else {
+            panic!("depth")
+        };
+        assert!(v[2] == 255 && v[0] < v[2] && v[0] == v[1], "{:?}", &v[..4]);
+        let psd = export(&mut h, doc, json!({"format": "psd"}));
+        assert!(psd.warnings.iter().any(|w| w.contains("Duotone")));
+        // RGB → Indexed: a palette PNG and GIF; reopening keeps the mode.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "convert-mode", "mode": {"type": "rgb"}}),
+        );
+        let idx = json!({"cmd": "convert-mode", "mode": {"type": "indexed", "palette": "exact"}});
+        exec(&mut h, doc, idx);
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["mode"]["type"], json!("indexed"));
+        assert_eq!(info["mode"]["palette"].as_array().map(Vec::len), Some(1));
+        let cmd = serde_json::from_value(json!({"cmd": "set-depth", "depth": "u16"})).expect("cmd");
+        assert!(h.execute(doc, cmd).is_err());
+        let png = export(&mut h, doc, json!({"format": "png"}));
+        assert_eq!(png.bytes[25], 3);
+        let (reopened, _) = h
+            .open_image(&png.bytes, "i.png", crate::color::ProfilePolicy::Convert)
+            .expect("open");
+        assert_eq!(
+            h.info(reopened).expect("info")["mode"]["type"],
+            json!("indexed")
+        );
+        let gif = export(&mut h, doc, json!({"format": "gif"}));
+        assert!(
+            gif.warnings.iter().all(|w| !w.contains("quantized")),
+            "{:?}",
+            gif.warnings
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-color-table", "palette": [[0, 255, 0]]}),
+        );
+        let px = h.sample_color(doc, 1, 1, 0, true, None).expect("sample");
+        assert_eq!(px, [0.0, 1.0, 0.0, 1.0]);
+        // Everything undoes back to the red RGB image.
+        for _ in 0..5 {
+            exec(&mut h, doc, json!({"cmd": "undo"}));
+        }
+        assert_eq!(h.info(doc).expect("info")["mode"], json!({"type": "rgb"}));
+        let px = h.sample_color(doc, 1, 1, 0, true, None).expect("sample");
+        assert_eq!(px, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
     fn apply_image_and_calculations_read_other_documents() {
         let mut h = EngineHost::new();
         let red = engine_core::pixel::Rgba::new(1.0, 0.0, 0.0, 1.0);

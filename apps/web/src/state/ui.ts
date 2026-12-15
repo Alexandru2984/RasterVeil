@@ -18,6 +18,10 @@ export type DialogState =
   | { kind: "apply-image" }
   | { kind: "calculations" }
   | { kind: "trim" }
+  | { kind: "grayscale" }
+  | { kind: "indexed-color" }
+  | { kind: "duotone" }
+  | { kind: "color-table" }
   | { kind: "rotate-arbitrary" }
   | { kind: "color-space" }
   | { kind: "export" }

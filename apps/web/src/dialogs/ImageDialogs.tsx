@@ -4,6 +4,7 @@ import { calculationsDocument, run } from "../state/actions";
 import { activeDoc, layerById, targetLabel, useDocs, type DocEntry } from "../state/docs";
 import { useUi } from "../state/ui";
 import { BLEND_OPTIONS } from "../panels/OptionsBar";
+import { compositeChannelLabel } from "../lib/format";
 import { Button, Check, Dialog, Field, Select, Slider } from "../ui/controls";
 import { PreviewFooter, useDialogPreview } from "./EffectDialogs";
 
@@ -28,7 +29,9 @@ function parseChannel(k: string): SourceChannel {
 /** Channels a source offers, as Photoshop lists them. */
 function channelOptions(info: DocInfo, layer: number | undefined, color: "rgb" | "gray"): [string, string][] {
   const l = layer === undefined ? null : layerById(info, layer);
-  const out: [string, string][] = [color === "rgb" ? ["rgb", "RGB"] : ["gray", "Gray"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]];
+  // Images in other modes have one color channel.
+  const out: [string, string][] =
+    info.mode.type === "rgb" ? [color === "rgb" ? ["rgb", "RGB"] : ["gray", "Gray"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]] : [[color, compositeChannelLabel(info.mode)]];
   if (l) out.push(["transparency", "Transparency"]);
   if (info.selection.active) out.push(["selection", "Selection"]);
   if (l?.mask) out.push(["mask", "Layer Mask"]);

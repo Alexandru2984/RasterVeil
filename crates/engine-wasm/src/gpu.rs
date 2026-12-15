@@ -118,6 +118,7 @@ impl Engine {
             let target = frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
+            g.renderer.set_view_lut(self.host.view_lut(doc));
             let (d, dirty) = self
                 .host
                 .gpu_frame(doc)
@@ -330,6 +331,7 @@ impl Engine {
         let Ok(view) = self.host.thumbnail_view(doc, size) else {
             return false;
         };
+        g.renderer.set_view_lut(self.host.view_lut(doc));
         let Ok((d, dirty)) = self.host.gpu_frame(doc) else {
             return false;
         };

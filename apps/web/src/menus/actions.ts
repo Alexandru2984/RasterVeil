@@ -27,6 +27,7 @@ const idle = () => {
   const d = activeDoc();
   return d !== null && d.info.session === "none";
 };
+const mode = () => activeDoc()?.info.mode.type;
 const hasLayer = () => {
   const d = activeDoc();
   return !!d && d.info.session === "none" && d.info.activeLayer !== null;
@@ -212,9 +213,20 @@ export const ACTIONS = {
   "edit.history-clear": { label: "Clear History", enabled: idle, run: () => exec({ cmd: "clear-history" }) },
 
   // ---- image
+  "image.mode-grayscale": {
+    label: "Grayscale",
+    enabled: () => idle() && mode() !== "grayscale",
+    checked: () => mode() === "grayscale",
+    // Duotone inks are dropped without asking; color is discarded on request.
+    run: () => (mode() === "duotone" ? exec({ cmd: "convert-mode", mode: { type: "grayscale" } }, "Converting…") : useUi.getState().openDialog({ kind: "grayscale" })),
+  },
+  "image.mode-duotone": { label: "Duotone…", enabled: () => idle() && (mode() === "grayscale" || mode() === "duotone"), checked: () => mode() === "duotone", run: open({ kind: "duotone" }) },
+  "image.mode-indexed": { label: "Indexed Color…", enabled: () => idle() && (mode() === "rgb" || mode() === "grayscale"), checked: () => mode() === "indexed", run: open({ kind: "indexed-color" }) },
+  "image.mode-rgb": { label: "RGB Color", enabled: () => idle() && mode() !== "rgb", checked: () => mode() === "rgb", run: () => exec({ cmd: "convert-mode", mode: { type: "rgb" } }, "Converting…") },
   "image.depth-8": { label: "8 Bits/Channel", enabled: idle, checked: () => activeDoc()?.info.depth === "u8", run: () => exec({ cmd: "set-depth", depth: "u8" }, "Converting…") },
-  "image.depth-16": { label: "16 Bits/Channel", enabled: idle, checked: () => activeDoc()?.info.depth === "u16", run: () => exec({ cmd: "set-depth", depth: "u16" }, "Converting…") },
-  "image.depth-32": { label: "32 Bits/Channel (float)", enabled: idle, checked: () => activeDoc()?.info.depth === "f32", run: () => exec({ cmd: "set-depth", depth: "f32" }, "Converting…") },
+  "image.depth-16": { label: "16 Bits/Channel", enabled: () => idle() && mode() !== "indexed", checked: () => activeDoc()?.info.depth === "u16", run: () => exec({ cmd: "set-depth", depth: "u16" }, "Converting…") },
+  "image.depth-32": { label: "32 Bits/Channel (float)", enabled: () => idle() && mode() !== "indexed", checked: () => activeDoc()?.info.depth === "f32", run: () => exec({ cmd: "set-depth", depth: "f32" }, "Converting…") },
+  "image.color-table": { label: "Color Table…", enabled: () => idle() && mode() === "indexed", run: open({ kind: "color-table" }) },
   "image.size": { label: "Image Size…", shortcut: "Mod+Alt+I", enabled: idle, run: open({ kind: "image-size" }) },
   "image.canvas-size": { label: "Canvas Size…", shortcut: "Mod+Alt+C", enabled: idle, run: open({ kind: "canvas-size" }) },
   "image.rotate-180": { label: "180°", enabled: idle, run: () => rotateCanvas({ type: "r180" }) },

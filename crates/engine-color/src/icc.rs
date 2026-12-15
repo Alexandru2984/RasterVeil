@@ -395,6 +395,30 @@ pub fn profile_bytes(space: ColorSpace) -> Result<Vec<u8>, IccError> {
     p.encode().map_err(|e| IccError::Malformed(e.to_string()))
 }
 
+/// A gray profile for grayscale files: the tone curve of `space` or, when
+/// given, of the RGB profile `rgb` (its green channel), with a D50 white.
+pub fn gray_profile_bytes(space: ColorSpace, rgb: Option<&[u8]>) -> Result<Vec<u8>, IccError> {
+    let from = rgb
+        .and_then(|b| ColorProfile::new_from_slice(b).ok())
+        .filter(|p| p.color_space == moxcms::DataColorSpace::Rgb && p.green_trc.is_some());
+    let label = match &from {
+        Some(_) => "Gray (embedded profile tone curve)".to_string(),
+        None => format!("Gray ({} tone curve)", space.label()),
+    };
+    let trc = from
+        .and_then(|p| p.green_trc)
+        .or_else(|| builtin(space).green_trc)
+        .ok_or_else(|| IccError::Unsupported("the color space has no tone curve".into()))?;
+    let mut p = ColorProfile::new_gray_with_gamma(1.0);
+    p.gray_trc = Some(trc);
+    p.description = Some(ProfileText::Localizable(vec![LocalizableString {
+        language: "en".into(),
+        country: "US".into(),
+        value: label,
+    }]));
+    p.encode().map_err(|e| IccError::Malformed(e.to_string()))
+}
+
 fn transform_options() -> TransformOptions {
     TransformOptions {
         rendering_intent: RenderingIntent::RelativeColorimetric,
@@ -470,6 +494,42 @@ mod tests {
         ColorSpace::Rec2020,
         ColorSpace::LinearSrgb,
     ];
+
+    /// Tone curves equal up to the ICC format's fixed-point precision.
+    fn same_curve(a: &Option<moxcms::ToneReprCurve>, b: &Option<moxcms::ToneReprCurve>) -> bool {
+        use moxcms::ToneReprCurve::{Lut, Parametric};
+        match (a, b) {
+            (Some(Parametric(x)), Some(Parametric(y))) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(a, b)| (a - b).abs() < 1e-3)
+            }
+            (Some(Lut(x)), Some(Lut(y))) => x == y,
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn gray_profiles_carry_the_tone_curve() {
+        for space in [
+            ColorSpace::Srgb,
+            ColorSpace::AdobeRgb,
+            ColorSpace::LinearSrgb,
+        ] {
+            let bytes = gray_profile_bytes(space, None).expect("gray profile");
+            let p = ColorProfile::new_from_slice(&bytes).expect("parse");
+            assert_eq!(p.color_space, moxcms::DataColorSpace::Gray);
+            assert!(
+                same_curve(&p.gray_trc, &builtin(space).green_trc),
+                "{space:?}"
+            );
+        }
+        let rgb = profile_bytes(ColorSpace::AdobeRgb).expect("rgb");
+        let bytes = gray_profile_bytes(ColorSpace::Srgb, Some(&rgb)).expect("from rgb");
+        let p = ColorProfile::new_from_slice(&bytes).expect("parse");
+        assert!(same_curve(
+            &p.gray_trc,
+            &builtin(ColorSpace::AdobeRgb).green_trc
+        ));
+    }
 
     #[test]
     fn built_in_profiles_are_recognized() {

@@ -127,6 +127,20 @@ fn document_is_neutral(doc: &Document) -> bool {
 /// space tags the document with it and is kept. Otherwise, per `policy`,
 /// the pixels are converted into the smallest built-in space that holds
 /// the profile's gamut, or kept unmanaged.
+/// Drops an embedded gray profile kept after opening: the document's
+/// pixels are RGB, which it cannot describe. Gray files get a profile with
+/// the working space's tone curve when they are saved.
+pub fn drop_gray_profile(doc: &mut Document) {
+    if doc
+        .metadata
+        .icc_profile
+        .as_ref()
+        .is_some_and(|p| p.get(16..20) == Some(b"GRAY"))
+    {
+        doc.metadata.icc_profile = None;
+    }
+}
+
 pub fn manage_opened(
     doc: &mut Document,
     policy: ProfilePolicy,

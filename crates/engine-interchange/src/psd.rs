@@ -27,6 +27,7 @@ use engine_core::geom::IRect;
 use engine_core::mask::MaskGrid;
 use engine_core::pixel::{BitDepth, f32_to_u8, f32_to_u16};
 use engine_document::layer::{Layer, LayerKind, LayerMask, Locks};
+use engine_document::mode::{ImageMode, IndexedColors};
 use engine_document::{AlphaChannel, Document};
 use engine_render::composite::{CompositeOptions, composite_region};
 
@@ -135,13 +136,16 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         1 => return Err(err("1-bit bitmap documents are not supported")),
         b => return Err(err(format!("{b}-bit channels are not supported"))),
     };
+    let indexed = mode == 2;
+    if indexed && bits != 8 {
+        return Err(err("indexed color documents must be 8 bits per channel"));
+    }
     let gray = match mode {
-        1 => true,
+        1 | 2 => true,
         3 => false,
         m => {
             let what = match m {
                 0 => "Bitmap",
-                2 => "Indexed color",
                 4 => "CMYK",
                 7 => "Multichannel",
                 8 => "Duotone",
@@ -156,13 +160,21 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     if channels < if gray { 1 } else { 3 } {
         return Err(err("missing color channels"));
     }
+    // Color mode data: the color table of indexed documents (256 reds,
+    // then greens, then blues).
     let n = c.u32()? as usize;
-    c.skip(n)?;
+    let mode_data = c.take(n)?;
+    if indexed && n != 768 {
+        return Err(err(
+            "the color table of an indexed color document is missing",
+        ));
+    }
 
     // Image resources: resolution and ICC profile.
     let n = c.u32()? as usize;
     let mut res = Cur::new("PSD", c.take(n)?);
     let (mut dpi, mut icc) = (None, None);
+    let (mut table_count, mut transparent_index) = (256usize, None);
     let (mut pascal_names, mut unicode_names, mut display) = (None, None, None);
     while res.left() >= 12 {
         res.skip(4)?;
@@ -182,6 +194,12 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
                 dpi = Some(if unit == 2 { v * 2.54 } else { v });
             }
             1039 if !data.is_empty() => icc = Some(data.to_vec()),
+            1046 if data.len() >= 2 => {
+                table_count = (u16::from_be_bytes([data[0], data[1]]) as usize).clamp(1, 256)
+            }
+            1047 if data.len() >= 2 => {
+                transparent_index = Some(u16::from_be_bytes([data[0], data[1]]) as usize)
+            }
             1006 => pascal_names = Some(read_pascal_names(data)),
             1045 => unicode_names = read_unicode_names(data),
             1077 => display = Some(read_display_info(data)),
@@ -238,6 +256,7 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     let unnamed = channels - color - alpha;
     let alpha_range = channels - alpha..channels;
     let mut alpha_planes = Vec::new();
+    let mut palette = None;
     if layered {
         if alpha > 0 {
             match read_planes(&mut c, width, height, channels, alpha_range, &ctx) {
@@ -256,7 +275,44 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         let wanted: Vec<usize> = (0..color).chain(alpha_range).collect();
         let mut planes = read_planes(&mut c, width, height, channels, wanted, &ctx)?;
         alpha_planes = planes.split_off(color);
-        nodes.push(merged_node(width, height, planes, &ctx)?);
+        if indexed {
+            let table: Vec<[u8; 3]> = (0..256)
+                .map(|i| [mode_data[i], mode_data[256 + i], mode_data[512 + i]])
+                .collect();
+            let transparent = transparent_index.filter(|t| *t < table_count);
+            let index = &planes[0];
+            let rect = IRect::new(0, 0, width as i32, height as i32);
+            let rc = common::raster_from_straight(rect, ctx.depth, |i| {
+                let k = index[i] as usize;
+                if Some(k) == transparent {
+                    return [0.0; 4];
+                }
+                let e = table[k];
+                [
+                    e[0] as f32 / 255.0,
+                    e[1] as f32 / 255.0,
+                    e[2] as f32 / 255.0,
+                    1.0,
+                ]
+            })?;
+            nodes.push(Node {
+                props: Props::named(if transparent.is_some() {
+                    "Index"
+                } else {
+                    "Background"
+                }),
+                kind: NodeKind::Pixels(rc),
+            });
+            palette = Some((
+                (0..table_count)
+                    .filter(|i| Some(*i) != transparent)
+                    .map(|i| table[i])
+                    .collect::<Vec<_>>(),
+                transparent.is_some(),
+            ));
+        } else {
+            nodes.push(merged_node(width, height, planes, &ctx)?);
+        }
     }
     let mut document = common::build_document(
         Canvas {
@@ -293,6 +349,15 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         list.push(ch);
     }
     document.load_channels(list);
+    // Photoshop's own modes; images stay RGBA (see `engine_document::mode`).
+    if let Some((palette, transparency)) = palette {
+        document.load_mode(ImageMode::Indexed(IndexedColors {
+            palette,
+            transparency,
+        }))?;
+    } else if gray {
+        document.load_mode(ImageMode::Grayscale)?;
+    }
     Ok(Imported {
         document,
         warnings: ctx.warnings.finish(),
@@ -1184,7 +1249,13 @@ fn add_mask(rec: &mut Rec, layer: &Layer, rect: IRect, bpc: usize) -> EngineResu
     Ok(())
 }
 
-fn flatten(doc: &Document, list: &[OutLayer], bpc: usize, recs: &mut Vec<Rec>) -> EngineResult<()> {
+fn flatten(
+    doc: &Document,
+    list: &[OutLayer],
+    bpc: usize,
+    gray: bool,
+    recs: &mut Vec<Rec>,
+) -> EngineResult<()> {
     for item in list {
         let Some(layer) = doc.layer(item.id) else {
             continue;
@@ -1201,7 +1272,7 @@ fn flatten(doc: &Document, list: &[OutLayer], bpc: usize, recs: &mut Vec<Rec>) -
                 divider.opacity = 255;
                 divider.clipping = 0;
                 recs.push(divider);
-                flatten(doc, children, bpc, recs)?;
+                flatten(doc, children, bpc, gray, recs)?;
                 let (pass, expanded) = match layer.kind {
                     LayerKind::Group {
                         pass_through,
@@ -1227,12 +1298,16 @@ fn flatten(doc: &Document, list: &[OutLayer], bpc: usize, recs: &mut Vec<Rec>) -
                 if !rect.is_empty() {
                     let [r, g, b, a] =
                         encode_rgba(*rect, bpc, |band| common::straight_pixels(doc, layer, band))?;
-                    rec.channels = vec![
-                        (-1, a.finish()),
-                        (0, r.finish()),
-                        (1, g.finish()),
-                        (2, b.finish()),
-                    ];
+                    rec.channels = if gray {
+                        vec![(-1, a.finish()), (0, r.finish())]
+                    } else {
+                        vec![
+                            (-1, a.finish()),
+                            (0, r.finish()),
+                            (1, g.finish()),
+                            (2, b.finish()),
+                        ]
+                    };
                 }
                 add_mask(&mut rec, layer, *rect, bpc)?;
                 recs.push(rec);
@@ -1240,6 +1315,101 @@ fn flatten(doc: &Document, list: &[OutLayer], bpc: usize, recs: &mut Vec<Rec>) -
         }
     }
     Ok(())
+}
+
+/// Writes an Indexed Color document: one channel of indices, the color
+/// table in the color mode data, and no layers (Photoshop's indexed
+/// documents have none). Alpha channels are not saved.
+fn write_indexed(
+    doc: &Document,
+    t: &IndexedColors,
+    mut warnings: Warnings,
+) -> EngineResult<Exported> {
+    let (w, h) = (doc.width(), doc.height());
+    let n = t.palette.len();
+    if n + usize::from(t.transparency) > 256 {
+        return Err(EngineError::Encode("invalid color table".into()));
+    }
+    if !doc.channels().is_empty() {
+        warnings.note("Indexed color PSD files have no alpha channels; they were not saved.");
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"8BPS");
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&h.to_be_bytes());
+    out.extend_from_slice(&w.to_be_bytes());
+    out.extend_from_slice(&8u16.to_be_bytes());
+    out.extend_from_slice(&2u16.to_be_bytes());
+    // The table: unused entries are black; the transparent one follows the colors.
+    let mut table = [0u8; 768];
+    for (i, c) in t.palette.iter().enumerate() {
+        table[i] = c[0];
+        table[256 + i] = c[1];
+        table[512 + i] = c[2];
+    }
+    out.extend_from_slice(&768u32.to_be_bytes());
+    out.extend_from_slice(&table);
+    let mut res = Vec::new();
+    let mut resource = |id: u16, data: &[u8]| {
+        res.extend_from_slice(b"8BIM");
+        res.extend_from_slice(&id.to_be_bytes());
+        res.extend_from_slice(&[0, 0]);
+        res.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        res.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            res.push(0);
+        }
+    };
+    let fixed = ((doc.dpi.clamp(1.0, 30_000.0) * 65536.0).round() as u32).to_be_bytes();
+    let mut resolution = Vec::with_capacity(16);
+    for _ in 0..2 {
+        resolution.extend_from_slice(&fixed);
+        resolution.extend_from_slice(&1u16.to_be_bytes());
+        resolution.extend_from_slice(&1u16.to_be_bytes());
+    }
+    resource(1005, &resolution);
+    let count = n + usize::from(t.transparency);
+    resource(1046, &(count as u16).to_be_bytes());
+    if t.transparency {
+        resource(1047, &(n as u16).to_be_bytes());
+    }
+    out.extend_from_slice(&(res.len() as u32).to_be_bytes());
+    out.extend_from_slice(&res);
+    out.extend_from_slice(&0u32.to_be_bytes()); // no layers
+    // Indices of the composite, which the mode keeps on the table.
+    let mut enc = ChannelEnc::new(true);
+    let mut memo: std::collections::HashMap<[u8; 3], u8> = std::collections::HashMap::new();
+    let canvas = doc.canvas_rect();
+    for band in common::bands(canvas) {
+        let mut b = composite_region(doc, band, &CompositeOptions::default())?;
+        b.unpremultiply();
+        for r in b.data.chunks_exact(canvas.w as usize * 4) {
+            let row: Vec<u8> = r
+                .chunks_exact(4)
+                .map(|p| {
+                    if t.transparency && p[3] < 0.5 {
+                        return n as u8;
+                    }
+                    let c = [f32_to_u8(p[0]), f32_to_u8(p[1]), f32_to_u8(p[2])];
+                    *memo
+                        .entry(c)
+                        .or_insert_with(|| engine_document::mode::nearest(&t.palette, c))
+                })
+                .collect();
+            enc.push_row(&row);
+        }
+    }
+    out.extend_from_slice(&1u16.to_be_bytes());
+    for c in &enc.counts {
+        out.extend_from_slice(&c.to_be_bytes());
+    }
+    out.extend_from_slice(&enc.data);
+    Ok(Exported {
+        bytes: out,
+        warnings: warnings.finish(),
+    })
 }
 
 fn put_rect(out: &mut Vec<u8>, r: IRect) {
@@ -1314,6 +1484,13 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         ));
     }
     let mut warnings = Warnings::default();
+    if let ImageMode::Indexed(t) = doc.mode() {
+        return write_indexed(doc, t, warnings);
+    }
+    let gray = doc.mode().is_gray();
+    if matches!(doc.mode(), ImageMode::Duotone(_)) {
+        warnings.note("Duotone inks are not saved in PSD files; the image was saved as Grayscale.");
+    }
     let bpc = match doc.depth() {
         BitDepth::U8 => 1,
         BitDepth::U16 => 2,
@@ -1324,7 +1501,7 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     };
     let tree = common::collect(doc, &mut warnings);
     let mut recs = Vec::new();
-    flatten(doc, &tree, bpc, &mut recs)?;
+    flatten(doc, &tree, bpc, gray, &mut recs)?;
     if recs.len() > i16::MAX as usize {
         return Err(EngineError::Encode("too many layers for PSD".into()));
     }
@@ -1339,11 +1516,12 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     out.extend_from_slice(b"8BPS");
     out.extend_from_slice(&1u16.to_be_bytes());
     out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&(4 + alphas.len() as u16).to_be_bytes());
+    let color = if gray { 1 } else { 3 };
+    out.extend_from_slice(&(color + 1 + alphas.len() as u16).to_be_bytes());
     out.extend_from_slice(&h.to_be_bytes());
     out.extend_from_slice(&w.to_be_bytes());
     out.extend_from_slice(&(bpc as u16 * 8).to_be_bytes());
-    out.extend_from_slice(&3u16.to_be_bytes());
+    out.extend_from_slice(&(if gray { 1u16 } else { 3 }).to_be_bytes());
     out.extend_from_slice(&0u32.to_be_bytes()); // color mode data
 
     let mut res = Vec::new();
@@ -1367,7 +1545,12 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     resource(1005, &resolution);
     // The document's own profile, or one generated for its working space:
     // without one, readers would assume their own working space.
-    if let Some(icc) = &doc.metadata.icc_profile {
+    if gray {
+        let rgb = doc.metadata.icc_profile.as_deref().map(|v| v.as_slice());
+        if let Ok(icc) = engine_color::icc::gray_profile_bytes(doc.color_space, rgb) {
+            resource(1039, &icc);
+        }
+    } else if let Some(icc) = &doc.metadata.icc_profile {
         resource(1039, icc);
     } else if let Ok(icc) = engine_color::icc::profile_bytes(doc.color_space) {
         resource(1039, &icc);
@@ -1425,6 +1608,10 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         Ok(b)
     })?
     .into();
+    if gray {
+        // Gray and the composite's transparency.
+        channels.drain(1..3);
+    }
     for a in alphas {
         channels.push(encode_grid(&a.mask, canvas, bpc)?);
     }

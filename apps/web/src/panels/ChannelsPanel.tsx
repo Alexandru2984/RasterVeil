@@ -2,6 +2,7 @@ import type { ChannelInfo, CombineMode } from "@rasterveil/wasm-bridge";
 import { ArrowDown, ArrowUp, CircleDotDashed, Copy, Eye, EyeOff, Plus, Save, SlidersHorizontal, Trash } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { engine } from "../engine/client";
+import { compositeChannelLabel } from "../lib/format";
 import { run } from "../state/actions";
 import { useActiveDoc, useDocs, type DocEntry } from "../state/docs";
 import { useUi } from "../state/ui";
@@ -166,9 +167,9 @@ export function ChannelsPanel() {
           >
             {composite ? <Eye size={13} /> : <EyeOff size={13} className="opacity-40" />}
           </button>
-          <span aria-hidden className="shrink-0 rounded-[2px] border border-line" style={{ width: THUMB, height: THUMB, background: "linear-gradient(135deg, #c33 0%, #3a3 50%, #36c 100%)" }} />
+          <span aria-hidden className="shrink-0 rounded-[2px] border border-line" style={{ width: THUMB, height: THUMB, background: d.info.mode.type === "rgb" ? "linear-gradient(135deg, #c33 0%, #3a3 50%, #36c 100%)" : "linear-gradient(135deg, #eee 0%, #222 100%)" }} />
           <span className="flex-1 truncate" title="The image (Ctrl-click loads its luminosity as a selection)">
-            RGB
+            {compositeChannelLabel(d.info.mode)}
           </span>
         </li>
         {quickMask && (

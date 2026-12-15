@@ -125,6 +125,18 @@ pub fn render_view(
     view: &ViewState,
     out: &mut [u8],
 ) -> EngineResult<()> {
+    render_view_with(doc, cache, view, None, out)
+}
+
+/// [`render_view`] with a view transform (Duotone inks, soft proof)
+/// applied before the display conversion.
+pub fn render_view_with(
+    doc: &Document,
+    cache: &mut CompositeCache,
+    view: &ViewState,
+    lut: Option<&crate::display::ViewLut>,
+    out: &mut [u8],
+) -> EngineResult<()> {
     view.validate()?;
     let (w, h) = (view.width as usize, view.height as usize);
     if out.len() != w * h * 4 {
@@ -218,6 +230,10 @@ pub fn render_view(
                     r[k] = (top + (bot - top) * ty + 0.5) as u8;
                 }
                 r
+            };
+            let px = match lut {
+                Some(l) => l.apply(px),
+                None => px,
             };
             let px = match display {
                 Some(d) => d.apply(px),
