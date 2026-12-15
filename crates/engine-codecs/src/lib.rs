@@ -13,6 +13,7 @@
 //! where available.
 
 pub mod dng;
+mod exr_header;
 
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::pixel::{BitDepth, Rgba};
@@ -297,6 +298,9 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
             )));
         }
     };
+    if format == Format::Exr {
+        exr_header::check(bytes, limits)?;
+    }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format);
     let mut l = Limits::default();
     l.max_image_width = Some(limits.max_width);
