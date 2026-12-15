@@ -103,12 +103,14 @@ See [docs/architecture/actions.md](docs/architecture/actions.md).
 ### Color
 - Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB, with undoable convert and assign (Image ▸ Color Space).
 - Embedded ICC profiles are applied when images are opened or placed: the pixels are converted into the smallest working space that holds the profile's colors, or kept unmanaged if preferred. Exports embed the document's profile, and can convert to sRGB. Non-sRGB documents are converted to sRGB for display. See [docs/architecture/color-management.md](docs/architecture/color-management.md).
+- Image modes: Grayscale, Duotone and Indexed Color, with the Color Table. See [docs/algorithms/image-modes.md](docs/algorithms/image-modes.md).
+- Soft proofing with the user's own CMYK profile: Proof Colors, Gamut Warning, CMYK readouts in the Info panel. See [docs/algorithms/soft-proofing.md](docs/algorithms/soft-proofing.md).
 
 ### File formats
 - **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF, OpenEXR and DNG camera raw (developed with the file's camera profile into 16-bit Adobe RGB, then opened in Camera Raw; proprietary raw formats need conversion to DNG). See [docs/algorithms/camera-raw.md](docs/algorithms/camera-raw.md).
-- **Layered interchange:** Photoshop PSD/PSB (open: RGB and grayscale, 8/16/32-bit, groups, masks, blend modes) and OpenRaster (open and export). Layered PSD export at 8 or 16 bits. See [docs/file-formats/psd.md](docs/file-formats/psd.md) and [docs/file-formats/ora.md](docs/file-formats/ora.md).
+- **Layered interchange:** Photoshop PSD/PSB (open: RGB, grayscale and indexed color, 8/16/32-bit, groups, masks, blend modes) and OpenRaster (open and export). Layered PSD export at 8 or 16 bits. See [docs/file-formats/psd.md](docs/file-formats/psd.md) and [docs/file-formats/ora.md](docs/file-formats/ora.md).
 - **Open through the browser decoder:** AVIF, HEIF and JPEG XL, where the browser supports them. SVG is rasterized.
-- **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP, GIF, layered PSD and OpenRaster.
+- **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP, GIF, layered PSD and OpenRaster. TIFF and flattened PSD can also be written as CMYK with a loaded printer profile.
 - **Native project format:** `.rvl`, a versioned and checksummed container with an embedded thumbnail. See [docs/file-formats/rvl.md](docs/file-formats/rvl.md).
 
 ### Persistence

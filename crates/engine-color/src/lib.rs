@@ -7,6 +7,7 @@
 //! See `docs/architecture/color-management.md`.
 
 pub mod adapt;
+pub mod cmyk;
 pub mod icc;
 pub mod lab;
 pub mod models;

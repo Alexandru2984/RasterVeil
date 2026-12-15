@@ -59,33 +59,14 @@ pub struct DocState {
     pub gpu_dirty: DirtyRegion,
     /// The embedded profile's description for document info.
     profile_info: color::ProfileInfoCache,
-    /// The view transform and what it was built for.
-    view_lut: Option<(String, Arc<engine_render::display::ViewLut>)>,
+    /// View ▸ Proof Colors and Gamut Warning.
+    pub proof: crate::proof::ProofView,
+    /// The view transforms of frames and of thumbnails, with what they
+    /// were built for.
+    pub(crate) view_luts: crate::proof::LutCache,
 }
 
 impl DocState {
-    /// The view transform of the document's frames: Duotone inks. `None`
-    /// when pixels are shown as they are.
-    pub fn view_lut(&mut self) -> Option<Arc<engine_render::display::ViewLut>> {
-        let engine_document::ImageMode::Duotone(duo) = self.doc.mode() else {
-            self.view_lut = None;
-            return None;
-        };
-        let space = self.doc.color_space;
-        let key = serde_json::to_string(&(duo, space)).unwrap_or_default();
-        if let Some((k, l)) = &self.view_lut
-            && *k == key
-        {
-            return Some(l.clone());
-        }
-        let duo = duo.clone();
-        let lut = Arc::new(engine_render::display::ViewLut::build([0; 3], |c| {
-            (duo.render(engine_document::mode::gray_of(space, c)), false)
-        }));
-        self.view_lut = Some((key, lut.clone()));
-        Some(lut)
-    }
-
     /// Takes the document's dirty region and applies it to every composite
     /// cache. While the GPU renderer is active the CPU cache is simply
     /// dropped (it is only refilled by occasional thumbnails/histograms),
@@ -116,7 +97,7 @@ struct GpuCommand {
 
 #[derive(Default)]
 pub struct EngineHost {
-    docs: FxHashMap<u32, DocState>,
+    pub(crate) docs: FxHashMap<u32, DocState>,
     next_doc: u32,
     /// Set while the GPU renderer presents the viewport.
     pub gpu_active: bool,
@@ -126,6 +107,9 @@ pub struct EngineHost {
     brush_tips: FxHashMap<String, Arc<SampledTip>>,
     /// Registered assets, oldest first, with their sizes.
     asset_order: Vec<(AssetKind, String, usize)>,
+    /// The CMYK profile of View ▸ Proof Setup, and a separation made with it.
+    pub(crate) proof_profile: Option<Arc<crate::proof::Loaded>>,
+    pub(crate) separation: crate::proof::SeparationCache,
 }
 
 /// Bytes of registered patterns and brush tips kept; past it the oldest
@@ -183,7 +167,8 @@ impl EngineHost {
                 derived_warnings: Vec::new(),
                 gpu_dirty: DirtyRegion::default(),
                 profile_info: color::ProfileInfoCache::default(),
-                view_lut: None,
+                proof: Default::default(),
+                view_luts: Default::default(),
             },
         );
         id
@@ -861,11 +846,12 @@ impl EngineHost {
         out: &mut [u8],
     ) -> EngineResult<RenderStats> {
         let gpu = self.gpu_active;
+        let profile = self.proof_profile.clone();
         let st = self.doc_mut(doc_id)?;
         st.sync_dirty(gpu)?;
+        let lut = crate::proof::view_lut(profile.as_deref(), st, false)?;
         st.cache.begin_frame();
         let before = st.cache.tiles_composited;
-        let lut = st.view_lut();
         engine_render::render_view_with(&st.doc, &mut st.cache, view, lut.as_deref(), out)?;
         Ok(RenderStats {
             tiles_composited: st.cache.tiles_composited - before,
@@ -875,9 +861,20 @@ impl EngineHost {
 
     /// Prepares a GPU frame: applies pending invalidation and returns the
     /// document with the region the GPU cache must drop.
-    /// The document's view transform (see [`DocState::view_lut`]).
-    pub fn view_lut(&mut self, doc_id: u32) -> Option<Arc<engine_render::display::ViewLut>> {
-        self.doc_mut(doc_id).ok()?.view_lut()
+    /// The view transform of a document's frames (`thumbnail`: of its
+    /// thumbnails, which show Duotone inks but no proof).
+    pub fn view_lut(
+        &mut self,
+        doc_id: u32,
+        thumbnail: bool,
+    ) -> EngineResult<Option<Arc<engine_render::display::ViewLut>>> {
+        let profile = if thumbnail {
+            None
+        } else {
+            self.proof_profile.clone()
+        };
+        let st = self.doc_mut(doc_id)?;
+        crate::proof::view_lut(profile.as_deref(), st, thumbnail)
     }
 
     pub fn gpu_frame(&mut self, doc_id: u32) -> EngineResult<(&Document, DirtyRegion)> {
@@ -947,8 +944,8 @@ impl EngineHost {
         let st = self.doc_mut(doc_id)?;
         let mut out = vec![0u8; (view.width * view.height * 4) as usize];
         st.sync_dirty(gpu)?;
+        let lut = crate::proof::view_lut(None, st, true)?;
         st.cache.begin_frame();
-        let lut = st.view_lut();
         engine_render::render_view_with(&st.doc, &mut st.cache, &view, lut.as_deref(), &mut out)?;
         encode_thumbnail(view.width, view.height, out)
     }
@@ -1115,6 +1112,9 @@ impl EngineHost {
         doc_id: u32,
         opts: &ExportOptions,
     ) -> EngineResult<engine_codecs::Encoded> {
+        if let Some(intent) = opts.cmyk {
+            return crate::proof::export_cmyk(self, doc_id, opts, intent);
+        }
         let st = self.doc_mut(doc_id)?;
         if let Some(layered) = layered_format(opts.encode.format) {
             if opts.region.is_some()
@@ -1138,42 +1138,7 @@ impl EngineHost {
                 warnings: out.warnings,
             });
         }
-        let canvas = st.doc.canvas_rect();
-        let region = opts.region.map(|r| r.intersect(&canvas)).unwrap_or(canvas);
-        if region.is_empty() {
-            return Err(EngineError::InvalidParameter("export area is empty".into()));
-        }
-        let filter_ids;
-        let copts = match &opts.layers {
-            Some(ids) if !ids.is_empty() => {
-                filter_ids = ids.clone();
-                engine_render::CompositeOptions {
-                    filter: engine_render::LayerFilter::Only(&filter_ids),
-                    effects: true,
-                }
-            }
-            _ => engine_render::CompositeOptions::default(),
-        };
-        let mut buf = engine_render::composite_region(&st.doc, region, &copts)?;
-        let (mut w, mut h) = (region.w as u32, region.h as u32);
-        if let Some(scale) = opts.scale
-            && (scale - 1.0).abs() > 1e-6
-        {
-            if !(scale.is_finite() && (0.01..=8.0).contains(&scale)) {
-                return Err(EngineError::InvalidParameter(
-                    "export scale out of range".into(),
-                ));
-            }
-            w = ((w as f64 * scale).round() as u32).max(1);
-            h = ((h as f64 * scale).round() as u32).max(1);
-            buf = engine_filters::resample::resize(
-                &buf,
-                w,
-                h,
-                engine_filters::resample::Filter::Lanczos3,
-            )?;
-        }
-        buf.unpremultiply();
+        let (mut buf, w, h) = export_pixels(&st.doc, opts)?;
         // Duotones are written as the colors their inks print; Grayscale
         // and Indexed Color as gray and palette files where the format can.
         let space = st.doc.color_space;
@@ -1259,7 +1224,52 @@ impl EngineHost {
     }
 }
 
-const CHANNELS_NOT_SAVED: &str =
+/// The exported area of the composite (`opts.region`, `opts.layers`),
+/// resampled by `opts.scale`, as straight RGBA in the document's space.
+pub(crate) fn export_pixels(
+    doc: &Document,
+    opts: &ExportOptions,
+) -> EngineResult<(engine_core::buffer::ImageBuf, u32, u32)> {
+    let canvas = doc.canvas_rect();
+    let region = opts.region.map(|r| r.intersect(&canvas)).unwrap_or(canvas);
+    if region.is_empty() {
+        return Err(EngineError::InvalidParameter("export area is empty".into()));
+    }
+    let filter_ids;
+    let copts = match &opts.layers {
+        Some(ids) if !ids.is_empty() => {
+            filter_ids = ids.clone();
+            engine_render::CompositeOptions {
+                filter: engine_render::LayerFilter::Only(&filter_ids),
+                effects: true,
+            }
+        }
+        _ => engine_render::CompositeOptions::default(),
+    };
+    let mut buf = engine_render::composite_region(doc, region, &copts)?;
+    let (mut w, mut h) = (region.w as u32, region.h as u32);
+    if let Some(scale) = opts.scale
+        && (scale - 1.0).abs() > 1e-6
+    {
+        if !(scale.is_finite() && (0.01..=8.0).contains(&scale)) {
+            return Err(EngineError::InvalidParameter(
+                "export scale out of range".into(),
+            ));
+        }
+        w = ((w as f64 * scale).round() as u32).max(1);
+        h = ((h as f64 * scale).round() as u32).max(1);
+        buf = engine_filters::resample::resize(
+            &buf,
+            w,
+            h,
+            engine_filters::resample::Filter::Lanczos3,
+        )?;
+    }
+    buf.unpremultiply();
+    Ok((buf, w, h))
+}
+
+pub(crate) const CHANNELS_NOT_SAVED: &str =
     "Alpha channels are not saved in this format; save a project or PSD to keep them.";
 
 #[derive(Serialize)]
@@ -1282,6 +1292,10 @@ pub struct ExportOptions {
     /// profile); the embedded profile is then sRGB's.
     #[serde(default)]
     pub convert_to_srgb: bool,
+    /// Write CMYK separations made with the Proof Setup profile and this
+    /// intent (TIFF and PSD).
+    #[serde(default)]
+    pub cmyk: Option<engine_color::cmyk::ProofIntent>,
 }
 
 enum Layered {

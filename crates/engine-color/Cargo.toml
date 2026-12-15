@@ -14,5 +14,9 @@ moxcms.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 
+[features]
+# `cmyk::testing`: a made-up CMYK profile for other crates' tests.
+test-support = []
+
 [lints]
 workspace = true

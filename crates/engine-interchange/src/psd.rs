@@ -1320,6 +1320,86 @@ fn flatten(
 /// Writes an Indexed Color document: one channel of indices, the color
 /// table in the color mode data, and no layers (Photoshop's indexed
 /// documents have none). Alpha channels are not saved.
+/// A flattened CMYK PSD (mode 4) of separated ink amounts: `ink` holds C,
+/// M, Y and K (0–1) per pixel. PSD stores CMYK inverted (0 is full ink).
+/// 8-bit channels are RLE compressed, 16-bit ones raw.
+pub fn write_cmyk(
+    width: u32,
+    height: u32,
+    dpi: f64,
+    ink: &[f32],
+    sixteen: bool,
+    icc: Option<&[u8]>,
+) -> Vec<u8> {
+    let n = width as usize * height as usize;
+    debug_assert_eq!(ink.len(), n * 4);
+    let mut out = Vec::new();
+    out.extend_from_slice(b"8BPS");
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&4u16.to_be_bytes());
+    out.extend_from_slice(&height.to_be_bytes());
+    out.extend_from_slice(&width.to_be_bytes());
+    out.extend_from_slice(&(if sixteen { 16u16 } else { 8 }).to_be_bytes());
+    out.extend_from_slice(&4u16.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes()); // no color mode data
+    let mut res = Vec::new();
+    let mut resource = |id: u16, data: &[u8]| {
+        res.extend_from_slice(b"8BIM");
+        res.extend_from_slice(&id.to_be_bytes());
+        res.extend_from_slice(&[0, 0]);
+        res.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        res.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            res.push(0);
+        }
+    };
+    let fixed = ((dpi.clamp(1.0, 30_000.0) * 65536.0).round() as u32).to_be_bytes();
+    let mut resolution = Vec::with_capacity(16);
+    for _ in 0..2 {
+        resolution.extend_from_slice(&fixed);
+        resolution.extend_from_slice(&1u16.to_be_bytes());
+        resolution.extend_from_slice(&1u16.to_be_bytes());
+    }
+    resource(1005, &resolution);
+    if let Some(icc) = icc {
+        resource(1039, icc);
+    }
+    out.extend_from_slice(&(res.len() as u32).to_be_bytes());
+    out.extend_from_slice(&res);
+    out.extend_from_slice(&0u32.to_be_bytes()); // no layers
+    let w = width as usize;
+    if sixteen {
+        out.extend_from_slice(&0u16.to_be_bytes());
+        for c in 0..4 {
+            for i in 0..n {
+                let v = 65535 - f32_to_u16(ink[i * 4 + c]);
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+    } else {
+        let mut encs: Vec<ChannelEnc> = (0..4).map(|_| ChannelEnc::new(true)).collect();
+        let mut row = Vec::with_capacity(w);
+        for y in 0..height as usize {
+            for (c, enc) in encs.iter_mut().enumerate() {
+                row.clear();
+                row.extend((0..w).map(|x| 255 - f32_to_u8(ink[(y * w + x) * 4 + c])));
+                enc.push_row(&row);
+            }
+        }
+        out.extend_from_slice(&1u16.to_be_bytes());
+        for enc in &encs {
+            for c in &enc.counts {
+                out.extend_from_slice(&c.to_be_bytes());
+            }
+        }
+        for enc in &encs {
+            out.extend_from_slice(&enc.data);
+        }
+    }
+    out
+}
+
 fn write_indexed(
     doc: &Document,
     t: &IndexedColors,

@@ -30,6 +30,8 @@ export interface DocEntry {
   selectionView: SelectionView | null;
   /** Linked cloud project and the version this document is based on. */
   cloud: { id: string; version: number } | null;
+  /** View ▸ Proof Colors and Gamut Warning. */
+  proof: { colors: boolean; gamut: boolean };
 }
 
 interface DocsState {
@@ -46,7 +48,7 @@ interface DocsState {
   renderer: RendererState | null;
   /** Incremented when the viewport needs a new canvas element. */
   canvasEpoch: number;
-  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "selectionView" | "cloud"> & Partial<DocEntry>) => void;
+  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "selectionView" | "cloud" | "proof"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
@@ -68,7 +70,7 @@ export const useDocs = create<DocsState>((set) => ({
   canvasEpoch: 0,
   add: (entry) =>
     set((s) => ({
-      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, selectionView: null, cloud: null, ...entry } },
+      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, selectionView: null, cloud: null, proof: { colors: false, gamut: false }, ...entry } },
       order: [...s.order, entry.id],
       active: entry.id,
     })),

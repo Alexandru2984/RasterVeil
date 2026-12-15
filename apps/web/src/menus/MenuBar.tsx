@@ -166,7 +166,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
   { label: "Filter", items: filterItems },
   {
     label: "View",
-    items: ["view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
+    items: ["view.proof-setup", "view.proof-colors", "view.gamut-warning", "-", "view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
   },
   { label: "Window", items: ["window.actions", "window.brush-settings", "window.brushes", "window.layers", "window.channels", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },

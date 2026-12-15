@@ -14,6 +14,7 @@ pub mod commands;
 pub mod gpu;
 pub mod host;
 pub mod info;
+pub mod proof;
 
 use engine_core::error::EngineError;
 use engine_core::geom::IRect;
@@ -132,6 +133,35 @@ impl Engine {
         self.host
             .create_document(name, width, height, Some(depth), bg)
             .map_err(js_err)
+    }
+
+    /// View ▸ Proof Setup: loads a CMYK profile (ICC bytes). Returns its
+    /// description.
+    #[wasm_bindgen(js_name = setProofProfile)]
+    pub fn set_proof_profile(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        self.host.set_proof_profile(bytes).map_err(js_err)
+    }
+
+    /// Forgets the Proof Setup profile; every proof is turned off.
+    #[wasm_bindgen(js_name = clearProofProfile)]
+    pub fn clear_proof_profile(&mut self) {
+        self.host.clear_proof_profile();
+    }
+
+    /// Proof Colors and Gamut Warning of a document: JSON
+    /// `{colors, gamut, intent}`.
+    #[wasm_bindgen(js_name = setProof)]
+    pub fn set_proof(&mut self, doc: u32, view: &str) -> Result<(), JsError> {
+        let v: proof::ProofView = parse(view)?;
+        self.host.set_proof(doc, v).map_err(js_err)
+    }
+
+    /// CMYK ink amounts (JSON `[c, m, y, k]` in 0–1, or `null` without a
+    /// Proof Setup profile) of a color in the document's space.
+    #[wasm_bindgen(js_name = cmykOf)]
+    pub fn cmyk_of(&mut self, doc: u32, r: f32, g: f32, b: f32) -> Result<String, JsError> {
+        let v = self.host.cmyk_of(doc, [r, g, b]).map_err(js_err)?;
+        Ok(to_json(&v))
     }
 
     /// Image ▸ Calculations into a new document; `spec` is JSON
@@ -1078,6 +1108,103 @@ mod tests {
         assert_eq!((rect.w, rect.h, px.len()), (100, 60, 100 * 60 * 4));
         assert_eq!(&px[(20 * 100 + 20) * 4..][..4], &[0, 0, 255, 255]);
         assert!(h.selection_pixels(doc, 50).is_err());
+    }
+
+    #[test]
+    fn proof_colors_gamut_warning_and_cmyk_export() {
+        let mut h = EngineHost::new();
+        let red = engine_core::pixel::Rgba::new(1.0, 0.0, 0.0, 1.0);
+        let doc = h.create_document("p", 16, 8, None, Some(red)).expect("doc");
+        let frame = |h: &mut EngineHost| {
+            let mut view = engine_render::ViewState::fit(16, 8, 16, 8);
+            view.zoom = 1.0;
+            let mut out = vec![0u8; 16 * 8 * 4];
+            h.render(doc, &view, &mut out).expect("render");
+            [out[0], out[1], out[2]]
+        };
+        assert_eq!(frame(&mut h), [255, 0, 0]);
+        // Proofs and readouts need a profile; RGB profiles are refused.
+        let on = crate::proof::ProofView {
+            colors: true,
+            ..Default::default()
+        };
+        assert!(h.set_proof(doc, on).is_err());
+        assert_eq!(h.cmyk_of(doc, [1.0, 0.0, 0.0]).expect("readout"), None);
+        let srgb = engine_color::icc::profile_bytes(engine_color::ColorSpace::Srgb).expect("icc");
+        assert!(h.set_proof_profile(&srgb).is_err());
+        let cmyk = engine_color::cmyk::testing::cmyk_profile();
+        assert_eq!(h.set_proof_profile(&cmyk).expect("profile"), "Test press");
+
+        // Saturated red is beyond the press: the proof is duller, and the
+        // gamut warning paints it gray.
+        h.set_proof(doc, on).expect("proof");
+        let proofed = frame(&mut h);
+        assert!(proofed[0] < 250 && proofed[1] > 20, "{proofed:?}");
+        h.set_proof(
+            doc,
+            crate::proof::ProofView {
+                gamut: true,
+                ..Default::default()
+            },
+        )
+        .expect("gamut");
+        assert_eq!(frame(&mut h), [128, 128, 128]);
+        h.set_proof(doc, crate::proof::ProofView::default())
+            .expect("off");
+        assert_eq!(frame(&mut h), [255, 0, 0]);
+
+        // Readouts: red takes magenta and yellow, no cyan.
+        let ink = h
+            .cmyk_of(doc, [1.0, 0.0, 0.0])
+            .expect("readout")
+            .expect("profile");
+        assert!(ink[0] < 0.05 && ink[1] > 0.8 && ink[2] > 0.8, "{ink:?}");
+
+        // CMYK TIFF and PSD with the profile; other formats are refused.
+        let opts = |v: serde_json::Value| -> super::ExportOptions {
+            serde_json::from_value(v).expect("opts")
+        };
+        let tiff = h
+            .export(
+                doc,
+                &opts(
+                    json!({"format": "tiff", "cmyk": "relative-colorimetric", "embed_icc": true}),
+                ),
+            )
+            .expect("tiff");
+        assert_eq!(&tiff.bytes[..4], b"II*\0");
+        assert!(
+            tiff.bytes
+                .windows(cmyk.len().min(64))
+                .any(|w| w == &cmyk[..64])
+        );
+        let psd = h
+            .export(doc, &opts(json!({"format": "psd", "cmyk": "perceptual"})))
+            .expect("psd");
+        // Version 1, 4 channels, 16 × 8, 8 bits, mode 4 (CMYK).
+        assert_eq!(&psd.bytes[..6], b"8BPS\0\x01");
+        assert_eq!(u16::from_be_bytes([psd.bytes[12], psd.bytes[13]]), 4);
+        assert_eq!(u16::from_be_bytes([psd.bytes[22], psd.bytes[23]]), 8);
+        assert_eq!(u16::from_be_bytes([psd.bytes[24], psd.bytes[25]]), 4);
+        let psd16 = h
+            .export(
+                doc,
+                &opts(json!({"format": "psd", "cmyk": "relative-colorimetric", "depth": "u16"})),
+            )
+            .expect("psd16");
+        assert_eq!(u16::from_be_bytes([psd16.bytes[22], psd16.bytes[23]]), 16);
+        assert!(
+            h.export(doc, &opts(json!({"format": "png", "cmyk": "perceptual"})))
+                .is_err()
+        );
+        // Without a profile, proofs are off and CMYK export is refused.
+        h.set_proof(doc, on).expect("proof");
+        h.clear_proof_profile();
+        assert_eq!(frame(&mut h), [255, 0, 0]);
+        assert!(
+            h.export(doc, &opts(json!({"format": "tiff", "cmyk": "perceptual"})))
+                .is_err()
+        );
     }
 
     #[test]

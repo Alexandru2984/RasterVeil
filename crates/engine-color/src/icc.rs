@@ -111,51 +111,12 @@ impl Profile {
     /// device links, abstract and named-color profiles are `Unsupported`;
     /// their kind is in the message.
     pub fn parse(bytes: &[u8]) -> Result<Profile, IccError> {
-        if bytes.len() > MAX_PROFILE_BYTES {
-            return Err(IccError::Malformed(format!(
-                "{} bytes, more than the {} MiB allowed",
-                bytes.len(),
-                MAX_PROFILE_BYTES >> 20
-            )));
-        }
-        let options = ParsingOptions {
-            max_profile_size: MAX_PROFILE_BYTES + 1,
-            max_allowed_clut_size: MAX_CLUT_BYTES,
-            max_allowed_trc_size: MAX_TRC_ENTRIES,
-        };
-        let inner = ColorProfile::new_from_slice_with_options(bytes, options)
-            .map_err(|e| IccError::Malformed(e.to_string()))?;
-        let kind = match inner.color_space {
-            DataColorSpace::Rgb => ProfileKind::Rgb,
-            DataColorSpace::Gray => ProfileKind::Gray,
-            DataColorSpace::Cmyk => ProfileKind::Cmyk,
-            DataColorSpace::Lab => ProfileKind::Lab,
-            _ => ProfileKind::Other,
-        };
-        let description = describe(&inner, kind);
-        match inner.profile_class {
-            ProfileClass::DeviceLink | ProfileClass::Abstract | ProfileClass::Named => {
-                return Err(IccError::Unsupported(format!(
-                    "“{description}” is a {} profile, which does not describe image pixels",
-                    match inner.profile_class {
-                        ProfileClass::DeviceLink => "device link",
-                        ProfileClass::Abstract => "abstract",
-                        _ => "named color",
-                    }
-                )));
-            }
-            _ => {}
-        }
+        let (inner, kind, description) = read_device_profile(bytes)?;
         if !matches!(kind, ProfileKind::Rgb | ProfileKind::Gray) {
             return Err(IccError::Unsupported(format!(
                 "“{description}” is a {} profile",
                 kind.label()
             )));
-        }
-        if !matches!(inner.pcs, DataColorSpace::Xyz | DataColorSpace::Lab) {
-            return Err(IccError::Malformed(
-                "the connection space is neither XYZ nor Lab".into(),
-            ));
         }
         let v = u32::from(inner.version());
         let version = format!("{}.{}", (v >> 24) & 0xff, (v >> 20) & 0xf);
@@ -419,7 +380,56 @@ pub fn gray_profile_bytes(space: ColorSpace, rgb: Option<&[u8]>) -> Result<Vec<u
     p.encode().map_err(|e| IccError::Malformed(e.to_string()))
 }
 
-fn transform_options() -> TransformOptions {
+/// Reads a profile within the size bounds: one that describes device
+/// colors (not a device link, abstract or named-color profile) through an
+/// XYZ or Lab connection space. Returns its kind and description.
+pub(crate) fn read_device_profile(
+    bytes: &[u8],
+) -> Result<(ColorProfile, ProfileKind, String), IccError> {
+    if bytes.len() > MAX_PROFILE_BYTES {
+        return Err(IccError::Malformed(format!(
+            "{} bytes, more than the {} MiB allowed",
+            bytes.len(),
+            MAX_PROFILE_BYTES >> 20
+        )));
+    }
+    let options = ParsingOptions {
+        max_profile_size: MAX_PROFILE_BYTES + 1,
+        max_allowed_clut_size: MAX_CLUT_BYTES,
+        max_allowed_trc_size: MAX_TRC_ENTRIES,
+    };
+    let inner = ColorProfile::new_from_slice_with_options(bytes, options)
+        .map_err(|e| IccError::Malformed(e.to_string()))?;
+    let kind = match inner.color_space {
+        DataColorSpace::Rgb => ProfileKind::Rgb,
+        DataColorSpace::Gray => ProfileKind::Gray,
+        DataColorSpace::Cmyk => ProfileKind::Cmyk,
+        DataColorSpace::Lab => ProfileKind::Lab,
+        _ => ProfileKind::Other,
+    };
+    let description = describe(&inner, kind);
+    match inner.profile_class {
+        ProfileClass::DeviceLink | ProfileClass::Abstract | ProfileClass::Named => {
+            return Err(IccError::Unsupported(format!(
+                "“{description}” is a {} profile, which does not describe image pixels",
+                match inner.profile_class {
+                    ProfileClass::DeviceLink => "device link",
+                    ProfileClass::Abstract => "abstract",
+                    _ => "named color",
+                }
+            )));
+        }
+        _ => {}
+    }
+    if !matches!(inner.pcs, DataColorSpace::Xyz | DataColorSpace::Lab) {
+        return Err(IccError::Malformed(
+            "the connection space is neither XYZ nor Lab".into(),
+        ));
+    }
+    Ok((inner, kind, description))
+}
+
+pub(crate) fn transform_options() -> TransformOptions {
     TransformOptions {
         rendering_intent: RenderingIntent::RelativeColorimetric,
         // The profile's curves decide, not a CICP tag that may disagree.
@@ -431,7 +441,7 @@ fn transform_options() -> TransformOptions {
 
 /// moxcms' profile for a built-in space; it matches `engine-color`'s
 /// definitions (primaries, D65 white, transfer function).
-fn builtin(space: ColorSpace) -> ColorProfile {
+pub(crate) fn builtin(space: ColorSpace) -> ColorProfile {
     match space {
         ColorSpace::Srgb => ColorProfile::new_srgb(),
         ColorSpace::DisplayP3 => ColorProfile::new_display_p3(),

@@ -9,6 +9,7 @@ import { recordCommand } from "../automation/recorder";
 import { useDocs, type DocEntry } from "./docs";
 import { notifyError, notifyWarnings, useUi } from "./ui";
 import { threadsOverride, usePrefs } from "./prefs";
+import { restoreProofProfile } from "./proof";
 
 export async function initEngine(): Promise<void> {
   const client = engine();
@@ -28,6 +29,7 @@ export async function initEngine(): Promise<void> {
   try {
     const r = await client.call("init", { memoryBudget: memoryBudget(usePrefs.getState().memoryBudgetMiB), threads: threadsOverride() ?? undefined });
     useDocs.getState().set({ ready: true, version: r.version, threads: { count: r.threads, note: r.threadsNote } });
+    void restoreProofProfile();
   } catch (e) {
     useDocs.getState().set({ fatal: e instanceof Error ? e.message : String(e) });
   }

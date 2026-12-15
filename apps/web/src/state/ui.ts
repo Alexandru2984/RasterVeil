@@ -22,6 +22,7 @@ export type DialogState =
   | { kind: "indexed-color" }
   | { kind: "duotone" }
   | { kind: "color-table" }
+  | { kind: "proof-setup" }
   | { kind: "rotate-arbitrary" }
   | { kind: "color-space" }
   | { kind: "export" }

@@ -10,6 +10,7 @@ import { notifyError, useUi } from "../state/ui";
 import { deleteProject, getProjectBytes, listProjects, renameProject, requestPersistence, storageInfo, type ProjectMeta, type StorageInfo } from "../storage/projects";
 import { Button, Check, Dialog, Field, NumberInput, Segmented, Select, cx } from "../ui/controls";
 import { ProjectThumb } from "./ProjectThumb";
+import { INTENTS, useProof } from "../state/proof";
 
 const close = () => useUi.getState().closeDialog();
 
@@ -392,18 +393,25 @@ export function ExportDialog() {
   const [flatten, setFlatten] = useState(false);
   const [icc, setIcc] = useState(true);
   const [toSrgb, setToSrgb] = useState(false);
+  const [color, setColor] = useState<"rgb" | "cmyk">("rgb");
+  const proofProfile = useProof((s) => s.profile);
+  const intent = useProof((s) => s.intent);
   const [name, setName] = useState(baseName(d?.info.name ?? "image"));
   const [busy, setBusy] = useState(false);
   if (!d) return null;
   const f = EXPORT_FORMATS.find((x) => x.value === format) ?? EXPORT_FORMATS[0];
   if (!f) return null;
-  const layered = f.layered === true;
+  // CMYK separations (TIFF and flattened PSD) with the Proof Setup profile.
+  const cmykFormat = format === "tiff" || format === "psd";
+  const cmyk = cmykFormat && proofProfile !== null && color === "cmyk";
+  const depths: BitDepth[] = cmyk ? ["u8", "u16"] : f.depths;
+  const layered = f.layered === true && !cmyk;
   const profile = d.info.iccProfile;
   const kept = profile !== null && !profile.applied && profile.kind !== null;
   // Formats whose files carry an ICC profile (PSD always embeds one).
   const carriesIcc = ["png", "jpeg", "webp", "tiff"].includes(format);
   const srgbChoice = d.info.colorSpace !== "srgb" || kept;
-  const effDepth = f.depths.includes(depth) ? depth : (f.depths[0] ?? d.info.depth);
+  const effDepth = depths.includes(depth) ? depth : (depths[0] ?? d.info.depth);
   const region = !layered && selectionOnly && d.info.selection.bounds ? d.info.selection.bounds : null;
   const effScale = layered ? 100 : scale;
   const outW = Math.max(1, Math.round(((region?.w ?? d.info.width) * effScale) / 100));
@@ -412,7 +420,9 @@ export function ExportDialog() {
     setBusy(true);
     const ok = await exportImage(
       d.id,
-      {
+      cmyk
+        ? { format, depth: effDepth, background: { ...bg, a: 1 }, embed_icc: icc, region, scale: effScale / 100, cmyk: intent }
+        : {
         format,
         quality,
         depth: layered ? null : effDepth,
@@ -455,9 +465,30 @@ export function ExportDialog() {
         <Field label="Format">
           <Select ariaLabel="Format" value={format} onChange={setFormat} options={EXPORT_FORMATS.map((x) => [x.value, x.label] as const)} />
         </Field>
-        {f.depths.length > 1 && (
+        {cmykFormat &&
+          (proofProfile ? (
+            <Field label="Color">
+              <Segmented<"rgb" | "cmyk">
+                ariaLabel="Color"
+                value={color}
+                onChange={setColor}
+                options={[
+                  { value: "rgb", label: "RGB" },
+                  { value: "cmyk", label: "CMYK", title: `Separations made with “${proofProfile.description}”` },
+                ]}
+              />
+            </Field>
+          ) : (
+            <p className="text-[11px] text-muted">To export CMYK, load your printer's profile in View ▸ Proof Setup.</p>
+          ))}
+        {cmyk && proofProfile && (
+          <p className="text-[11px] text-muted">
+            CMYK separations made with “{proofProfile.description}” ({INTENTS.find(([v]) => v === intent)?.[1] ?? intent}), flattened and without transparency.
+          </p>
+        )}
+        {depths.length > 1 && (
           <Field label="Bit depth">
-            <Segmented<BitDepth> ariaLabel="Bit depth" value={effDepth} onChange={setDepth} options={f.depths.map((x) => ({ value: x, label: x === "u8" ? "8" : x === "u16" ? "16" : "32f" }))} />
+            <Segmented<BitDepth> ariaLabel="Bit depth" value={effDepth} onChange={setDepth} options={depths.map((x) => ({ value: x, label: x === "u8" ? "8" : x === "u16" ? "16" : "32f" }))} />
           </Field>
         )}
         {f.quality && (
@@ -480,9 +511,9 @@ export function ExportDialog() {
             <NumberInput ariaLabel="Scale" className="w-24" value={scale} min={1} max={800} unit="%" onChange={setScale} />
           </Field>
           <Check label="Selection area only" checked={selectionOnly} disabled={!d.info.selection.active} onChange={setSelectionOnly} />
-          {f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
-          {srgbChoice && <Check label={`Convert to sRGB (from ${kept && profile ? `“${profile.description}”` : colorSpaceLabel(d.info.colorSpace)})`} checked={toSrgb} onChange={setToSrgb} />}
-          {carriesIcc ? (
+          {cmyk ? null : f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
+          {srgbChoice && !cmyk && <Check label={`Convert to sRGB (from ${kept && profile ? `“${profile.description}”` : colorSpaceLabel(d.info.colorSpace)})`} checked={toSrgb} onChange={setToSrgb} />}
+          {carriesIcc || cmyk ? (
             <Check label="Embed color profile" checked={icc} onChange={setIcc} />
           ) : (
             <p className="text-[11px] text-muted">{f.label} files cannot carry a color profile: readers take the pixels as sRGB{srgbChoice && !toSrgb ? ", so convert to sRGB to keep the colors" : ""}.</p>

@@ -6,6 +6,7 @@ import { closeDocument } from "../state/actions";
 import { useAccount } from "../state/account";
 import { useActiveDoc, useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
+import { useProof } from "../state/proof";
 import { useUi, type PanelId } from "../state/ui";
 import { toolLabel } from "../tools";
 import { ActionsPanel } from "../panels/ActionsPanel";
@@ -45,6 +46,7 @@ export function DocTabs() {
 
 export function StatusBar() {
   const d = useActiveDoc();
+  const proofName = useProof((s) => s.profile?.description ?? null);
   const frame = useDocs((s) => s.frame);
   const renderer = useDocs((s) => s.renderer);
   const tool = useTools((s) => s.tool);
@@ -59,6 +61,7 @@ export function StatusBar() {
             {d.info.width} × {d.info.height} px · {modeLabel(d.info.mode)} · {d.info.depth === "u8" ? "8" : d.info.depth === "u16" ? "16" : "32"}-bit
           </span>
           {d.view && <span>{formatZoom(d.view.zoom)}</span>}
+          {(d.proof.colors || d.proof.gamut) && proofName && <span title={`Soft proof with “${proofName}”`}>{d.proof.colors ? "Proof" : "Gamut warning"}: {proofName}</span>}
           <span>{formatBytes(d.info.memory.total)}</span>
           {d.busy && (
             <span className="flex items-center gap-1 text-fg" role="status">

@@ -8,6 +8,7 @@ import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 import { ApplyImageDialog, CalculationsDialog, TrimDialog } from "./ImageDialogs";
 import { ColorTableDialog, DuotoneDialog, GrayscaleDialog, IndexedColorDialog } from "./ModeDialogs";
+import { ProofSetupDialog } from "./ProofDialogs";
 import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
@@ -38,6 +39,8 @@ export function DialogHost() {
       return <DuotoneDialog key={key} />;
     case "color-table":
       return <ColorTableDialog key={key} />;
+    case "proof-setup":
+      return <ProofSetupDialog key={key} />;
     case "rotate-arbitrary":
       return <RotateArbitraryDialog key={key} />;
     case "color-space":

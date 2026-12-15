@@ -21,6 +21,7 @@ import type {
   LayerId,
   MemoryStats,
   ProfilePolicy,
+  ProofView,
   Rgba,
   ViewState,
 } from "./types";
@@ -115,6 +116,14 @@ export interface Api {
   "renderer-state": { args: Record<string, never>; result: RendererState };
   /** Diagnostics: destroys the GPU device as a driver reset would. */
   "lose-gpu": { args: Record<string, never>; result: null };
+  /** View ▸ Proof Setup: loads a CMYK profile; returns its description. */
+  "set-proof-profile": { args: { bytes: ArrayBuffer }; result: string };
+  /** Forgets the CMYK profile and turns every proof off. */
+  "clear-proof-profile": { args: Record<string, never>; result: null };
+  /** Proof Colors and Gamut Warning of a document's view. */
+  "set-proof": { args: { doc: number; view: ProofView }; result: null };
+  /** CMYK ink amounts (0–1) of a color in the document's space; null without a profile. */
+  "cmyk-of": { args: { doc: number; rgb: [number, number, number] }; result: [number, number, number, number] | null };
   "create-document": {
     args: { name: string; width: number; height: number; depth: BitDepth; background: Rgba | null };
     result: OpenResult;

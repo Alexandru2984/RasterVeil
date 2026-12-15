@@ -8,6 +8,7 @@ import { fitView, screenToDoc, apply } from "../lib/geometry";
 import { run } from "../state/actions";
 import { useActiveDoc, useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
+import { useProof } from "../state/proof";
 import { useHistorySource } from "../tools/paint";
 import { useUi } from "../state/ui";
 import { HistogramChart } from "../dialogs/editors";
@@ -323,26 +324,37 @@ export function InfoPanel() {
   const d = useActiveDoc();
   const pointer = useUi((s) => s.pointer);
   const [sample, setSample] = useState<[number, number, number, number] | null>(null);
+  const [cmyk, setCmyk] = useState<[number, number, number, number] | null>(null);
+  const proofProfile = useProof((s) => s.profile);
+  const intent = useProof((s) => s.intent);
   useEffect(() => {
     if (!d || !pointer) {
       setSample(null);
+      setCmyk(null);
       return;
     }
     const x = Math.floor(pointer.x);
     const y = Math.floor(pointer.y);
     if (x < 0 || y < 0 || x >= d.info.width || y >= d.info.height) {
       setSample(null);
+      setCmyk(null);
       return;
     }
     let cancelled = false;
     engine()
       .call("sample-color", { doc: d.id, x, y, radius: 0, merged: true, layer: null })
-      .then((c) => !cancelled && setSample(c))
+      .then(async (c) => {
+        if (cancelled) return;
+        setSample(c);
+        // CMYK readout with the Proof Setup profile.
+        const k = proofProfile && c[3] > 0 ? await engine().call("cmyk-of", { doc: d.id, rgb: [c[0], c[1], c[2]] }) : null;
+        if (!cancelled) setCmyk(k);
+      })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [pointer, d?.id, d?.info.history.cursor, d]);
+  }, [pointer, d?.id, d?.info.history.cursor, d, proofProfile, intent]);
   const sel = d?.info.selection.bounds;
   return (
     <Section title="Info">
@@ -362,6 +374,12 @@ export function InfoPanel() {
             "—"
           )}
         </dd>
+        {proofProfile && (
+          <>
+            <dt title={`With “${proofProfile.description}”`}>CMYK</dt>
+            <dd className="text-right tabular-nums text-fg">{cmyk ? cmyk.map((v) => `${Math.round(v * 100)}%`).join(" ") : "—"}</dd>
+          </>
+        )}
         <dt>Alpha</dt>
         <dd className="text-right tabular-nums text-fg">{sample ? `${Math.round(sample[3] * 100)}%` : "—"}</dd>
         <dt>Selection</dt>

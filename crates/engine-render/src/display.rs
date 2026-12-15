@@ -119,22 +119,39 @@ pub struct ViewLut {
 }
 
 impl ViewLut {
-    /// Samples `f` (encoded RGB in 0–1 → encoded RGB, out of gamut) at the
-    /// grid points.
-    pub fn build(warning: [u8; 3], f: impl Fn([f32; 3]) -> ([f32; 3], bool)) -> ViewLut {
+    /// The grid points (encoded RGB in 0–1), red fastest, then green, then
+    /// blue: the order of [`ViewLut::from_samples`].
+    pub fn grid() -> Vec<[f32; 3]> {
         let n = VIEW_LUT_SIZE;
         let step = 1.0 / (n - 1) as f32;
-        let mut data = Vec::with_capacity(n * n * n);
+        let mut out = Vec::with_capacity(n * n * n);
         for b in 0..n {
             for g in 0..n {
                 for r in 0..n {
-                    let (c, out) = f([r as f32 * step, g as f32 * step, b as f32 * step]);
-                    let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
-                    data.push([q(c[0]), q(c[1]), q(c[2]), if out { 65535 } else { 0 }]);
+                    out.push([r as f32 * step, g as f32 * step, b as f32 * step]);
                 }
             }
         }
+        out
+    }
+
+    /// A transform from its values at the [`ViewLut::grid`] points:
+    /// encoded RGB and whether the point is out of gamut.
+    pub fn from_samples(warning: [u8; 3], samples: &[([f32; 3], bool)]) -> ViewLut {
+        debug_assert_eq!(samples.len(), VIEW_LUT_SIZE.pow(3));
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+        let data = samples
+            .iter()
+            .map(|(c, out)| [q(c[0]), q(c[1]), q(c[2]), if *out { 65535 } else { 0 }])
+            .collect();
         ViewLut { data, warning }
+    }
+
+    /// Samples `f` (encoded RGB in 0–1 → encoded RGB, out of gamut) at the
+    /// grid points.
+    pub fn build(warning: [u8; 3], f: impl Fn([f32; 3]) -> ([f32; 3], bool)) -> ViewLut {
+        let samples: Vec<_> = Self::grid().into_iter().map(f).collect();
+        Self::from_samples(warning, &samples)
     }
 
     fn at(&self, r: u32, g: u32, b: u32) -> [u32; 4] {

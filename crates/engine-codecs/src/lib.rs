@@ -465,6 +465,55 @@ pub struct Encoded {
     pub warnings: Vec<String>,
 }
 
+/// A CMYK TIFF of separated ink amounts: `ink` holds C, M, Y and K (0–1,
+/// 0 is no ink) per pixel. 8 or 16 bits per channel; `icc` is the CMYK
+/// profile the separations were made with.
+pub fn encode_cmyk_tiff(
+    width: u32,
+    height: u32,
+    ink: &[f32],
+    sixteen: bool,
+    icc: Option<&[u8]>,
+) -> EngineResult<Vec<u8>> {
+    use tiff::encoder::{TiffEncoder, colortype};
+    use tiff::tags::Tag;
+    if ink.len() != width as usize * height as usize * 4 {
+        return Err(EngineError::Encode("buffer size".into()));
+    }
+    let mut out = Vec::new();
+    let mut enc = TiffEncoder::new(Cursor::new(&mut out)).map_err(encode_err)?;
+    if sixteen {
+        let data: Vec<u16> = ink
+            .iter()
+            .map(|v| engine_core::pixel::f32_to_u16(*v))
+            .collect();
+        let mut img = enc
+            .new_image::<colortype::CMYK16>(width, height)
+            .map_err(encode_err)?;
+        if let Some(icc) = icc {
+            img.encoder()
+                .write_tag(Tag::IccProfile, icc)
+                .map_err(encode_err)?;
+        }
+        img.write_data(&data).map_err(encode_err)?;
+    } else {
+        let data: Vec<u8> = ink
+            .iter()
+            .map(|v| engine_core::pixel::f32_to_u8(*v))
+            .collect();
+        let mut img = enc
+            .new_image::<colortype::CMYK8>(width, height)
+            .map_err(encode_err)?;
+        if let Some(icc) = icc {
+            img.encoder()
+                .write_tag(Tag::IccProfile, icc)
+                .map_err(encode_err)?;
+        }
+        img.write_data(&data).map_err(encode_err)?;
+    }
+    Ok(out)
+}
+
 fn encode_err(e: impl std::fmt::Display) -> EngineError {
     EngineError::Encode(e.to_string())
 }

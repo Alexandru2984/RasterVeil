@@ -87,7 +87,7 @@ PSD has a duotone mode, but its ink data is a proprietary block. PSD files are t
 
 ## View transform
 
-Duotone documents are shown through a 33×33×33 grid over 8-bit working-space RGB. The grid holds the transformed color (16 bits per channel) and an out-of-gamut flag, which Proof Colors will use for its gamut warning. A pixel is interpolated trilinearly in integer arithmetic:
+Duotone documents are shown through a 33×33×33 grid over 8-bit working-space RGB. The grid holds the transformed color (16 bits per channel) and an out-of-gamut flag, which the Gamut Warning uses (see [soft-proofing.md](soft-proofing.md)). A pixel is interpolated trilinearly in integer arithmetic:
 
 1. Un-premultiply with `(v · 255 + a/2) / a`.
 2. Scale the position by 32/255. The integer part selects the cell, the remainder `f` (0–254) the weight.
@@ -113,6 +113,6 @@ Gray files embed a gray ICC profile whose tone curve is the working space's (or 
 
 ## Limitations
 
-- Lab Color, CMYK Color, Bitmap and Multichannel editing modes are not implemented.
+- Lab Color, CMYK Color, Bitmap and Multichannel editing modes are not implemented. CMYK is available as a soft proof, a readout and an export; see [soft-proofing.md](soft-proofing.md).
 - In Grayscale and Duotone images the Channels panel shows the single composite channel; channel-specific adjustments still offer Red, Green and Blue, which hold the same gray.
 - Indexed Color images are flattened by the conversion, but new layers can be added afterwards (Photoshop does not allow layers in this mode). Every layer is projected onto the table.

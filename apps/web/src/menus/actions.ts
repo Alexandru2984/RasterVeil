@@ -10,6 +10,7 @@ import { brushKey } from "../tools/paint";
 import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
+import { setDocProof, useProof } from "../state/proof";
 
 export interface Action {
   label: string;
@@ -53,6 +54,19 @@ function doc(): DocEntry {
 
 function exec(command: Command, busy?: string): Promise<unknown> {
   return runOn(doc().id, command, { busy });
+}
+
+/** Proof Colors and Gamut Warning; without a CMYK profile, Proof Setup opens. */
+function toggleProof(which: "colors" | "gamut"): void {
+  const d = doc();
+  if (!useProof.getState().profile) {
+    useUi.getState().openDialog({ kind: "proof-setup" });
+    return;
+  }
+  // The store is current even while earlier toggles are on their way.
+  const now = useDocs.getState().docs[d.id]?.proof ?? d.proof;
+  const next = { ...now, [which]: !now[which] };
+  void setDocProof(d, next.colors, next.gamut);
 }
 
 /** Quick Mask: the selection becomes the plane painting and filters edit. */
@@ -187,7 +201,7 @@ export const ACTIONS = {
 
   // ---- edit
   "edit.undo": { label: "Undo", shortcut: "Mod+Z", enabled: () => idle() && doc().info.history.canUndo, run: () => exec({ cmd: "undo" }) },
-  "edit.redo": { label: "Redo", shortcut: "Mod+Shift+Z", alt: ["Mod+Y"], enabled: () => idle() && doc().info.history.canRedo, run: () => exec({ cmd: "redo" }) },
+  "edit.redo": { label: "Redo", shortcut: "Mod+Shift+Z", enabled: () => idle() && doc().info.history.canRedo, run: () => exec({ cmd: "redo" }) },
   "edit.cut": { label: "Cut", shortcut: "Mod+X", enabled: rasterLayer, run: () => copyPixels(false, true) },
   "edit.copy": { label: "Copy", shortcut: "Mod+C", enabled: rasterLayer, run: () => copyPixels(false, false) },
   "edit.copy-merged": { label: "Copy Merged", shortcut: "Mod+Shift+C", enabled: idle, run: () => copyPixels(true, false) },
@@ -373,6 +387,9 @@ export const ACTIONS = {
   "view.rotate-cw": { label: "Rotate View 15° Clockwise", enabled: hasDoc, run: () => rotateView(15) },
   "view.rotate-ccw": { label: "Rotate View 15° Counter Clockwise", enabled: hasDoc, run: () => rotateView(-15) },
   "view.rotate-reset": { label: "Reset View Rotation", enabled: hasDoc, run: () => rotateView(null) },
+  "view.proof-setup": { label: "Proof Setup…", run: open({ kind: "proof-setup" }) },
+  "view.proof-colors": { label: "Proof Colors", shortcut: "Mod+Y", enabled: hasDoc, checked: () => !!activeDoc()?.proof.colors, run: () => toggleProof("colors") },
+  "view.gamut-warning": { label: "Gamut Warning", shortcut: "Mod+Shift+Y", enabled: hasDoc, checked: () => !!activeDoc()?.proof.gamut, run: () => toggleProof("gamut") },
   "view.rulers": { label: "Rulers", shortcut: "Mod+R", checked: () => useUi.getState().showRulers, run: () => useUi.getState().set({ showRulers: !useUi.getState().showRulers }) },
   "view.guides": { label: "Guides", shortcut: "Mod+;", checked: () => useUi.getState().showGuides, run: () => useUi.getState().set({ showGuides: !useUi.getState().showGuides }) },
   "view.selection-edges": { label: "Selection Edges", shortcut: "Mod+H", checked: () => useUi.getState().showSelection, run: () => useUi.getState().set({ showSelection: !useUi.getState().showSelection }) },

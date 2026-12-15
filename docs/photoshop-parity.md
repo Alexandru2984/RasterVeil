@@ -32,7 +32,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Done (Blur Gallery filters run one at a time; Lighting Effects has one light) |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Done (no Localized Color Clusters in Replace Color; HDR Toning works on a layer, without Smooth Edges or presets) |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Done (ABR textures not imported; no Noise, Wet Edges or Height texture modes; Mixer Brush reloaded each stroke; no Find Edges in the Background Eraser; no tool presets) |
-| 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Planned |
+| 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done, except Lab Color and CMYK Color as editing modes (CMYK works as a soft proof, a readout and an export; no Black Point Compensation) |
 | 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Planned |
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Planned |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Planned |
@@ -101,3 +101,11 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Image ▸ Adjustments ▸ Equalize (with the selection-only or whole-image choice), Desaturate, Match Color (Reinhard color transfer from any open document or layer, with luminance, intensity, fade and neutralize), Replace Color (colors sampled on the canvas) and HDR Toning (Local Adaptation, Equalize Histogram, Exposure and Gamma, Highlight Compression).
 - Select ▸ Color Range now receives its color and fuzziness in the units the engine expects; before, any color other than black failed.
 - Algorithms, differences from Photoshop and tests: [algorithms/tonal.md](algorithms/tonal.md).
+
+### Image modes, soft proofing, Apply Image, Calculations and Trim
+
+- Image ▸ Apply Image… and Calculations… (any open document, layer or merged image, channel, invert, blending, opacity, mask; Calculations into a new channel, selection or document). Image ▸ Trim… by transparency or corner colors.
+- Image ▸ Mode: Grayscale, Duotone (Monotone to Quadtone, ink curves), Indexed Color (Exact, Web, Uniform, Local Adaptive and Custom palettes, forced colors, transparency, matte, diffusion dithering) and the Color Table with `.act` files. Gray and palette files open in the matching mode, and PSD keeps Grayscale and Indexed Color.
+- View ▸ Proof Setup… (the user's own CMYK printer or press profile, kept in the browser), Proof Colors (Ctrl+Y) and Gamut Warning (Shift+Ctrl+Y), on the CPU and WebGPU views alike. The Info panel reads CMYK, and Export As writes CMYK TIFF and flattened CMYK PSD files.
+- No CMYK profile is bundled, and no Adobe palettes or ink libraries: Pantone duotone presets and Photoshop's Perceptual and Selective palettes are proprietary.
+- Algorithms, differences from Photoshop and tests: [algorithms/apply-image.md](algorithms/apply-image.md), [algorithms/image-modes.md](algorithms/image-modes.md), [algorithms/soft-proofing.md](algorithms/soft-proofing.md).

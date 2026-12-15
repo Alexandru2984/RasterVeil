@@ -861,6 +861,7 @@ dependencies = [
  "png",
  "proptest",
  "serde",
+ "tiff",
 ]
 
 [[package]]

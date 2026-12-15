@@ -615,6 +615,18 @@ export interface ExportOptions extends EncodeOptions {
   scale?: number | null;
   /** Convert the pixels to sRGB (from the working space, or from a kept profile) and embed sRGB's profile. */
   convert_to_srgb?: boolean;
+  /** Write CMYK separations made with the Proof Setup profile and this intent (TIFF and PSD; flattened). */
+  cmyk?: ProofIntent | null;
+}
+
+/** Rendering intent of soft proofs and CMYK separations. */
+export type ProofIntent = "perceptual" | "relative-colorimetric" | "saturation";
+
+/** View ▸ Proof Colors and Gamut Warning of a document. */
+export interface ProofView {
+  colors: boolean;
+  gamut: boolean;
+  intent: ProofIntent;
 }
 
 export interface CommandResult<T = unknown> {

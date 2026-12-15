@@ -16,6 +16,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # Palette PNG and GIF writing (the versions `image` uses).
 png = "0.18.1"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
+tiff = { version = "0.11.3", default-features = false }
 
 [dev-dependencies]
 proptest.workspace = true

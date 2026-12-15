@@ -48,7 +48,7 @@ enum Source {
     Profile(Box<Profile>),
 }
 
-fn color_err(e: IccError) -> EngineError {
+pub(crate) fn color_err(e: IccError) -> EngineError {
     EngineError::InvalidParameter(e.to_string())
 }
 
@@ -215,7 +215,7 @@ pub fn into_space(
 
 /// The profile a document keeps without applying it: present, readable,
 /// and not a description of the document's working space.
-fn kept_profile(doc: &Document) -> Option<Profile> {
+pub(crate) fn kept_profile(doc: &Document) -> Option<Profile> {
     let bytes = doc.metadata.icc_profile.as_deref()?;
     Profile::parse(bytes)
         .ok()

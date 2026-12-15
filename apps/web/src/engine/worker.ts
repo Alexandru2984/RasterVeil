@@ -333,6 +333,24 @@ const handlers: Handlers = {
     scheduleRender();
     return null;
   },
+  "set-proof-profile"({ bytes }) {
+    const description = need().setProofProfile(new Uint8Array(bytes));
+    scheduleRender();
+    return description;
+  },
+  "clear-proof-profile"() {
+    need().clearProofProfile();
+    scheduleRender();
+    return null;
+  },
+  "set-proof"({ doc, view }) {
+    need().setProof(doc, JSON.stringify(view));
+    scheduleRender();
+    return null;
+  },
+  "cmyk-of"({ doc, rgb }) {
+    return JSON.parse(need().cmykOf(doc, rgb[0], rgb[1], rgb[2])) as Result<"cmyk-of">;
+  },
   "create-document"({ name, width, height, depth, background }) {
     const doc = need().createDocument(name, width, height, depth, JSON.stringify(background));
     return { doc, info: info(doc), warnings: [] };
