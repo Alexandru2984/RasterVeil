@@ -48,7 +48,7 @@ impl Pattern {
     }
 
     #[inline]
-    fn premul(&self, x: i32, y: i32) -> [f32; 4] {
+    pub(crate) fn premul(&self, x: i32, y: i32) -> [f32; 4] {
         let px = (x - self.offset.0).rem_euclid(self.width as i32) as usize;
         let py = (y - self.offset.1).rem_euclid(self.height as i32) as usize;
         let i = (py * self.width as usize + px) * 4;
@@ -419,6 +419,95 @@ pub fn bucket_fill(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MagicEraseOptions {
+    pub tolerance: u8,
+    pub contiguous: bool,
+    pub anti_alias: bool,
+    pub sample_merged: bool,
+    pub opacity: f32,
+    /// Painted instead of erasing on layers whose transparency is locked.
+    pub background: Rgba,
+}
+
+/// Magic Eraser at `(x, y)`: erases the pixels the magic wand would
+/// select there (within the selection, if any).
+pub fn magic_erase(
+    doc: &mut Document,
+    id: LayerId,
+    x: i32,
+    y: i32,
+    opts: MagicEraseOptions,
+) -> EngineResult<IRect> {
+    validate_opacity(opts.opacity)?;
+    let canvas = doc.canvas_rect();
+    if !canvas.contains(x, y) {
+        return Err(EngineError::Noop("outside canvas"));
+    }
+    let locked = crate::region::editable_raster(doc, id)
+        .map(|_| doc.layer(id).is_some_and(|l| l.locks.transparency_locked()))?;
+    let wand = WandOptions {
+        tolerance: opts.tolerance,
+        contiguous: opts.contiguous,
+        anti_alias: opts.anti_alias,
+    };
+    let mut mask = if opts.sample_merged {
+        let mut src = CompositeSource::new(doc);
+        magic_wand(&mut src, x, y, wand)
+    } else {
+        let (snap, _) = PlaneSnapshot::take(doc, id, Target::Pixels)?;
+        let mut src = SnapshotSource::new(&snap, canvas);
+        magic_wand(&mut src, x, y, wand)
+    };
+    if let Some(sel) = doc.selection().mask.as_ref() {
+        mask = mask.combine(sel, |a, b| ((a as u32 * b as u32 + 127) / 255) as u8);
+    }
+    let Some(region) = mask.nonzero_bounds() else {
+        return Err(EngineError::Noop("nothing to erase"));
+    };
+    if locked {
+        let fill = FillOptions {
+            opacity: opts.opacity,
+            blend_mode: BlendMode::Normal,
+            preserve_transparency: true,
+        };
+        let src = FillSource::Color(opts.background);
+        return fill_with_mask(
+            doc,
+            id,
+            Target::Pixels,
+            "Magic Eraser",
+            &mask,
+            &src,
+            fill,
+            region,
+        );
+    }
+    let region = region.intersect(&canvas);
+    doc.transact("Magic Eraser", |d| {
+        process_region(
+            d,
+            id,
+            Target::Pixels,
+            region,
+            Halo::Pixels(0),
+            false,
+            &|input, out| {
+                let mut b = input.crop(out)?;
+                let mut m = MaskBuf::new(out, 0.0)?;
+                mask.read_into(&mut m, (0, 0));
+                for (p, v) in b.data.chunks_exact_mut(4).zip(&m.data) {
+                    let k = 1.0 - v * opts.opacity;
+                    for c in p.iter_mut() {
+                        *c *= k;
+                    }
+                }
+                Ok(b)
+            },
+        )
+    })
+}
+
 fn validate_opacity(o: f32) -> EngineResult<()> {
     if !(0.0..=1.0).contains(&o) {
         return Err(EngineError::InvalidParameter(
@@ -635,5 +724,61 @@ mod tests {
             .expect("render");
         assert_eq!(b.get(2, 0), [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(b.get(3, 0), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn magic_eraser_erases_the_matching_area() {
+        let (mut doc, id) = setup();
+        let fill_rect = |doc: &mut Document, r: IRect, c: Rgba| {
+            doc.transact("s", |d| {
+                let mut m = MaskGrid::new(0);
+                m.fill_rect(r, 255);
+                d.set_selection(Selection { mask: Some(m) })
+            })
+            .expect("sel");
+            fill(
+                doc,
+                id,
+                Target::Pixels,
+                &FillSource::Color(c),
+                FillOptions::default(),
+            )
+            .expect("fill");
+            doc.transact("d", |d| d.set_selection(Selection::none()))
+                .expect("deselect");
+        };
+        let white = Rgba::new(1.0, 1.0, 1.0, 1.0);
+        let red = Rgba::new(1.0, 0.0, 0.0, 1.0);
+        fill_rect(&mut doc, IRect::new(0, 0, 100, 100), white);
+        fill_rect(&mut doc, IRect::new(50, 0, 2, 100), red);
+        let opts = MagicEraseOptions {
+            tolerance: 10,
+            contiguous: true,
+            anti_alias: false,
+            sample_merged: false,
+            opacity: 1.0,
+            background: Rgba::new(0.0, 0.0, 1.0, 1.0),
+        };
+        magic_erase(&mut doc, id, 10, 10, opts).expect("erase");
+        assert_eq!(px(&doc, id, 10, 10)[3], 0);
+        assert_eq!(px(&doc, id, 50, 10), [255, 0, 0, 255]);
+        assert_eq!(px(&doc, id, 80, 10), [255, 255, 255, 255], "not contiguous");
+        assert_eq!(doc.history().labels().last(), Some(&"Magic Eraser"));
+        // Not contiguous, half opacity.
+        let half = MagicEraseOptions {
+            contiguous: false,
+            opacity: 0.5,
+            ..opts
+        };
+        magic_erase(&mut doc, id, 80, 10, half).expect("erase");
+        assert_eq!(px(&doc, id, 80, 10)[3], 128);
+        // Locked transparency: painted with the background color instead.
+        doc.transact("lock", |d| {
+            d.layer_mut(id)?.locks.transparency = true;
+            Ok(())
+        })
+        .expect("lock");
+        magic_erase(&mut doc, id, 51, 50, opts).expect("erase");
+        assert_eq!(px(&doc, id, 51, 50), [0, 0, 255, 255]);
     }
 }

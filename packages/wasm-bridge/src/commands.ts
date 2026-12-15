@@ -87,7 +87,19 @@ export interface FillOptions {
   preserve_transparency?: boolean;
 }
 
-export type FillSourceSpec = { type: "color"; color: Rgba } | { type: "pattern"; id: number; offset?: [number, number] };
+/** `id`: the key a pattern was registered under (`register-pattern`). */
+export type FillSourceSpec = { type: "color"; color: Rgba } | { type: "pattern"; id: string; offset?: [number, number] };
+
+/** Magic Eraser options; `tolerance` in 8-bit levels. */
+export interface MagicEraseOptions {
+  tolerance: number;
+  contiguous: boolean;
+  anti_alias: boolean;
+  sample_merged: boolean;
+  opacity: number;
+  /** Painted instead of erasing on layers with locked transparency. */
+  background: Rgba;
+}
 
 export interface BrushTip {
   /** Diameter in document pixels. */
@@ -95,10 +107,28 @@ export interface BrushTip {
   /** 0 (soft) – 1 (hard). */
   hardness: number;
   roundness?: number;
-  /** Degrees. */
+  /** Degrees, counterclockwise. */
   angle?: number;
   /** Fraction of the diameter. */
   spacing?: number;
+  /** Key of a registered sampled tip (`register-brush-tip`); absent for the round tip. */
+  sampled?: string;
+  flip_x?: boolean;
+  flip_y?: boolean;
+}
+
+/** What turns the tip: the stroke direction, its initial direction or the pen's tilt. */
+export type AngleControl = "off" | "direction" | "initial-direction" | "tilt";
+
+/** Color Dynamics (`brush::ColorDynamics`); jitters 0–1, purity −1–1. */
+export interface ColorDynamics {
+  per_tip?: boolean;
+  fg_bg_jitter?: number;
+  fg_bg_pressure?: boolean;
+  hue_jitter?: number;
+  saturation_jitter?: number;
+  brightness_jitter?: number;
+  purity?: number;
 }
 
 export interface BrushDynamics {
@@ -107,11 +137,60 @@ export interface BrushDynamics {
   pressure_flow?: boolean;
   min_size?: number;
   size_jitter?: number;
+  /** Dabs over which the size fades to `min_size` (0: off). */
+  size_fade?: number;
   angle_jitter?: number;
-  opacity_jitter?: number;
+  angle_control?: AngleControl;
+  roundness_jitter?: number;
+  min_roundness?: number;
+  flip_x_jitter?: boolean;
+  flip_y_jitter?: boolean;
+  /** In diameters, 0–10. */
   scatter?: number;
+  scatter_both_axes?: boolean;
+  /** Dabs per spacing step, 1–16. */
+  count?: number;
+  count_jitter?: number;
+  opacity_jitter?: number;
+  opacity_fade?: number;
+  flow_jitter?: number;
+  flow_fade?: number;
   tilt_angle?: boolean;
+  color?: ColorDynamics;
 }
+
+export type TextureMode = "multiply" | "subtract" | "darken" | "color-burn";
+
+/** A registered pattern modulating the brush coverage. */
+export interface BrushTexture {
+  pattern: string;
+  /** 0.01–10. */
+  scale?: number;
+  /** −1–1. */
+  brightness?: number;
+  /** −1–1. */
+  contrast?: number;
+  mode?: TextureMode;
+  /** 0–1. */
+  depth?: number;
+  depth_jitter?: number;
+  invert?: boolean;
+  each_tip?: boolean;
+}
+
+export type DualMode = "multiply" | "darken" | "overlay" | "color-dodge" | "color-burn" | "linear-burn" | "hard-mix";
+
+export interface DualBrush {
+  tip: BrushTip;
+  mode?: DualMode;
+  scatter?: number;
+  both_axes?: boolean;
+  count?: number;
+}
+
+/** Where the Background Eraser and Color Replacement tool take their color. */
+export type Sampling = "continuous" | "once" | "background-swatch";
+export type ReplaceMode = "hue" | "saturation" | "color" | "luminosity";
 
 /** How the Spot Healing Brush repairs: synthesized texture, or the best-matching nearby area. */
 export type SpotHealMode = "content-aware" | "proximity-match";
@@ -128,8 +207,12 @@ export interface ContentAwareFillOptions {
 
 export type StrokeKind =
   | { type: "paint" }
+  | { type: "pencil"; auto_erase?: boolean }
   | { type: "erase" }
   | { type: "clone"; offset: [number, number]; sample_merged?: boolean }
+  | { type: "pattern-stamp"; pattern: string; aligned?: boolean }
+  /** `state`: a history state id (`history.states`); absent for the oldest retained state. */
+  | { type: "history-brush"; state?: number | null }
   | { type: "heal"; offset: [number, number]; sample_merged?: boolean }
   | { type: "spot-heal"; mode?: SpotHealMode }
   | { type: "dodge"; range: ToneRange; exposure: number }
@@ -137,7 +220,10 @@ export type StrokeKind =
   | { type: "sponge"; saturate: boolean }
   | { type: "blur"; strength: number }
   | { type: "sharpen"; strength: number }
-  | { type: "smudge"; strength: number };
+  | { type: "smudge"; strength: number }
+  | { type: "mixer"; wet: number; load: number; mix: number }
+  | { type: "background-eraser"; tolerance: number; sampling?: Sampling; contiguous?: boolean; protect_foreground?: boolean }
+  | { type: "color-replace"; tolerance: number; mode?: ReplaceMode; sampling?: Sampling; contiguous?: boolean };
 
 export interface StrokeParams {
   tip: BrushTip;
@@ -151,6 +237,8 @@ export interface StrokeParams {
   target?: Target;
   smoothing?: number;
   seed?: number;
+  texture?: BrushTexture;
+  dual?: DualBrush;
 }
 
 export interface StrokePoint {
@@ -272,6 +360,7 @@ export type Command =
       options?: FillOptions;
       target?: Target;
     }
+  | { cmd: "magic-erase"; id: LayerId; x: number; y: number; options: MagicEraseOptions }
   | { cmd: "gradient"; id: LayerId; target?: Target; gradient: GradientFill; options?: FillOptions }
   // brush strokes
   | { cmd: "stroke-begin"; layer: LayerId; params: StrokeParams }

@@ -7,10 +7,14 @@
 //! * [`ora`]: OpenRaster (`.ora`), the open layered format used by GIMP,
 //!   Krita and MyPaint.
 //!
-//! Both readers treat their input as untrusted: every length is checked,
+//! * [`abr`]: Photoshop brush files (sampled tips and brush presets).
+//!
+//! The readers treat their input as untrusted: every length is checked,
 //! decompression is size-limited and image dimensions are bounded.
 
+pub mod abr;
 mod common;
+pub mod descriptor;
 pub mod ora;
 mod packbits;
 pub mod psd;

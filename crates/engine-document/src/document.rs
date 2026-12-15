@@ -1142,6 +1142,50 @@ impl Document {
         true
     }
 
+    /// The layer `id` as it was in the history state `serial` (the oldest
+    /// retained state when `None`), without changing the document. Used by
+    /// the History Brush. `Ok(None)` means the layer did not exist then.
+    /// Fails when the state is gone or had another canvas size.
+    pub fn layer_at_state(&self, serial: Option<u64>, id: LayerId) -> EngineResult<Option<Layer>> {
+        let h = &self.history;
+        let k = match serial {
+            None => 0,
+            Some(s) => h.state_index(s).ok_or(EngineError::InvalidParameter(
+                "the history state is no longer available".into(),
+            ))?,
+        };
+        let c = h.cursor;
+        // Each entry stores the before and after state of what it touched:
+        // walking from the current state towards `k`, the first entry that
+        // touched an item holds its value at `k`.
+        let (range, before): (Vec<usize>, bool) = if k <= c {
+            ((k..c).collect(), true)
+        } else {
+            ((c..k).rev().collect(), false)
+        };
+        let snap = |i: usize| {
+            if before {
+                &h.entries[i].before
+            } else {
+                &h.entries[i].after
+            }
+        };
+        let canvas = range.iter().find_map(|&i| snap(i).canvas.as_ref());
+        if canvas.is_some_and(|c| (c.width, c.height) != (self.width, self.height)) {
+            return Err(EngineError::InvalidParameter(
+                "the history state has another canvas size".into(),
+            ));
+        }
+        let layer = range
+            .iter()
+            .find_map(|&i| snap(i).layers.iter().find(|(l, _)| *l == id))
+            .map(|(_, l)| l.clone());
+        Ok(match layer {
+            Some(l) => l,
+            None => self.layers.get(&id).cloned(),
+        })
+    }
+
     /// Moves to the state after `n` applied entries.
     pub fn jump_to(&mut self, n: usize) {
         let n = n.min(self.history.len());

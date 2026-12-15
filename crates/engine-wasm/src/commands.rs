@@ -17,7 +17,7 @@ use engine_selection::CombineMode;
 use engine_tools::brush::{StrokeParams, StrokePoint};
 use engine_tools::canvas::{Anchor, Rotation};
 use engine_tools::channels::{ChannelProps, CompositeChannel};
-use engine_tools::fill::{FillOptions, StrokeLocation};
+use engine_tools::fill::{FillOptions, MagicEraseOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
 use engine_tools::refine::{QuickSelectOptions, RefineOptions};
@@ -35,7 +35,7 @@ pub enum FillSourceSpec {
     },
     /// A pattern registered with `register_pattern`.
     Pattern {
-        id: u32,
+        id: String,
         #[serde(default)]
         offset: (i32, i32),
     },
@@ -254,6 +254,13 @@ pub enum Command {
         options: FillOptions,
         #[serde(default)]
         target: Target,
+    },
+    /// Magic Eraser click.
+    MagicErase {
+        id: LayerId,
+        x: i32,
+        y: i32,
+        options: MagicEraseOptions,
     },
     Gradient {
         id: LayerId,

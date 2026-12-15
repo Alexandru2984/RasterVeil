@@ -1,8 +1,9 @@
-import type { Gradient, Rgba, StrokeKind, StrokeParams, StrokePoint, Target } from "@rasterveil/wasm-bridge";
+import type { BrushDynamics, BrushTip, Gradient, Rgba, StrokeKind, StrokeParams, StrokePoint, Target } from "@rasterveil/wasm-bridge";
+import { create } from "zustand";
 import { engine } from "../engine/client";
 import { constrainAngle, type Vec } from "../lib/geometry";
 import { run, runOn } from "../state/actions";
-import { activeLayer, isPlaneTarget, useDocs } from "../state/docs";
+import { activeDoc, activeLayer, isPlaneTarget, useDocs } from "../state/docs";
 import { useTools, type BrushOptions, type ToolId } from "../state/tools";
 import { notifyError, useUi } from "../state/ui";
 import { circle, contrastPath, crosshair, polyPath } from "./draw";
@@ -60,54 +61,110 @@ class StrokeSession {
   }
 }
 
-type StrokeToolId = "brush" | "eraser" | "clone" | "heal" | "spot-heal" | "blur" | "sharpen" | "smudge" | "dodge" | "burn" | "sponge";
+type StrokeToolId =
+  | "brush"
+  | "pencil"
+  | "color-replace"
+  | "mixer"
+  | "history-brush"
+  | "eraser"
+  | "background-eraser"
+  | "clone"
+  | "pattern-stamp"
+  | "heal"
+  | "spot-heal"
+  | "blur"
+  | "sharpen"
+  | "smudge"
+  | "dodge"
+  | "burn"
+  | "sponge";
+
+/** Brush options key in the tool store for each stroke tool. */
+const BRUSH_KEYS = {
+  brush: "brush",
+  pencil: "pencil",
+  "color-replace": "colorReplace",
+  mixer: "mixer",
+  "history-brush": "historyBrush",
+  eraser: "eraser",
+  "background-eraser": "backgroundEraser",
+  clone: "clone",
+  "pattern-stamp": "patternStamp",
+  heal: "heal",
+  "spot-heal": "spotHeal",
+  blur: "retouch",
+  sharpen: "retouch",
+  smudge: "retouch",
+  dodge: "tone",
+  burn: "tone",
+  sponge: "tone",
+} as const satisfies Record<StrokeToolId, keyof ReturnType<typeof useTools.getState>["options"]>;
+
+export type BrushKey = (typeof BRUSH_KEYS)[StrokeToolId];
 
 function optionsFor(id: StrokeToolId): BrushOptions {
-  const o = useTools.getState().options;
-  switch (id) {
-    case "brush":
-      return o.brush;
-    case "eraser":
-      return o.eraser;
-    case "clone":
-      return o.clone;
-    case "heal":
-      return o.heal;
-    case "spot-heal":
-      return o.spotHeal;
-    case "blur":
-    case "sharpen":
-    case "smudge":
-      return o.retouch;
-    case "dodge":
-    case "burn":
-    case "sponge":
-      return o.tone;
-  }
+  return useTools.getState().options[BRUSH_KEYS[id]];
 }
 
 /** Brush options key in the tool store for a stroke tool. */
-export function brushKey(id: ToolId): "brush" | "eraser" | "clone" | "heal" | "spotHeal" | "retouch" | "tone" | null {
-  switch (id) {
-    case "brush":
-    case "eraser":
-    case "clone":
-    case "heal":
-      return id;
-    case "spot-heal":
-      return "spotHeal";
-    case "blur":
-    case "sharpen":
-    case "smudge":
-      return "retouch";
-    case "dodge":
-    case "burn":
-    case "sponge":
-      return "tone";
-    default:
-      return null;
-  }
+export function brushKey(id: ToolId): BrushKey | null {
+  return id in BRUSH_KEYS ? BRUSH_KEYS[id as StrokeToolId] : null;
 }
+
+/** The tip, dynamics, texture and dual brush of a stroke, from the Brush Settings. */
+export function brushParams(o: BrushOptions): Pick<StrokeParams, "tip" | "dynamics" | "texture" | "dual"> {
+  const e = o.engine;
+  const tip: BrushTip = { diameter: o.size, hardness: o.hardness, roundness: o.roundness, angle: o.angle, spacing: o.spacing, flip_x: e.flipX, flip_y: e.flipY };
+  if (e.tip) tip.sampled = e.tip;
+  const dynamics: BrushDynamics = { pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity, min_size: 0.1 };
+  if (e.shape.on) {
+    const s = e.shape;
+    Object.assign(dynamics, {
+      size_jitter: o.sizeJitter,
+      size_fade: s.sizeFade,
+      min_size: s.minSize,
+      angle_jitter: s.angleJitter,
+      angle_control: s.angleControl,
+      roundness_jitter: s.roundnessJitter,
+      min_roundness: s.minRoundness,
+      flip_x_jitter: s.flipXJitter,
+      flip_y_jitter: s.flipYJitter,
+    } satisfies BrushDynamics);
+  }
+  if (e.scattering.on) Object.assign(dynamics, { scatter: o.scatter, scatter_both_axes: e.scattering.bothAxes, count: e.scattering.count, count_jitter: e.scattering.countJitter } satisfies BrushDynamics);
+  if (e.transfer.on) {
+    const t = e.transfer;
+    Object.assign(dynamics, { opacity_jitter: t.opacityJitter, flow_jitter: t.flowJitter, pressure_flow: t.pressureFlow, opacity_fade: t.opacityFade, flow_fade: t.flowFade } satisfies BrushDynamics);
+  }
+  if (e.color.on) {
+    const c = e.color;
+    dynamics.color = { per_tip: c.perTip, fg_bg_jitter: c.fgBgJitter, fg_bg_pressure: c.fgBgPressure, hue_jitter: c.hue, saturation_jitter: c.saturation, brightness_jitter: c.brightness, purity: c.purity };
+  }
+  const out: Pick<StrokeParams, "tip" | "dynamics" | "texture" | "dual"> = { tip, dynamics };
+  const t = e.texture;
+  if (t.on && t.pattern) out.texture = { pattern: t.pattern, scale: t.scale, brightness: t.brightness, contrast: t.contrast, mode: t.mode, depth: t.depth, depth_jitter: t.depthJitter, invert: t.invert, each_tip: t.eachTip };
+  const d = e.dual;
+  if (d.on) {
+    const dt: BrushTip = { diameter: d.size, hardness: d.hardness, roundness: d.roundness, angle: d.angle, spacing: d.spacing, flip_x: d.flip };
+    if (d.tip) dt.sampled = d.tip;
+    out.dual = { tip: dt, mode: d.mode, scatter: d.scatter, both_axes: d.bothAxes, count: d.count };
+  }
+  return out;
+}
+
+/** History Brush source state per document (a history state id); none means the oldest state. */
+export const useHistorySource = create<{ source: Record<number, number>; set: (doc: number, state: number | null) => void }>()((set) => ({
+  source: {},
+  set: (doc, state) =>
+    set((s) => {
+      const source = { ...s.source };
+      if (state === null) delete source[doc];
+      else source[doc] = state;
+      return { source };
+    }),
+}));
+
 
 /** Clone/heal source, set with Alt-click. */
 let source: { doc: number; point: Vec } | null = null;
@@ -119,8 +176,32 @@ function kindFor(id: StrokeToolId, start: Vec): StrokeKind | null {
   switch (id) {
     case "brush":
       return { type: "paint" };
+    case "pencil":
+      return { type: "pencil", auto_erase: o.pencil.autoErase };
+    case "color-replace": {
+      const c = o.colorReplace;
+      return { type: "color-replace", tolerance: c.tolerance, mode: c.mode, sampling: c.sampling, contiguous: c.contiguous };
+    }
+    case "mixer":
+      return { type: "mixer", wet: o.mixer.wet, load: o.mixer.load, mix: o.mixer.mix };
+    case "history-brush": {
+      const d = activeDoc();
+      const state = d ? useHistorySource.getState().source[d.id] : undefined;
+      // A source state that left the history falls back to the oldest one, as the panel shows.
+      return { type: "history-brush", state: state !== undefined && d?.info.history.states.includes(state) ? state : null };
+    }
+    case "pattern-stamp":
+      if (!o.patternStamp.pattern) {
+        useUi.getState().notify("info", "Choose a pattern in the options bar first.");
+        return null;
+      }
+      return { type: "pattern-stamp", pattern: o.patternStamp.pattern, aligned: o.patternStamp.aligned };
     case "eraser":
       return { type: "erase" };
+    case "background-eraser": {
+      const b = o.backgroundEraser;
+      return { type: "background-eraser", tolerance: b.tolerance, sampling: b.sampling, contiguous: b.contiguous, protect_foreground: b.protectForeground };
+    }
     case "clone":
     case "heal": {
       const opts = id === "clone" ? o.clone : o.heal;
@@ -190,13 +271,12 @@ function makeStrokeTool(id: StrokeToolId): Tool {
       const kind = kindFor(id, from ?? e.doc);
       if (!kind) return;
       const params: StrokeParams = {
-        tip: { diameter: o.size, hardness: o.hardness, roundness: o.roundness, angle: o.angle, spacing: o.spacing },
-        dynamics: { pressure_size: o.pressureSize, pressure_opacity: o.pressureOpacity, min_size: 0.1, size_jitter: o.sizeJitter, scatter: o.scatter },
+        ...brushParams(o),
         opacity: o.opacity,
         flow: o.flow,
         color: paintColor(target, t.foreground),
         background: paintColor(target, t.background),
-        blend_mode: id === "brush" ? o.blendMode : "normal",
+        blend_mode: id === "brush" || id === "pencil" ? o.blendMode : "normal",
         kind,
         target,
         smoothing: o.smoothing,
@@ -262,8 +342,14 @@ function makeStrokeTool(id: StrokeToolId): Tool {
 }
 
 export const brushTool = makeStrokeTool("brush");
+export const pencilTool = makeStrokeTool("pencil");
+export const colorReplaceTool = makeStrokeTool("color-replace");
+export const mixerTool = makeStrokeTool("mixer");
+export const historyBrushTool = makeStrokeTool("history-brush");
 export const eraserTool = makeStrokeTool("eraser");
+export const backgroundEraserTool = makeStrokeTool("background-eraser");
 export const cloneTool = makeStrokeTool("clone");
+export const patternStampTool = makeStrokeTool("pattern-stamp");
 export const healTool = makeStrokeTool("heal");
 export const spotHealTool = makeStrokeTool("spot-heal");
 export const blurTool = makeStrokeTool("blur");
@@ -309,7 +395,7 @@ export const bucketTool: Tool = {
         x,
         y,
         target,
-        source: { type: "color", color: paintColor(target, t.foreground) },
+        source: o.fill === "pattern" && o.pattern ? { type: "pattern", id: o.pattern } : { type: "color", color: paintColor(target, t.foreground) },
         tolerance: Math.round(o.tolerance),
         contiguous: o.contiguous,
         anti_alias: o.antiAlias,
@@ -317,6 +403,36 @@ export const bucketTool: Tool = {
         options: { opacity: o.opacity, blend_mode: o.blendMode, preserve_transparency: false },
       },
       { busy: "Filling…" },
+    );
+  },
+};
+
+// ------------------------------------------------------------ magic eraser
+
+export const magicEraserTool: Tool = {
+  id: "magic-eraser",
+  cursor: () => "crosshair",
+  down(e, ctx) {
+    if (isPlaneTarget(useDocs.getState().docs[ctx.doc]?.target ?? "pixels")) {
+      useUi.getState().notify("warning", "The Magic Eraser works on layer pixels; leave the mask or channel first.");
+      return;
+    }
+    const id = requireRaster(ctx);
+    if (id === null) return;
+    const x = Math.floor(e.doc.x);
+    const y = Math.floor(e.doc.y);
+    if (x < 0 || y < 0 || x >= ctx.info.width || y >= ctx.info.height) return;
+    const t = useTools.getState();
+    const o = t.options.magicEraser;
+    void run(
+      {
+        cmd: "magic-erase",
+        id,
+        x,
+        y,
+        options: { tolerance: Math.round(o.tolerance), contiguous: o.contiguous, anti_alias: o.antiAlias, sample_merged: o.sampleMerged, opacity: o.opacity, background: t.background },
+      },
+      { busy: "Erasing…" },
     );
   },
 };

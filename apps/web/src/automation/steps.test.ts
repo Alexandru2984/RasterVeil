@@ -17,7 +17,7 @@ function doc(layers: [number, string][], active: number | null, opts: Partial<Do
     activeLayer: active,
     selectedLayers: active === null ? [] : [active],
     channels: [],
-    history: { labels: [], cursor: 0, canUndo: false, canRedo: false, bytes: 0 },
+    history: { labels: [], states: [0], cursor: 0, canUndo: false, canRedo: false, bytes: 0 },
     ...opts,
   } as DocInfo;
 }
@@ -118,9 +118,19 @@ describe("recorded commands", () => {
     expect(resolve(blur, other, new Map())).toMatchObject({ filter: { depth_channel: 11 } });
   });
 
+  it("drop document-specific History Brush states", () => {
+    const before = doc([[1, "Background"]], 1);
+    const stroke: Command = {
+      cmd: "stroke-begin",
+      layer: 1,
+      params: { tip: { diameter: 10, hardness: 1, roundness: 1, angle: 0, spacing: 0.25 }, dynamics: {}, opacity: 1, flow: 1, color: { r: 0, g: 0, b: 0, a: 1 }, background: { r: 1, g: 1, b: 1, a: 1 }, blend_mode: "normal", kind: { type: "history-brush", state: 7 } },
+    };
+    expect(generalize(stroke, before, ctx())).toMatchObject({ layer: { $layer: "active" }, params: { kind: { type: "history-brush", state: null } } });
+  });
+
   it("are recorded when they add a history state, or select layers", () => {
     const before = doc([[1, "Background"]], 1);
-    const after = doc([[1, "Background"]], 1, { history: { labels: ["Gaussian Blur"], cursor: 1, canUndo: true, canRedo: false, bytes: 0 } });
+    const after = doc([[1, "Background"]], 1, { history: { labels: ["Gaussian Blur"], states: [0, 1], cursor: 1, canUndo: true, canRedo: false, bytes: 0 } });
     const blur: Command = { cmd: "apply-filter", id: 1, target: "pixels", filter: { type: "gaussian-blur", radius: 2 } };
     expect(shouldRecord(blur, before, after)).toBe(true);
     expect(shouldRecord(blur, before, before)).toBe(false);

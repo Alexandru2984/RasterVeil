@@ -303,6 +303,17 @@ impl Engine {
             .map_err(js_err)
     }
 
+    /// The merged image in the selection's bounds as straight RGBA8
+    /// (Define Brush Preset, Define Pattern); `meta` holds the rectangle.
+    #[wasm_bindgen(js_name = selectionPixels)]
+    pub fn selection_pixels(&self, doc: u32, max_side: u32) -> Result<BinaryResult, JsError> {
+        let (rect, bytes) = self.host.selection_pixels(doc, max_side).map_err(js_err)?;
+        Ok(BinaryResult {
+            bytes,
+            meta: to_json(&rect),
+        })
+    }
+
     /// Lab statistics (JSON) of a layer, or of the merged image when
     /// `layer` is undefined, for Match Color.
     #[wasm_bindgen(js_name = colorStats)]
@@ -366,16 +377,63 @@ impl Engine {
         to_json(&self.host.fonts.faces())
     }
 
+    /// Registers a straight-alpha RGBA8 pattern under `key`.
     #[wasm_bindgen(js_name = registerPattern)]
     pub fn register_pattern(
         &mut self,
+        key: &str,
         width: u32,
         height: u32,
         rgba: Vec<u8>,
-    ) -> Result<u32, JsError> {
+    ) -> Result<(), JsError> {
         self.host
-            .register_pattern(width, height, rgba)
+            .register_pattern(key, width, height, rgba)
             .map_err(js_err)
+    }
+
+    /// Registers a sampled brush tip (8-bit coverage) under `key`.
+    #[wasm_bindgen(js_name = registerBrushTip)]
+    pub fn register_brush_tip(
+        &mut self,
+        key: &str,
+        width: u32,
+        height: u32,
+        coverage: Vec<u8>,
+    ) -> Result<(), JsError> {
+        self.host
+            .register_brush_tip(key, width, height, coverage)
+            .map_err(js_err)
+    }
+
+    /// Whether a pattern or brush tip is registered (`kind`: `pattern` or
+    /// `brush-tip`).
+    #[wasm_bindgen(js_name = hasAsset)]
+    pub fn has_asset(&self, kind: &str, key: &str) -> Result<bool, JsError> {
+        let kind: host::AssetKind = parse(&format!("\"{kind}\""))?;
+        Ok(self.host.has_asset(kind, key))
+    }
+
+    /// Reads an ABR brush file: the presets as JSON metadata (tips with
+    /// their byte offsets) and the tips' coverage bytes, concatenated.
+    #[wasm_bindgen(js_name = readAbr)]
+    pub fn read_abr(bytes: &[u8]) -> Result<BinaryResult, JsError> {
+        let f = engine_interchange::abr::read_abr(bytes).map_err(js_err)?;
+        let mut out = Vec::with_capacity(f.tips.iter().map(|t| t.data.len()).sum());
+        let mut tips = Vec::with_capacity(f.tips.len());
+        for t in &f.tips {
+            tips.push(json!({"width": t.width, "height": t.height, "offset": out.len()}));
+            out.extend_from_slice(&t.data);
+        }
+        Ok(BinaryResult {
+            bytes: out,
+            meta: json!({
+                "version": f.version,
+                "presets": f.presets,
+                "tips": tips,
+                "warnings": f.warnings,
+            })
+            .to_string(),
+        })
     }
 
     /// Identifies a file from its first bytes.
@@ -947,5 +1005,60 @@ mod tests {
             serde_json::from_value(json!({"cmd": "apply-filter", "id": layer, "filter": bad}))
                 .expect("cmd");
         assert!(h.execute(doc, cmd).is_err());
+    }
+
+    #[test]
+    fn registered_assets_drive_brushes_and_fills() {
+        let mut h = EngineHost::new();
+        let doc = h
+            .create_document("t", 100, 60, None, Some(engine_core::pixel::Rgba::WHITE))
+            .expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        // A full 4×4 tip and a 1×1 pattern.
+        h.register_brush_tip("tip", 4, 4, vec![255; 16])
+            .expect("tip");
+        h.register_pattern("blue", 1, 1, vec![0, 0, 255, 255])
+            .expect("pattern");
+        assert!(h.has_asset(super::host::AssetKind::BrushTip, "tip"));
+        assert!(!h.has_asset(super::host::AssetKind::Pattern, "tip"));
+        let stroke = json!({"cmd": "stroke-begin", "layer": layer, "params": {
+            "tip": {"diameter": 8, "hardness": 1, "sampled": "tip"},
+            "opacity": 1, "flow": 1, "color": {"r": 1, "g": 0, "b": 0, "a": 1},
+            "kind": {"type": "pattern-stamp", "pattern": "blue"},
+        }});
+        exec(&mut h, doc, stroke.clone());
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "stroke-add", "points": [{"x": 20, "y": 20}]}),
+        );
+        exec(&mut h, doc, json!({"cmd": "stroke-end"}));
+        let px = h.sample_color(doc, 20, 20, 0, true, None).expect("sample");
+        assert_eq!(px, [0.0, 0.0, 1.0, 1.0]);
+        // An unknown key fails before the stroke starts.
+        let mut missing = stroke;
+        missing["params"]["tip"]["sampled"] = json!("gone");
+        let cmd = serde_json::from_value(missing).expect("cmd");
+        assert!(h.execute(doc, cmd).is_err());
+        // Magic Eraser removes the white area around the click.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "magic-erase", "id": layer, "x": 90, "y": 50, "options": {
+                "tolerance": 10, "contiguous": true, "anti_alias": false, "sample_merged": false,
+                "opacity": 1, "background": {"r": 1, "g": 1, "b": 1, "a": 1},
+            }}),
+        );
+        let px = h.sample_color(doc, 90, 50, 0, true, None).expect("sample");
+        assert_eq!(px[3], 0.0);
+        let info = h.info(doc).expect("info");
+        let states = info["history"]["states"].as_array().map(|a| a.len());
+        let labels = info["history"]["labels"].as_array().map(|a| a.len());
+        assert_eq!(states, labels.map(|n| n + 1));
+        // Define Brush Preset and Define Pattern read the merged image.
+        let (rect, px) = h.selection_pixels(doc, 5000).expect("pixels");
+        assert_eq!((rect.w, rect.h, px.len()), (100, 60, 100 * 60 * 4));
+        assert_eq!(&px[(20 * 100 + 20) * 4..][..4], &[0, 0, 255, 255]);
+        assert!(h.selection_pixels(doc, 50).is_err());
     }
 }

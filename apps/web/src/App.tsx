@@ -11,6 +11,7 @@ import { OptionsBar } from "./panels/OptionsBar";
 import { Toolbar } from "./panels/Toolbar";
 import { useAccount } from "./state/account";
 import { autosave, initEngine, openFiles } from "./state/actions";
+import { seedDefaults } from "./state/brushes";
 import { missingFeatures, unsupportedMessage } from "./lib/support";
 import { useDocs } from "./state/docs";
 import { usePrefs } from "./state/prefs";
@@ -64,7 +65,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (ready) void loadBundledFonts();
+    if (!ready) return;
+    void loadBundledFonts();
+    // The generated default brush tips and patterns, stored once on this device.
+    seedDefaults().catch((e: unknown) => console.warn("Could not store the default brushes", e));
   }, [ready]);
 
   useEffect(() => {

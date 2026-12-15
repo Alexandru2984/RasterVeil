@@ -1,4 +1,5 @@
 import type { Histogram } from "@rasterveil/wasm-bridge";
+import { History } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { engine } from "../engine/client";
 import { toCss, toHex } from "../lib/color";
@@ -7,6 +8,7 @@ import { fitView, screenToDoc, apply } from "../lib/geometry";
 import { run } from "../state/actions";
 import { useActiveDoc, useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
+import { useHistorySource } from "../tools/paint";
 import { useUi } from "../state/ui";
 import { HistogramChart } from "../dialogs/editors";
 import { ColorPicker } from "../ui/ColorPicker";
@@ -14,10 +16,30 @@ import { cx, Section, Segmented } from "../ui/controls";
 
 // ------------------------------------------------------------------ history
 
+/** Sets the History Brush source to a state (Photoshop's left column). */
+function SourceMark({ doc, state, index, label, current }: { doc: number; state: number; index: number; label: string; current: boolean }) {
+  return (
+    <button
+      type="button"
+      // Numbered, so that the name does not contain the state's (other code finds states by name).
+      aria-label={`History Brush source ${index}`}
+      aria-pressed={current}
+      title={`Paint from “${label}” with the History Brush`}
+      onClick={() => useHistorySource.getState().set(doc, state)}
+      className={cx("flex w-6 shrink-0 items-center justify-center self-stretch", current ? "text-fg" : "text-transparent hover:text-muted")}
+    >
+      <History size={11} />
+    </button>
+  );
+}
+
 export function HistoryPanel() {
   const d = useActiveDoc();
   const listRef = useRef<HTMLOListElement>(null);
   const h = d?.info.history;
+  const stored = useHistorySource((s) => (d ? s.source[d.id] : undefined));
+  // A state that left the history leaves the source on the oldest one.
+  const source = h && stored !== undefined && h.states.includes(stored) ? stored : h?.states[0];
   useEffect(() => {
     // Scroll inside the list only (scrollIntoView would also scroll the dock).
     const list = listRef.current;
@@ -31,19 +53,21 @@ export function HistoryPanel() {
     <Section title="History">
       {d && h ? (
         <ol ref={listRef} className="max-h-48 overflow-y-auto py-0.5 text-xs" aria-label="History states">
-          <li>
-            <button type="button" aria-current={h.cursor === 0 ? "step" : undefined} disabled={d.info.session !== "none"} onClick={() => void run({ cmd: "jump-history", index: 0 })} className={cx("w-full px-3 py-1 text-left", h.cursor === 0 ? "bg-accent/25 text-fg" : "text-muted hover:bg-hover")}>
+          <li className="flex">
+            <SourceMark doc={d.id} state={h.states[0] ?? 0} index={0} label="Opened" current={source === h.states[0]} />
+            <button type="button" aria-current={h.cursor === 0 ? "step" : undefined} disabled={d.info.session !== "none"} onClick={() => void run({ cmd: "jump-history", index: 0 })} className={cx("min-w-0 flex-1 py-1 pr-3 text-left", h.cursor === 0 ? "bg-accent/25 text-fg" : "text-muted hover:bg-hover")}>
               <i>Opened</i>
             </button>
           </li>
           {h.labels.map((label, i) => (
-            <li key={i}>
+            <li key={i} className="flex">
+              <SourceMark doc={d.id} state={h.states[i + 1] ?? 0} index={i + 1} label={label} current={source === h.states[i + 1]} />
               <button
                 type="button"
                 aria-current={h.cursor === i + 1 ? "step" : undefined}
                 disabled={d.info.session !== "none"}
                 onClick={() => void run({ cmd: "jump-history", index: i + 1 })}
-                className={cx("w-full truncate px-3 py-1 text-left", h.cursor === i + 1 ? "bg-accent/25 text-fg" : i + 1 > h.cursor ? "text-muted/50 hover:bg-hover" : "text-fg hover:bg-hover")}
+                className={cx("min-w-0 flex-1 truncate py-1 pr-3 text-left", h.cursor === i + 1 ? "bg-accent/25 text-fg" : i + 1 > h.cursor ? "text-muted/50 hover:bg-hover" : "text-fg hover:bg-hover")}
               >
                 {label}
               </button>

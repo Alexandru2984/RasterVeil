@@ -49,11 +49,11 @@ test("creates a document and paints with undo/redo", async ({ page }) => {
   await expect(page.getByRole("tree", { name: "Layers" }).getByText("Background")).toBeVisible();
   await page.keyboard.press("b");
   await stroke(page, [-100, -50], [120, 60]);
-  await expect(history(page).getByRole("button", { name: /Brush/ })).toBeVisible();
+  await expect(history(page).getByRole("button", { name: "Brush Tool", exact: true })).toBeVisible();
   await page.keyboard.press("Control+z");
   await expect(history(page).getByRole("button", { name: "Opened" })).toHaveAttribute("aria-current", "step");
   await page.keyboard.press("Control+Shift+z");
-  await expect(history(page).getByRole("button", { name: /Brush/ })).toHaveAttribute("aria-current", "step");
+  await expect(history(page).getByRole("button", { name: "Brush Tool", exact: true })).toHaveAttribute("aria-current", "step");
 });
 
 test("applies a filter through the live preview dialog", async ({ page }) => {

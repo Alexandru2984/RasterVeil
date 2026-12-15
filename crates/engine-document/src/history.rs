@@ -143,6 +143,26 @@ impl History {
         }
     }
 
+    /// State ids of every retained state, oldest first: the state before
+    /// the first entry, then the state after each entry. Index `n` is the
+    /// state reached by [`crate::Document::jump_to`]`(n)`.
+    pub fn state_ids(&self) -> Vec<u64> {
+        std::iter::once(self.base_serial)
+            .chain(self.entries.iter().map(|e| e.serial))
+            .collect()
+    }
+
+    /// Index of the state with id `serial`, if it is still retained.
+    pub fn state_index(&self, serial: u64) -> Option<usize> {
+        if serial == self.base_serial {
+            return Some(0);
+        }
+        self.entries
+            .iter()
+            .position(|e| e.serial == serial)
+            .map(|i| i + 1)
+    }
+
     pub(crate) fn push(&mut self, mut e: HistoryEntry) {
         e.serial = self.next_serial;
         self.next_serial += 1;

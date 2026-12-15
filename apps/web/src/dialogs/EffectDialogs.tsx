@@ -1,4 +1,6 @@
 import { BLEND_MODES, type Adjustment, type BlendMode, type Command, type CombineMode, type ContentAwareFillOptions, type Filter, type LayerEffect, type Resample, type Rgba, type SmartFilter, type StrokeLocation } from "@rasterveil/wasm-bridge";
+import { PatternPicker } from "../panels/BrushPanels";
+import { useBrushes } from "../state/brushes";
 import { ArrowDown, ArrowUp, Plus, Trash } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { rgb3, sampledColors, toCss } from "../lib/color";
@@ -381,7 +383,7 @@ export function ColorRangeDialog() {
 
 // ------------------------------------------------------------------ fill & stroke
 
-type FillSource = "foreground" | "background" | "color" | "white" | "black" | "50-gray" | "content-aware" | "repair";
+type FillSource = "foreground" | "background" | "color" | "pattern" | "white" | "black" | "50-gray" | "content-aware" | "repair";
 
 export function FillDialog({ initial }: { initial?: "content-aware" }) {
   const d = activeDoc();
@@ -392,6 +394,10 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
   const [op, setOp] = useState(1);
   const [mode, setMode] = useState<BlendMode>("normal");
   const [preserve, setPreserve] = useState(false);
+  const [pattern, setPattern] = useState<{ key: string; name: string } | null>(() => {
+    const p = useBrushes.getState().patterns[0];
+    return p ? { key: p.key, name: p.name } : null;
+  });
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const plane = !!d && isPlaneTarget(d.target);
   const color = source === "foreground" ? t.foreground : source === "background" ? t.background : source === "white" ? { r: 1, g: 1, b: 1, a: 1 } : source === "black" ? { r: 0, g: 0, b: 0, a: 1 } : source === "50-gray" ? { r: 0.5, g: 0.5, b: 0.5, a: 1 } : custom;
@@ -402,7 +408,9 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
         ? { cmd: "repair", id: layer.id }
         : layer && !plane && source === "content-aware"
           ? { cmd: "content-aware-fill", id: layer.id, options: caf }
-          : { cmd: "fill", id: layer?.id ?? 0, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
+          : source === "pattern" && !pattern
+            ? null
+            : { cmd: "fill", id: layer?.id ?? 0, target: d.target, source: source === "pattern" && pattern ? { type: "pattern", id: pattern.key } : { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
   const needsSelection = source === "repair" || source === "content-aware";
   const p = useDialogPreview(source === "repair" ? "Repair Fill" : source === "content-aware" ? "Content-Aware Fill" : "Fill", needsSelection && !d?.info.selection.active ? null : command, true);
   if (!d || !(layer || plane)) return null;
@@ -419,6 +427,7 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
               ["foreground", "Foreground color"],
               ["background", "Background color"],
               ["color", "Color…"],
+              ["pattern", "Pattern"],
               ["white", "White"],
               ["black", "Black"],
               ["50-gray", "50% gray"],
@@ -433,6 +442,11 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
           />
         </Field>
         {source === "color" && <ColorPicker value={custom} onChange={(c) => setCustom(c)} />}
+        {source === "pattern" && (
+          <Field label="Custom Pattern">
+            <PatternPicker value={pattern?.key ?? null} name={pattern?.name ?? ""} onChange={(p) => setPattern({ key: p.key, name: p.name })} />
+          </Field>
+        )}
         {source === "content-aware" ? (
           d.info.selection.active ? (
             <>

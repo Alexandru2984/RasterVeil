@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { BrushesPanel, BrushSettingsPanel } from "../panels/BrushPanels";
 import { useEffect, useRef, type ReactNode } from "react";
 import { formatBytes, formatZoom } from "../lib/format";
 import { closeDocument } from "../state/actions";
@@ -123,6 +124,8 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "info", render: () => <InfoPanel /> },
   { id: "history", render: () => <HistoryPanel /> },
   { id: "actions", render: () => <ActionsPanel /> },
+  { id: "brush-settings", render: () => <BrushSettingsPanel /> },
+  { id: "brushes", render: () => <BrushesPanel /> },
   // Next to Layers, as Photoshop groups them.
   { id: "channels", render: () => <ChannelsPanel /> },
 ];

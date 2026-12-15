@@ -9,10 +9,11 @@ Last reviewed: 2026-12-15. The status columns describe the code on `main`.
 | Area | What exists |
 |---|---|
 | Documents | 8/16/32-bit RGB, tiles, layers, groups, clipping, masks, 27 blend modes, adjustment and fill layers, smart objects with smart filters, layer styles, text and shape layers, PSD/PSB and OpenRaster, ICC profiles |
-| Tools | Move, transform (free, skew, distort, perspective, mesh warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, brush, clone, eraser, gradient, bucket, blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
+| Tools | Move, transform (free, skew, distort, perspective, mesh warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, brush, pencil, color replacement, mixer brush, history brush, clone and pattern stamp, eraser, background and magic eraser, gradient, bucket (color or pattern), blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
 | Camera Raw | Camera Raw Filter (white balance, exposure, tone, texture, clarity, dehaze, vibrance, color mixer, color grading, noise reduction, sharpening, vignette), also as a smart filter; DNG import developed with the file's camera profile |
 | Adjustments | Brightness/Contrast, Exposure, Gamma, Levels (with Auto), Curves, Hue/Saturation, Vibrance, Color Balance, White Balance, Channel Mixer, Black & White, Invert, Threshold, Posterize, Gradient Map, Photo Filter, Selective Color, 3D LUT, Shadows/Highlights, HDR Toning, Desaturate, Match Color, Replace Color, Equalize; Auto Tone, Auto Contrast, Auto Color |
 | Filters | Gaussian, box, motion, spin, zoom, surface, bilateral and lens blur; Field, Iris and Tilt-Shift blur; median, Reduce Noise, Dust & Scratches; sharpen, unsharp mask, Smart Sharpen, high pass; noise; Clouds, Difference Clouds, Lens Flare, Lighting Effects; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither, Wind, Tiles, Extrude, Diffuse, Glowing Edges; morphology, Custom, Offset; frequency filters; twirl, pinch, wave, ripple, shear, spherize, zigzag, polar coordinates, displace, lens correction; liquify |
+| Brushes | Brush Settings (tip shape, shape dynamics, scattering, texture, dual brush, color dynamics, transfer), sampled tips, brush presets, Define Brush Preset and Define Pattern, ABR import |
 | Automation | Actions panel (record, play, stop steps, dialog toggles, tool recording, sets saved to files), Batch on files, folders or open documents |
 | Selection | Quick Selection, Select and Mask (edge refinement, smooth, feather, contrast, shift edge, color decontamination, output to selection, layer mask or new layer), Color Range, feather, expand, contract, border, smooth, transparency and mask as selection, alpha channels, Save/Load Selection, Quick Mask, luminosity selection |
 | Engine | Multithreaded WebAssembly, WebGPU compositing and filters, deterministic results across thread counts |
@@ -30,7 +31,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Done (no `.atn` import; recorded coordinates are in pixels) |
 | 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Done (Blur Gallery filters run one at a time; Lighting Effects has one light) |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Done (no Localized Color Clusters in Replace Color; HDR Toning works on a layer, without Smooth Edges or presets) |
-| 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Planned |
+| 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Done (ABR textures not imported; no Noise, Wet Edges or Height texture modes; Mixer Brush reloaded each stroke; no Find Edges in the Background Eraser; no tool presets) |
 | 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Planned |
 | 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Planned |
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Planned |
@@ -85,6 +86,14 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Render: Clouds, Difference Clouds, Lens Flare (four lens types) and Lighting Effects (spot, point or infinite light, texture channel).
 - Distort: Ripple, Shear, Spherize and ZigZag. Stylize: Wind, Tiles, Extrude, Diffuse and Glowing Edges. Other: Custom (5×5) and Offset.
 - Algorithms, differences from Photoshop and tests: [algorithms/filters.md](algorithms/filters.md).
+
+### Brush engine
+
+- Window ▸ Brush Settings (F5): Brush Tip Shape (round or sampled tip, flips), Shape Dynamics, Scattering, Texture, Dual Brush, Color Dynamics and Transfer, each section switched on or off. Window ▸ Brushes: presets, Import Brushes… for ABR files (versions 1, 2, 6, 7 and 10).
+- Edit ▸ Define Brush Preset… and Define Pattern…; patterns in Edit ▸ Fill, the Paint Bucket, the Pattern Stamp and brush textures.
+- Tools: Pencil (with Auto Erase), Color Replacement, Mixer Brush, History Brush (source set in the History panel), Pattern Stamp, Background Eraser and Magic Eraser.
+- Tips and patterns stay in the browser on this device (IndexedDB); the engine registers them when a command needs them.
+- Algorithms, differences from Photoshop and tests: [algorithms/brushes.md](algorithms/brushes.md).
 
 ### Automatic and statistics-based adjustments
 

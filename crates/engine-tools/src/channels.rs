@@ -405,6 +405,7 @@ mod tests {
                     roundness: 1.0,
                     angle: 0.0,
                     spacing: 0.1,
+                    ..BrushTip::default()
                 },
                 dynamics: BrushDynamics::default(),
                 opacity: 1.0,
@@ -416,6 +417,8 @@ mod tests {
                 target,
                 smoothing: 0.0,
                 seed: 1,
+                texture: None,
+                dual: None,
             };
             let pt = |x: f64| StrokePoint {
                 x,

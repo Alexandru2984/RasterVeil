@@ -110,6 +110,7 @@ pub fn document_info(doc: &Document) -> Value {
         },
         "history": {
             "labels": h.labels(),
+            "states": h.state_ids(),
             "cursor": h.cursor(),
             "canUndo": h.can_undo(),
             "canRedo": h.can_redo(),

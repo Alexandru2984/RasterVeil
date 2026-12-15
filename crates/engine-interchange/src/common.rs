@@ -2,7 +2,7 @@
 //! document builder, the export walker and warning collection.
 
 use engine_core::buffer::ImageBuf;
-use engine_core::error::EngineResult;
+use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
 use engine_core::pixel::BitDepth;
@@ -352,5 +352,71 @@ impl Warnings {
             out.push(format!("{what}: {list}."));
         }
         out
+    }
+}
+
+/// Big-endian reader over untrusted bytes; every read is bounds-checked.
+pub(crate) struct Cur<'a> {
+    pub(crate) d: &'a [u8],
+    pub(crate) p: usize,
+    /// Format name prefixed to errors.
+    label: &'static str,
+}
+
+impl<'a> Cur<'a> {
+    pub(crate) fn new(label: &'static str, d: &'a [u8]) -> Self {
+        Cur { d, p: 0, label }
+    }
+    pub(crate) fn err(&self, msg: impl std::fmt::Display) -> EngineError {
+        EngineError::Decode(format!("{}: {msg}", self.label))
+    }
+    pub(crate) fn left(&self) -> usize {
+        self.d.len() - self.p
+    }
+    pub(crate) fn take(&mut self, n: usize) -> EngineResult<&'a [u8]> {
+        if n > self.left() {
+            return Err(self.err("the file is truncated"));
+        }
+        let s = &self.d[self.p..self.p + n];
+        self.p += n;
+        Ok(s)
+    }
+    pub(crate) fn skip(&mut self, n: usize) -> EngineResult<()> {
+        self.take(n).map(|_| ())
+    }
+    pub(crate) fn u8(&mut self) -> EngineResult<u8> {
+        Ok(self.take(1)?[0])
+    }
+    pub(crate) fn u16(&mut self) -> EngineResult<u16> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+    pub(crate) fn i16(&mut self) -> EngineResult<i16> {
+        Ok(self.u16()? as i16)
+    }
+    pub(crate) fn u32(&mut self) -> EngineResult<u32> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    pub(crate) fn i32(&mut self) -> EngineResult<i32> {
+        Ok(self.u32()? as i32)
+    }
+    pub(crate) fn f64(&mut self) -> EngineResult<f64> {
+        let hi = self.u32()? as u64;
+        let lo = self.u32()? as u64;
+        Ok(f64::from_bits((hi << 32) | lo))
+    }
+    /// A 4-byte length, or 8 bytes when `long`.
+    pub(crate) fn len(&mut self, long: bool) -> EngineResult<usize> {
+        let v = if long {
+            ((self.u32()? as u64) << 32) | self.u32()? as u64
+        } else {
+            self.u32()? as u64
+        };
+        usize::try_from(v).map_err(|_| self.err("length out of range"))
+    }
+    pub(crate) fn key(&mut self) -> EngineResult<[u8; 4]> {
+        let b = self.take(4)?;
+        Ok([b[0], b[1], b[2], b[3]])
     }
 }

@@ -934,6 +934,7 @@ dependencies = [
  "engine-render",
  "miniz_oxide 0.8.9",
  "proptest",
+ "serde",
 ]
 
 [[package]]

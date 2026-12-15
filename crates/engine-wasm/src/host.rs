@@ -17,12 +17,13 @@ use engine_document::{Document, Guide};
 use engine_gpu::{FilterJob, GpuRenderer};
 use engine_render::{CompositeCache, ViewState};
 use engine_text::FontRegistry;
-use engine_tools::brush::Stroke;
+use engine_tools::brush::{SampledTip, Stroke, StrokeAssets, StrokeKind, StrokeParams};
 use engine_tools::fill::{FillSource, Pattern};
 use engine_tools::liquify::LiquifySession;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 enum Session {
     Stroke(Box<Stroke>),
@@ -96,8 +97,28 @@ pub struct EngineHost {
     pub gpu_active: bool,
     gpu_command: Option<GpuCommand>,
     pub fonts: FontRegistry,
-    patterns: FxHashMap<u32, Pattern>,
-    next_pattern: u32,
+    patterns: FxHashMap<String, Pattern>,
+    brush_tips: FxHashMap<String, Arc<SampledTip>>,
+    /// Registered assets, oldest first, with their sizes.
+    asset_order: Vec<(AssetKind, String, usize)>,
+}
+
+/// Bytes of registered patterns and brush tips kept; past it the oldest
+/// are dropped (the app registers them again when it needs them).
+const ASSET_BUDGET: usize = 256 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AssetKind {
+    Pattern,
+    BrushTip,
+}
+
+/// Registered images a command uses, looked up before it runs.
+#[derive(Default)]
+struct Resolved {
+    fill: Option<FillSource>,
+    stroke: StrokeAssets,
 }
 
 #[derive(Serialize)]
@@ -376,27 +397,117 @@ impl EngineHost {
         Ok(faces)
     }
 
+    fn check_key(key: &str) -> EngineResult<()> {
+        if key.is_empty() || key.len() > 256 {
+            return Err(EngineError::InvalidParameter("invalid asset key".into()));
+        }
+        Ok(())
+    }
+
+    /// Registers a straight-alpha RGBA8 pattern under `key` (brush
+    /// textures, Pattern Stamp, pattern fills).
     pub fn register_pattern(
         &mut self,
+        key: &str,
         width: u32,
         height: u32,
         rgba: Vec<u8>,
-    ) -> EngineResult<u32> {
+    ) -> EngineResult<()> {
+        Self::check_key(key)?;
         let p = Pattern::new(width, height, rgba)?;
-        self.next_pattern += 1;
-        self.patterns.insert(self.next_pattern, p);
-        Ok(self.next_pattern)
+        let bytes = p.data.len();
+        self.patterns.insert(key.to_string(), p);
+        self.track(AssetKind::Pattern, key, bytes);
+        Ok(())
+    }
+
+    /// Registers a sampled brush tip (8-bit coverage) under `key`.
+    pub fn register_brush_tip(
+        &mut self,
+        key: &str,
+        width: u32,
+        height: u32,
+        coverage: Vec<u8>,
+    ) -> EngineResult<()> {
+        Self::check_key(key)?;
+        let t = SampledTip::new(width, height, coverage)?;
+        let bytes = t.bytes();
+        self.brush_tips.insert(key.to_string(), Arc::new(t));
+        self.track(AssetKind::BrushTip, key, bytes);
+        Ok(())
+    }
+
+    pub fn has_asset(&self, kind: AssetKind, key: &str) -> bool {
+        match kind {
+            AssetKind::Pattern => self.patterns.contains_key(key),
+            AssetKind::BrushTip => self.brush_tips.contains_key(key),
+        }
+    }
+
+    fn track(&mut self, kind: AssetKind, key: &str, bytes: usize) {
+        self.asset_order
+            .retain(|(k, n, _)| !(*k == kind && n == key));
+        self.asset_order.push((kind, key.to_string(), bytes));
+        let mut total: usize = self.asset_order.iter().map(|a| a.2).sum();
+        while total > ASSET_BUDGET && self.asset_order.len() > 1 {
+            let (k, n, b) = self.asset_order.remove(0);
+            match k {
+                AssetKind::Pattern => {
+                    self.patterns.remove(&n);
+                }
+                AssetKind::BrushTip => {
+                    self.brush_tips.remove(&n);
+                }
+            }
+            total -= b;
+        }
+    }
+
+    fn pattern(&self, key: &str) -> EngineResult<Pattern> {
+        self.patterns
+            .get(key)
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidParameter(format!("unknown pattern “{key}”")))
+    }
+
+    fn brush_tip(&self, key: &str) -> EngineResult<Arc<SampledTip>> {
+        self.brush_tips
+            .get(key)
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidParameter(format!("unknown brush tip “{key}”")))
+    }
+
+    fn stroke_assets(&self, p: &StrokeParams) -> EngineResult<StrokeAssets> {
+        Ok(StrokeAssets {
+            tip: p
+                .tip
+                .sampled
+                .as_deref()
+                .map(|k| self.brush_tip(k))
+                .transpose()?,
+            dual_tip: p
+                .dual
+                .as_ref()
+                .and_then(|d| d.tip.sampled.as_deref())
+                .map(|k| self.brush_tip(k))
+                .transpose()?,
+            texture: p
+                .texture
+                .as_ref()
+                .map(|t| self.pattern(&t.pattern))
+                .transpose()?,
+            pattern: match &p.kind {
+                StrokeKind::PatternStamp { pattern, .. } => Some(self.pattern(pattern)?),
+                _ => None,
+            },
+        })
     }
 
     fn fill_source(&self, s: &FillSourceSpec) -> EngineResult<FillSource> {
         Ok(match s {
             FillSourceSpec::Color { color } => FillSource::Color(*color),
             FillSourceSpec::Pattern { id, offset } => {
-                let mut p = self
-                    .patterns
-                    .get(id)
-                    .cloned()
-                    .ok_or(EngineError::InvalidParameter("unknown pattern".into()))?;
+                let mut p = self.pattern(id)?;
                 p.offset = *offset;
                 FillSource::Pattern(p)
             }
@@ -420,19 +531,21 @@ impl EngineHost {
             } => command.as_ref(),
             c => c,
         };
-        let fill_source = match inner {
+        let mut resolved = Resolved::default();
+        match inner {
             Command::Fill { source, .. } | Command::BucketFill { source, .. } => {
-                Some(self.fill_source(source)?)
+                resolved.fill = Some(self.fill_source(source)?);
             }
-            _ => None,
-        };
+            Command::StrokeBegin { params, .. } => resolved.stroke = self.stroke_assets(params)?,
+            _ => {}
+        }
         self.check_session(doc_id, &cmd)?;
         let st = self
             .docs
             .get_mut(&doc_id)
             .ok_or(EngineError::DocumentNotFound(doc_id))?;
         let mut warnings = Vec::new();
-        let value = run(st, cmd, fill_source, &mut warnings);
+        let value = run(st, cmd, resolved, &mut warnings);
         self.finish_command(doc_id, value, warnings)
     }
 
@@ -744,6 +857,47 @@ impl EngineHost {
         engine_tools::tonal::auto_levels(&self.doc(doc_id)?.doc, id, target, options)
     }
 
+    /// The merged image inside the selection's bounds (the whole canvas
+    /// without a selection) as straight RGBA8, with pixels outside the
+    /// selection transparent: the source of Define Brush Preset and Define
+    /// Pattern. At most `max_side` pixels on a side.
+    pub fn selection_pixels(&self, doc_id: u32, max_side: u32) -> EngineResult<(IRect, Vec<u8>)> {
+        let doc = &self.doc(doc_id)?.doc;
+        let canvas = doc.canvas_rect();
+        let sel = doc.selection();
+        let rect = if sel.is_active() {
+            sel.bounds(canvas).intersect(&canvas)
+        } else {
+            canvas
+        };
+        if rect.is_empty() {
+            return Err(EngineError::Noop("the selection is empty"));
+        }
+        if rect.w as u32 > max_side || rect.h as u32 > max_side {
+            return Err(EngineError::InvalidParameter(format!(
+                "the area is {}×{} pixels; at most {max_side} pixels on a side can be used",
+                rect.w, rect.h
+            )));
+        }
+        let img = engine_render::composite_region(
+            doc,
+            rect,
+            &engine_render::CompositeOptions::default(),
+        )?;
+        let mask = engine_tools::region::selection_values(sel, rect)?;
+        let mut out = Vec::with_capacity(img.data.len());
+        for (i, p) in img.data.chunks_exact(4).enumerate() {
+            let a = p[3] * mask.as_ref().map_or(1.0, |m| m[i]);
+            if p[3] <= 0.0 || a <= 0.0 {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            out.extend_from_slice(&[to8(p[0] / p[3]), to8(p[1] / p[3]), to8(p[2] / p[3]), to8(a)]);
+        }
+        Ok((rect, out))
+    }
+
     /// Lab statistics of a layer, or of the merged image, for Match Color.
     pub fn color_stats(
         &self,
@@ -1050,7 +1204,7 @@ fn check_unit(v: Option<f32>, what: &str) -> EngineResult<()> {
 fn run(
     st: &mut DocState,
     cmd: Command,
-    fill_source: Option<FillSource>,
+    resolved: Resolved,
     warnings: &mut Vec<String>,
 ) -> EngineResult<Value> {
     use engine_tools::*;
@@ -1447,7 +1601,9 @@ fn run(
             options,
             ..
         } => {
-            let src = fill_source.ok_or(EngineError::Noop("missing fill source"))?;
+            let src = resolved
+                .fill
+                .ok_or(EngineError::Noop("missing fill source"))?;
             json!(fill::fill(doc, id, target, &src, options)?)
         }
         Command::Clear {
@@ -1476,7 +1632,9 @@ fn run(
             target,
             ..
         } => {
-            let src = fill_source.ok_or(EngineError::Noop("missing fill source"))?;
+            let src = resolved
+                .fill
+                .ok_or(EngineError::Noop("missing fill source"))?;
             let o = fill::BucketOptions {
                 tolerance,
                 contiguous,
@@ -1487,6 +1645,9 @@ fn run(
             };
             json!(fill::bucket_fill(doc, id, x, y, &src, o)?)
         }
+        Command::MagicErase { id, x, y, options } => {
+            json!(fill::magic_erase(doc, id, x, y, options)?)
+        }
         Command::Gradient {
             id,
             target,
@@ -1494,7 +1655,7 @@ fn run(
             options,
         } => json!(fill::gradient(doc, id, target, &gradient, options)?),
         Command::StrokeBegin { layer, params } => {
-            let s = brush::Stroke::begin(doc, layer, params)?;
+            let s = brush::Stroke::begin_with(doc, layer, params, resolved.stroke)?;
             st.session = Some(Session::Stroke(Box::new(s)));
             Value::Null
         }
@@ -1962,7 +2123,7 @@ fn run(
             let Some(command) = command else {
                 return Ok(Value::Null);
             };
-            match run(st, *command, fill_source, warnings) {
+            match run(st, *command, resolved, warnings) {
                 Ok(v) => v,
                 Err(e) => {
                     preview_restart(st)?;

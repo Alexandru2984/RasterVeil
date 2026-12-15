@@ -5,6 +5,7 @@
 
 import type { Command, Target } from "./commands";
 import type {
+  AbrImport,
   Adjustment,
   AutoOptions,
   BitDepth,
@@ -154,7 +155,14 @@ export interface Api {
   };
   "register-font": { args: { bytes: ArrayBuffer }; result: FaceInfo[] };
   fonts: { args: Record<string, never>; result: FaceInfo[] };
-  "register-pattern": { args: { width: number; height: number; rgba: ArrayBuffer }; result: number };
+  /** Straight-alpha RGBA8 pattern for brush textures, the Pattern Stamp and pattern fills. */
+  "register-pattern": { args: { key: string; width: number; height: number; rgba: ArrayBuffer }; result: null };
+  /** Sampled brush tip: one coverage byte a pixel, 255 paints fully. */
+  "register-brush-tip": { args: { key: string; width: number; height: number; coverage: ArrayBuffer }; result: null };
+  "has-asset": { args: { kind: "pattern" | "brush-tip"; key: string }; result: boolean };
+  "read-abr": { args: { bytes: ArrayBuffer }; result: AbrImport };
+  /** The merged image in the selection's bounds (straight RGBA8, transparent outside the selection). */
+  "selection-pixels": { args: { doc: number; maxSide: number }; result: { rect: IRect; rgba: Uint8Array<ArrayBuffer> } };
   "memory-stats": { args: Record<string, never>; result: MemoryStats };
   sniff: { args: { bytes: ArrayBuffer }; result: ImageFormat };
 }

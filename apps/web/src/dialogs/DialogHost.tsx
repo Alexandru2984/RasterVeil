@@ -1,4 +1,5 @@
 import { useUi } from "../state/ui";
+import { DefineAssetDialog, RenameAssetDialog } from "./BrushDialogs";
 import { AccountDialog } from "./AccountDialog";
 import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog, ColorSpaceDialog } from "./DocumentDialogs";
 import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
@@ -87,5 +88,9 @@ export function DialogHost() {
       return <ActionStopDialog key={key} message={d.message} allowContinue={d.allowContinue} />;
     case "batch":
       return <BatchDialog key={key} />;
+    case "define-asset":
+      return <DefineAssetDialog key={key} kind={d.asset} />;
+    case "rename-asset":
+      return <RenameAssetDialog key={key} kind={d.asset} id={d.id} />;
   }
 }

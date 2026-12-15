@@ -19,6 +19,7 @@ import {
   type Api,
   type Args,
   type DocInfo,
+  type IRect,
   type EventMessage,
   type Op,
   type GpuStatus,
@@ -430,8 +431,32 @@ const handlers: Handlers = {
   fonts() {
     return JSON.parse(need().fonts()) as Result<"fonts">;
   },
-  "register-pattern"({ width, height, rgba }) {
-    return need().registerPattern(width, height, new Uint8Array(rgba));
+  "register-pattern"({ key, width, height, rgba }) {
+    need().registerPattern(key, width, height, new Uint8Array(rgba));
+    return null;
+  },
+  "register-brush-tip"({ key, width, height, coverage }) {
+    need().registerBrushTip(key, width, height, new Uint8Array(coverage));
+    return null;
+  },
+  "has-asset"({ kind, key }) {
+    return need().hasAsset(kind, key);
+  },
+  "selection-pixels"({ doc, maxSide }) {
+    const r = need().selectionPixels(doc, maxSide);
+    const rect = JSON.parse(r.meta()) as IRect;
+    const rgba = keep(r.takeBytes() as Uint8Array<ArrayBuffer>);
+    r.free();
+    return { rect, rgba };
+  },
+  "read-abr"({ bytes }) {
+    const r = api.Engine.readAbr(new Uint8Array(bytes));
+    const meta = JSON.parse(r.meta()) as Omit<Result<"read-abr">, "tips"> & { tips: { width: number; height: number; offset: number }[] };
+    const all = r.takeBytes();
+    r.free();
+    // One buffer per tip, so each can be stored on its own.
+    const tips = meta.tips.map((t) => ({ width: t.width, height: t.height, data: keep(all.slice(t.offset, t.offset + t.width * t.height)) }));
+    return { ...meta, tips };
   },
   "memory-stats"() {
     return JSON.parse(need().memoryStats()) as Result<"memory-stats">;

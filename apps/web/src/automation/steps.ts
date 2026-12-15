@@ -156,6 +156,9 @@ export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): R
   // Lens Blur can read depth from an alpha channel.
   const f = out.filter;
   if (isObj(f) && f.type === "lens-blur" && f.depth_source === "channel") out.filter = { ...f, depth_channel: channelRef(f.depth_channel, before, ctx) };
+  // History state ids belong to one document: a replayed History Brush paints from the oldest state.
+  const params = out.params;
+  if (out.cmd === "stroke-begin" && isObj(params) && isObj(params.kind) && params.kind.type === "history-brush") out.params = { ...params, kind: { ...params.kind, state: null } };
   return out;
 }
 

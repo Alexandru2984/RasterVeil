@@ -225,7 +225,7 @@ test("recovers from a lost GPU device and falls back to the CPU", async ({ page 
   expect(d.n, `${d.n}/${d.total} pixels differ (max ${d.max})`).toBeLessThanOrEqual(d.total / 1000);
   // Editing keeps working on the CPU path.
   await stroke(page, [-100, 0], [100, 0]);
-  await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: /Brush/ }).last()).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("list", { name: "History states" }).getByRole("button", { name: "Brush Tool", exact: true }).last()).toHaveAttribute("aria-current", "step");
 });
 
 async function applyGaussianBlur(page: Page) {

@@ -3,8 +3,15 @@ import { cropTool } from "./crop";
 import { moveTool, transformTool } from "./move";
 import { handTool, zoomTool } from "./navigation";
 import {
+  backgroundEraserTool,
   blurTool,
   brushTool,
+  colorReplaceTool,
+  historyBrushTool,
+  magicEraserTool,
+  mixerTool,
+  patternStampTool,
+  pencilTool,
   bucketTool,
   burnTool,
   cloneTool,
@@ -38,8 +45,15 @@ export const TOOLS: Record<ToolId, Tool> = {
   heal: healTool,
   patch: patchTool,
   brush: brushTool,
+  pencil: pencilTool,
+  "color-replace": colorReplaceTool,
+  mixer: mixerTool,
+  "history-brush": historyBrushTool,
   clone: cloneTool,
+  "pattern-stamp": patternStampTool,
   eraser: eraserTool,
+  "background-eraser": backgroundEraserTool,
+  "magic-eraser": magicEraserTool,
   gradient: gradientTool,
   bucket: bucketTool,
   blur: blurTool,
@@ -93,9 +107,28 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: "patch", label: "Patch", key: "J" },
     ],
   },
-  { tools: [{ id: "brush", label: "Brush", key: "B" }] },
-  { tools: [{ id: "clone", label: "Clone Stamp", key: "S" }] },
-  { tools: [{ id: "eraser", label: "Eraser", key: "E" }] },
+  {
+    tools: [
+      { id: "brush", label: "Brush", key: "B" },
+      { id: "pencil", label: "Pencil", key: "B" },
+      { id: "color-replace", label: "Color Replacement", key: "B" },
+      { id: "mixer", label: "Mixer Brush", key: "B" },
+    ],
+  },
+  {
+    tools: [
+      { id: "clone", label: "Clone Stamp", key: "S" },
+      { id: "pattern-stamp", label: "Pattern Stamp", key: "S" },
+    ],
+  },
+  { tools: [{ id: "history-brush", label: "History Brush", key: "Y" }] },
+  {
+    tools: [
+      { id: "eraser", label: "Eraser", key: "E" },
+      { id: "background-eraser", label: "Background Eraser", key: "E" },
+      { id: "magic-eraser", label: "Magic Eraser", key: "E" },
+    ],
+  },
   {
     tools: [
       { id: "gradient", label: "Gradient", key: "G" },

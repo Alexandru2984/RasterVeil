@@ -1,8 +1,10 @@
-import { BLEND_MODES, type BlendMode, type CombineMode, type SpotHealMode } from "@rasterveil/wasm-bridge";
+import { BLEND_MODES, type BlendMode, type CombineMode, type ReplaceMode, type Sampling, type SpotHealMode } from "@rasterveil/wasm-bridge";
 import { Check as CheckIcon, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTools, type BrushOptions, type ToolOptions } from "../state/tools";
-import { brushKey } from "../tools/paint";
+import { brushKey, type BrushKey } from "../tools/paint";
+import { PatternPicker, TipPicker } from "./BrushPanels";
+import { useUi } from "../state/ui";
 import { cancelTransform, commitTransform, setTransformParams, useTransformUi } from "../tools/move";
 import { cancelCrop, commitCrop, useCropUi } from "../tools/crop";
 import { endLiquify, resetLiquify, useLiquifyUi } from "../tools/retouch";
@@ -44,11 +46,16 @@ function Group({ children }: { children: ReactNode }) {
   return <div className="flex items-center gap-3">{children}</div>;
 }
 
-function BrushControls({ k, blend }: { k: "brush" | "eraser" | "clone" | "heal" | "spotHeal" | "retouch" | "tone"; blend?: boolean }) {
+function BrushControls({ k, blend }: { k: BrushKey; blend?: boolean }) {
   const o = useTools((s) => s.options[k]) as BrushOptions;
   const set = (p: Partial<BrushOptions>) => useTools.getState().setOptions(k, p as Partial<ToolOptions[typeof k]>);
+  const settingsOpen = useUi((s) => s.panels["brush-settings"]);
   return (
     <Group>
+      <TipPicker value={o.engine.tip} name={o.engine.tipName} hardness={o.hardness} onChange={(tip) => set({ engine: { ...o.engine, tip: tip?.key ?? null, tipName: tip?.name ?? "Round" } })} />
+      <Button aria-pressed={settingsOpen} onClick={() => useUi.getState().togglePanel("brush-settings")} title="Brush Settings (F5)">
+        Settings…
+      </Button>
       <Num label="Size" value={o.size} onChange={(size) => set({ size })} min={1} max={2500} unit="px" />
       <Num label="Hardness" value={o.hardness} onChange={(hardness) => set({ hardness })} min={0} max={1} step={0.01} scale={100} unit="%" />
       <Num label="Opacity" value={o.opacity} onChange={(opacity) => set({ opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
@@ -68,8 +75,7 @@ function BrushControls({ k, blend }: { k: "brush" | "eraser" | "clone" | "heal" 
           <Num label="Angle" value={o.angle} onChange={(angle) => set({ angle })} min={-180} max={180} unit="°" />
           <Num label="Roundness" value={o.roundness} onChange={(roundness) => set({ roundness })} min={0.05} max={1} step={0.01} scale={100} unit="%" />
           <Num label="Spacing" value={o.spacing} onChange={(spacing) => set({ spacing })} min={0.01} max={2} step={0.01} scale={100} unit="%" />
-          <Num label="Size jitter" value={o.sizeJitter} onChange={(sizeJitter) => set({ sizeJitter })} min={0} max={1} step={0.01} scale={100} unit="%" />
-          <Num label="Scatter" value={o.scatter} onChange={(scatter) => set({ scatter })} min={0} max={5} step={0.05} scale={100} unit="%" />
+          <span>Jitter, scattering, texture and more: Brush Settings (F5).</span>
         </div>
       </details>
     </Group>
@@ -150,7 +156,72 @@ function ToolSpecific() {
   if (k) {
     return (
       <Group>
-        <BrushControls k={k} blend={tool === "brush"} />
+        <BrushControls k={k} blend={tool === "brush" || tool === "pencil"} />
+        {tool === "pencil" && <Check label="Auto Erase" checked={o.pencil.autoErase} onChange={(autoErase) => set("pencil", { autoErase })} title="Starting on the foreground color paints the background color" />}
+        {tool === "pattern-stamp" && (
+          <>
+            <Sep />
+            <PatternPicker value={o.patternStamp.pattern} name={o.patternStamp.patternName} onChange={(p) => set("patternStamp", { pattern: p.key, patternName: p.name })} />
+            <Check label="Aligned" checked={o.patternStamp.aligned} onChange={(aligned) => set("patternStamp", { aligned })} />
+          </>
+        )}
+        {tool === "mixer" && (
+          <>
+            <Sep />
+            <Num label="Wet" value={o.mixer.wet} onChange={(wet) => set("mixer", { wet })} min={0} max={1} step={0.01} scale={100} unit="%" />
+            <Num label="Load" value={o.mixer.load} onChange={(load) => set("mixer", { load })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+            <Num label="Mix" value={o.mixer.mix} onChange={(mix) => set("mixer", { mix })} min={0} max={1} step={0.01} scale={100} unit="%" />
+          </>
+        )}
+        {(tool === "color-replace" || tool === "background-eraser") && (
+          <>
+            <Sep />
+            <Select<Sampling>
+              ariaLabel="Sampling"
+              value={tool === "color-replace" ? o.colorReplace.sampling : o.backgroundEraser.sampling}
+              onChange={(sampling) => set(tool === "color-replace" ? "colorReplace" : "backgroundEraser", { sampling })}
+              options={[
+                ["continuous", "Sampling: Continuous"],
+                ["once", "Sampling: Once"],
+                ["background-swatch", "Sampling: Background Swatch"],
+              ]}
+            />
+            <Select
+              ariaLabel="Limits"
+              value={(tool === "color-replace" ? o.colorReplace.contiguous : o.backgroundEraser.contiguous) ? "contiguous" : "discontiguous"}
+              onChange={(v) => set(tool === "color-replace" ? "colorReplace" : "backgroundEraser", { contiguous: v === "contiguous" })}
+              options={[
+                ["contiguous", "Contiguous"],
+                ["discontiguous", "Discontiguous"],
+              ]}
+            />
+            <Num
+              label="Tolerance"
+              value={tool === "color-replace" ? o.colorReplace.tolerance : o.backgroundEraser.tolerance}
+              onChange={(tolerance) => set(tool === "color-replace" ? "colorReplace" : "backgroundEraser", { tolerance })}
+              min={0}
+              max={1}
+              step={0.01}
+              scale={100}
+              unit="%"
+            />
+          </>
+        )}
+        {tool === "color-replace" && (
+          <Select<ReplaceMode>
+            ariaLabel="Color replacement mode"
+            value={o.colorReplace.mode}
+            onChange={(mode) => set("colorReplace", { mode })}
+            options={[
+              ["hue", "Hue"],
+              ["saturation", "Saturation"],
+              ["color", "Color"],
+              ["luminosity", "Luminosity"],
+            ]}
+          />
+        )}
+        {tool === "background-eraser" && <Check label="Protect Foreground Color" checked={o.backgroundEraser.protectForeground} onChange={(protectForeground) => set("backgroundEraser", { protectForeground })} />}
+        {tool === "history-brush" && <span className="text-[11px] text-muted">Set the source state in the History panel</span>}
         {(tool === "clone" || tool === "heal") && (
           <>
             <Sep />
@@ -185,6 +256,18 @@ function ToolSpecific() {
     );
   }
   switch (tool) {
+    case "magic-eraser": {
+      const m = o.magicEraser;
+      return (
+        <Group>
+          <Num label="Tolerance" value={m.tolerance} onChange={(tolerance) => set("magicEraser", { tolerance: Math.round(tolerance) })} min={0} max={255} />
+          <Check label="Anti-alias" checked={m.antiAlias} onChange={(antiAlias) => set("magicEraser", { antiAlias })} />
+          <Check label="Contiguous" checked={m.contiguous} onChange={(contiguous) => set("magicEraser", { contiguous })} />
+          <Check label="Sample All Layers" checked={m.sampleMerged} onChange={(sampleMerged) => set("magicEraser", { sampleMerged })} />
+          <Num label="Opacity" value={m.opacity} onChange={(opacity) => set("magicEraser", { opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+        </Group>
+      );
+    }
     case "marquee-rect":
     case "marquee-ellipse":
       return (
@@ -236,6 +319,16 @@ function ToolSpecific() {
     case "bucket":
       return (
         <Group>
+          <Select
+            ariaLabel="Fill source"
+            value={o.bucket.fill}
+            onChange={(fill) => set("bucket", { fill })}
+            options={[
+              ["foreground", "Foreground"],
+              ["pattern", "Pattern"],
+            ]}
+          />
+          {o.bucket.fill === "pattern" && <PatternPicker value={o.bucket.pattern} name={o.bucket.patternName} onChange={(p) => set("bucket", { pattern: p.key, patternName: p.name })} />}
           <Num label="Tolerance" value={o.bucket.tolerance} onChange={(tolerance) => set("bucket", { tolerance })} min={0} max={255} />
           <Num label="Opacity" value={o.bucket.opacity} onChange={(opacity) => set("bucket", { opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
           <Select<BlendMode> ariaLabel="Blend mode" value={o.bucket.blendMode} onChange={(blendMode) => set("bucket", { blendMode })} options={BLEND_OPTIONS} />

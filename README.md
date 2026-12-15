@@ -24,13 +24,19 @@ Images never leave the device unless the user signs in and explicitly saves a pr
 ### Layer styles
 Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradient overlay, and bevel and emboss.
 
-### Tools (32)
+### Tools (39)
 - **Move and transform:** move, free transform, crop.
 - **Selection:** marquee, lasso, polygonal lasso, magic wand.
-- **Painting:** brush, eraser, clone stamp, gradient, paint bucket, eyedropper.
+- **Painting:** brush, pencil, color replacement, mixer brush, history brush, eraser, background eraser, magic eraser, clone stamp, pattern stamp, gradient, paint bucket (color or pattern), eyedropper.
 - **Retouching:** content-aware fill, spot healing (content-aware or proximity match), healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
 - **Vector and text:** pen, type, rectangle, ellipse, polygon, line.
 - **Other:** liquify, hand, zoom.
+
+### Brushes
+- **Brush Settings** (F5): round or sampled tips with flips; Shape Dynamics, Scattering, Texture, Dual Brush, Color Dynamics and Transfer, each switched on or off, with pen pressure, fade and tilt controls.
+- **Brushes panel:** presets, and Import Brushes… for Photoshop ABR files (versions 1, 2, 6, 7 and 10).
+- **Edit ▸ Define Brush Preset / Define Pattern** from the selection. Patterns fill (Edit ▸ Fill, the paint bucket), stamp and texture brushes.
+- Tips and patterns are stored in the browser on this device (IndexedDB) and never uploaded.
 
 ### Adjustments
 Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color balance, white balance, black & white, photo filter, channel mixer, selective color, invert, threshold, posterize, gradient map, and 3D LUTs (`.cube`).

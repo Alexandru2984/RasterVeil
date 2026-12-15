@@ -515,7 +515,8 @@ export interface DocInfo {
   selectedLayers: LayerId[];
   structureRevision: number;
   selection: { active: boolean; bounds: IRect | null; revision: number; canReselect: boolean };
-  history: { labels: string[]; cursor: number; canUndo: boolean; canRedo: boolean; bytes: number };
+  /** `states[n]` identifies the state `jump-history` n reaches (`states.length` = `labels.length` + 1). */
+  history: { labels: string[]; states: number[]; cursor: number; canUndo: boolean; canRedo: boolean; bytes: number };
   guides: { horizontal: boolean; position: number }[];
   /** Alpha channels, in panel order. */
   channels: ChannelInfo[];
@@ -613,4 +614,59 @@ export interface CommandResult<T = unknown> {
 export interface EngineErrorPayload {
   code: string;
   message: string;
+}
+
+/** A brush tip and its settings from an ABR file (`abr::AbrShape`). */
+export interface AbrShape {
+  /** Index into `AbrImport.tips`; null for a computed round tip. */
+  tip: number | null;
+  diameter: number;
+  hardness: number;
+  angle: number;
+  roundness: number;
+  spacing: number;
+  flip_x: boolean;
+  flip_y: boolean;
+}
+
+export type AbrControl = "off" | "fade" | "pressure" | "tilt" | "other";
+
+export interface AbrVariation {
+  jitter: number;
+  control: AbrControl;
+  fade: number;
+}
+
+export interface AbrDynamics {
+  size: AbrVariation | null;
+  min_size: number;
+  angle: AbrVariation | null;
+  roundness: AbrVariation | null;
+  min_roundness: number;
+  flip_x_jitter: boolean;
+  flip_y_jitter: boolean;
+  scatter: number | null;
+  both_axes: boolean;
+  count: number;
+  count_jitter: number;
+  opacity: AbrVariation | null;
+  flow: AbrVariation | null;
+  color: { fg_bg: AbrVariation; hue: number; saturation: number; brightness: number; purity: number; per_tip: boolean } | null;
+  dual: { shape: AbrShape; mode: string; scatter: number; both_axes: boolean; count: number } | null;
+  /** The preset used a texture, which is not imported. */
+  texture: boolean;
+}
+
+export interface AbrPreset {
+  name: string;
+  shape: AbrShape;
+  dynamics: AbrDynamics;
+}
+
+/** The brushes of an ABR file. */
+export interface AbrImport {
+  version: number;
+  presets: AbrPreset[];
+  tips: { width: number; height: number; data: Uint8Array<ArrayBuffer> }[];
+  warnings: string[];
 }

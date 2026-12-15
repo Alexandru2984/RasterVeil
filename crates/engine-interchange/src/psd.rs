@@ -17,7 +17,8 @@
 //! document's alpha channels.
 
 use crate::common::{
-    self, Canvas, Exported, Imported, Limits, Node, NodeKind, OutKind, OutLayer, Props, Warnings,
+    self, Canvas, Cur, Exported, Imported, Limits, Node, NodeKind, OutKind, OutLayer, Props,
+    Warnings,
 };
 use crate::packbits;
 use engine_core::blend::BlendMode;
@@ -91,66 +92,6 @@ const ADJUSTMENT_KEYS: [&[u8; 4]; 22] = [
 
 // ---------------------------------------------------------------- reading
 
-struct Cur<'a> {
-    d: &'a [u8],
-    p: usize,
-}
-
-impl<'a> Cur<'a> {
-    fn new(d: &'a [u8]) -> Self {
-        Cur { d, p: 0 }
-    }
-    fn left(&self) -> usize {
-        self.d.len() - self.p
-    }
-    fn take(&mut self, n: usize) -> EngineResult<&'a [u8]> {
-        if n > self.left() {
-            return Err(err("the file is truncated"));
-        }
-        let s = &self.d[self.p..self.p + n];
-        self.p += n;
-        Ok(s)
-    }
-    fn skip(&mut self, n: usize) -> EngineResult<()> {
-        self.take(n).map(|_| ())
-    }
-    fn u8(&mut self) -> EngineResult<u8> {
-        Ok(self.take(1)?[0])
-    }
-    fn u16(&mut self) -> EngineResult<u16> {
-        let b = self.take(2)?;
-        Ok(u16::from_be_bytes([b[0], b[1]]))
-    }
-    fn i16(&mut self) -> EngineResult<i16> {
-        Ok(self.u16()? as i16)
-    }
-    fn u32(&mut self) -> EngineResult<u32> {
-        let b = self.take(4)?;
-        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    fn i32(&mut self) -> EngineResult<i32> {
-        Ok(self.u32()? as i32)
-    }
-    fn f64(&mut self) -> EngineResult<f64> {
-        let hi = self.u32()? as u64;
-        let lo = self.u32()? as u64;
-        Ok(f64::from_bits((hi << 32) | lo))
-    }
-    /// A 4-byte length, or 8 bytes when `long`.
-    fn len(&mut self, long: bool) -> EngineResult<usize> {
-        let v = if long {
-            ((self.u32()? as u64) << 32) | self.u32()? as u64
-        } else {
-            self.u32()? as u64
-        };
-        usize::try_from(v).map_err(|_| err("length out of range"))
-    }
-    fn key(&mut self) -> EngineResult<[u8; 4]> {
-        let b = self.take(4)?;
-        Ok([b[0], b[1], b[2], b[3]])
-    }
-}
-
 struct Ctx {
     psb: bool,
     /// Bytes per channel sample: 1, 2 or 4.
@@ -163,7 +104,7 @@ struct Ctx {
 
 /// Reads a PSD or PSB file into a new document named `name`.
 pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported> {
-    let mut c = Cur::new(bytes);
+    let mut c = Cur::new("PSD", bytes);
     if c.take(4)? != b"8BPS" {
         return Err(err("not a Photoshop document"));
     }
@@ -220,7 +161,7 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
 
     // Image resources: resolution and ICC profile.
     let n = c.u32()? as usize;
-    let mut res = Cur::new(c.take(n)?);
+    let mut res = Cur::new("PSD", c.take(n)?);
     let (mut dpi, mut icc) = (None, None);
     let (mut pascal_names, mut unicode_names, mut display) = (None, None, None);
     while res.left() >= 12 {
@@ -259,11 +200,11 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
 
     let mut nodes = Vec::new();
     let n = c.len(psb)?;
-    let mut lm = Cur::new(c.take(n)?);
+    let mut lm = Cur::new("PSD", c.take(n)?);
     if lm.left() > 0 {
         let n = lm.len(psb)?;
         if n > 0 {
-            nodes = read_layer_info(&mut Cur::new(lm.take(n)?), &mut ctx)?;
+            nodes = read_layer_info(&mut Cur::new("PSD", lm.take(n)?), &mut ctx)?;
         }
         if lm.left() >= 4 {
             let g = lm.u32()? as usize;
@@ -279,7 +220,7 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             let n = lm.len(psb && LONG_KEYS.contains(&&key))?;
             let data = lm.take(n)?;
             if matches!(&key, b"Lr16" | b"Lr32" | b"Layr") {
-                nodes = read_layer_info(&mut Cur::new(data), &mut ctx)?;
+                nodes = read_layer_info(&mut Cur::new("PSD", data), &mut ctx)?;
             }
             while lm.left() > 0 && !lm.p.is_multiple_of(4) && lm.d[lm.p] == 0 {
                 lm.p += 1;
@@ -375,7 +316,7 @@ fn read_pascal_names(data: &[u8]) -> Vec<String> {
 /// Resource 1045: Unicode strings (u32 length in UTF-16 units, then the
 /// units, usually including a trailing NUL).
 fn read_unicode_names(data: &[u8]) -> Option<Vec<String>> {
-    let mut c = Cur::new(data);
+    let mut c = Cur::new("PSD", data);
     let mut out = Vec::new();
     while c.left() >= 4 {
         let n = c.u32().ok()? as usize;
@@ -495,10 +436,10 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
     let flags = c.u8()?;
     c.skip(1)?;
     let extra = c.u32()? as usize;
-    let mut x = Cur::new(c.take(extra)?);
+    let mut x = Cur::new("PSD", c.take(extra)?);
 
     let mask_len = x.u32()? as usize;
-    let mut m = Cur::new(x.take(mask_len)?);
+    let mut m = Cur::new("PSD", x.take(mask_len)?);
     let mask = if mask_len >= 20 {
         let rect = read_rect(&mut m, ctx)?;
         let default = m.u8()?;
@@ -664,7 +605,7 @@ fn decode_channel(data: &[u8], w: usize, h: usize, ctx: &Ctx) -> EngineResult<Ve
             .map(<[u8]>::to_vec)
             .ok_or_else(|| err("channel data is truncated")),
         1 => {
-            let mut c = Cur::new(body);
+            let mut c = Cur::new("PSD", body);
             let mut counts = Vec::with_capacity(h);
             for _ in 0..h {
                 counts.push(if ctx.psb {

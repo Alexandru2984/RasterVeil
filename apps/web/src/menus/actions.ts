@@ -6,6 +6,7 @@ import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
 import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
 import { activeDoc, activeLayer, isPlaneTarget, siblingsOf, parentOf, useDocs, type DocEntry } from "../state/docs";
 import { useTools } from "../state/tools";
+import { brushKey } from "../tools/paint";
 import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
@@ -205,6 +206,8 @@ export const ACTIONS = {
   },
   "edit.flip-h": { label: "Flip Layer Horizontal", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: true }) },
   "edit.flip-v": { label: "Flip Layer Vertical", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: false }) },
+  "edit.define-brush": { label: "Define Brush Preset…", enabled: () => !!activeDoc(), run: open({ kind: "define-asset", asset: "brush" }) },
+  "edit.define-pattern": { label: "Define Pattern…", enabled: () => !!activeDoc(), run: open({ kind: "define-asset", asset: "pattern" }) },
   "edit.preferences": { label: "Preferences…", shortcut: "Mod+K", run: open({ kind: "preferences" }) },
   "edit.history-clear": { label: "Clear History", enabled: idle, run: () => exec({ cmd: "clear-history" }) },
 
@@ -363,6 +366,8 @@ export const ACTIONS = {
   // ---- window / help
   "window.layers": { label: "Layers", shortcut: "F7", checked: () => useUi.getState().panels.layers, run: () => useUi.getState().togglePanel("layers") },
   "window.actions": { label: "Actions", shortcut: "Alt+F9", checked: () => useUi.getState().panels.actions, run: () => useUi.getState().togglePanel("actions") },
+  "window.brushes": { label: "Brushes", checked: () => useUi.getState().panels.brushes, run: () => useUi.getState().togglePanel("brushes") },
+  "window.brush-settings": { label: "Brush Settings", shortcut: "F5", checked: () => useUi.getState().panels["brush-settings"], run: () => useUi.getState().togglePanel("brush-settings") },
   "window.history": { label: "History", checked: () => useUi.getState().panels.history, run: () => useUi.getState().togglePanel("history") },
   "window.properties": { label: "Properties", checked: () => useUi.getState().panels.properties, run: () => useUi.getState().togglePanel("properties") },
   "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
@@ -413,33 +418,10 @@ export function runAction(id: ActionId): void {
 
 function resizeBrush(f: number): void {
   const t = useTools.getState();
-  const key = brushOptionKey(t.tool);
+  const key = brushKey(t.tool);
   if (t.tool === "quick-selection") t.setOptions("quick", { size: Math.round(Math.min(1000, Math.max(1, t.options.quick.size * f))) });
-  else if (key === "liquify") t.setOptions("liquify", { size: Math.round(Math.min(2000, Math.max(5, t.options.liquify.size * f))) });
+  else if (t.tool === "liquify") t.setOptions("liquify", { size: Math.round(Math.min(2000, Math.max(5, t.options.liquify.size * f))) });
   else if (key) t.setOptions(key, { size: Math.round(Math.min(2500, Math.max(1, t.options[key].size * f))) });
-}
-
-function brushOptionKey(tool: string): "brush" | "eraser" | "clone" | "heal" | "spotHeal" | "retouch" | "tone" | "liquify" | null {
-  switch (tool) {
-    case "brush":
-    case "eraser":
-    case "clone":
-    case "heal":
-    case "liquify":
-      return tool;
-    case "spot-heal":
-      return "spotHeal";
-    case "blur":
-    case "sharpen":
-    case "smudge":
-      return "retouch";
-    case "dodge":
-    case "burn":
-    case "sponge":
-      return "tone";
-    default:
-      return null;
-  }
 }
 
 // ------------------------------------------------------------ shortcuts
@@ -501,9 +483,10 @@ export const TOOL_KEYS: Record<string, string[]> = {
   C: ["crop"],
   I: ["eyedropper"],
   J: ["spot-heal", "heal", "patch"],
-  B: ["brush"],
-  S: ["clone"],
-  E: ["eraser"],
+  B: ["brush", "pencil", "color-replace", "mixer"],
+  S: ["clone", "pattern-stamp"],
+  Y: ["history-brush"],
+  E: ["eraser", "background-eraser", "magic-eraser"],
   G: ["gradient", "bucket"],
   R: ["blur", "sharpen", "smudge"],
   O: ["dodge", "burn", "sponge"],
@@ -530,8 +513,8 @@ export function installShortcuts(): () => void {
     }
     // Brush opacity: number keys 1–0 = 10–100 %.
     if (!e.ctrlKey && !e.metaKey && !e.altKey && /^Digit\d$/.test(e.code)) {
-      const k = brushOptionKey(useTools.getState().tool);
-      if (k && k !== "liquify") {
+      const k = brushKey(useTools.getState().tool);
+      if (k) {
         const n = Number(e.code.slice(5));
         useTools.getState().setOptions(k, { opacity: n === 0 ? 1 : n / 10 });
         e.preventDefault();

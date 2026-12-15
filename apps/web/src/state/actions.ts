@@ -1,6 +1,7 @@
 // Operations that talk to the engine and keep the stores in sync.
 
 import type { BitDepth, Command, DocInfo, ExecuteResult, ExportOptions, ImageFormat, Rgba } from "@rasterveil/wasm-bridge";
+import { ensureAssets } from "../storage/assets";
 import { engine, memoryBudget } from "../engine/client";
 import { baseName } from "../lib/format";
 import { deleteProject, getProject, getProjectBytes, newProjectId, putProject } from "../storage/projects";
@@ -171,6 +172,9 @@ export interface RunOptions {
 export async function execOn(doc: number, command: Command, opts: RunOptions = {}): Promise<ExecuteResult> {
   const docs = useDocs.getState();
   if (!docs.docs[doc]) throw new Error("The document is closed.");
+  // Brush tips and patterns are registered with the engine on first use.
+  const assets = ensureAssets(command);
+  if (assets) await assets;
   const record = recordCommand(doc, command);
   if (opts.busy) docs.patch(doc, { busy: opts.busy });
   try {
