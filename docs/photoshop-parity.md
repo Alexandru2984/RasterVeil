@@ -13,6 +13,7 @@ Last reviewed: 2026-12-15. The status columns describe the code on `main`.
 | Camera Raw | Camera Raw Filter (white balance, exposure, tone, texture, clarity, dehaze, vibrance, color mixer, color grading, noise reduction, sharpening, vignette), also as a smart filter; DNG import developed with the file's camera profile |
 | Adjustments | Brightness/Contrast, Exposure, Gamma, Levels, Curves, Hue/Saturation, Vibrance, Color Balance, White Balance, Channel Mixer, Black & White, Invert, Threshold, Posterize, Gradient Map, Photo Filter, Selective Color, 3D LUT, Shadows/Highlights |
 | Filters | Gaussian, box, motion, spin, zoom, surface and bilateral blur; median; sharpen, unsharp mask, high pass; noise; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither; morphology; frequency filters; twirl, pinch, wave, polar coordinates, displace, lens correction; liquify |
+| Automation | Actions panel (record, play, stop steps, dialog toggles, tool recording, sets saved to files), Batch on files, folders or open documents |
 | Selection | Quick Selection, Select and Mask (edge refinement, smooth, feather, contrast, shift edge, color decontamination, output to selection, layer mask or new layer), Color Range, feather, expand, contract, border, smooth, transparency and mask as selection, alpha channels, Save/Load Selection, Quick Mask, luminosity selection |
 | Engine | Multithreaded WebAssembly, WebGPU compositing and filters, deterministic results across thread counts |
 
@@ -26,7 +27,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 2 | Channels panel, alpha channels, Save/Load Selection, Quick Mask | P1 | Document-level channel store, saved in `.rvl` and PSD | Done (alpha channels; color channels load as selections only) |
 | 3 | Select and Mask (refine edge, decontaminate colors), Quick Selection tool | P1 | Guided-filter matting; graph cut on brushed seeds | Done (no Refine Edge Brush, Smart Radius or brushes inside the dialog) |
 | 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Done (DNG only: proprietary raw files need conversion to DNG; adjustments apply to the rendered 16-bit image) |
-| 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Planned |
+| 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Done (no `.atn` import; recorded coordinates are in pixels) |
 | 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Planned |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Planned |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Planned |
@@ -60,3 +61,19 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
   - Proprietary raw formats need conversion to DNG.
   - Without a ProfileToneCurve in the file, the default rendering is scene-referred rather than Adobe's unpublished default curve.
   - Adjustments apply to the rendered image, so clipped highlights cannot be recovered.
+
+### Actions and Batch
+
+- Window ▸ Actions (Alt+F9). Record, Play, Stop, new sets and actions, steps that can be turned off, Insert Stop, dialog toggles for filter and adjustment steps, and Allow Tool Recording for brush strokes, Quick Selection and Liquify.
+- Recording works in any document; playback resolves layers and channels in the target document. They resolve to the active or selected layers, to layers made by earlier steps, or by name.
+- File ▸ Automate ▸ Batch…:
+  - source: files, a folder or the open documents;
+  - destination: a ZIP download, a folder (Chromium-based browsers) or none;
+  - output: JPEG, PNG, WebP, TIFF or PSD;
+  - errors: stop at the first one, or log them and go on.
+- Sets are saved and loaded as JSON files. Three default actions ship with the editor.
+- Design and limits: [architecture/actions.md](architecture/actions.md).
+  - Photoshop `.atn` files cannot be imported.
+  - Coordinates are recorded in pixels.
+  - Opening, saving and exporting are not steps; Batch writes the output.
+  - Actions live in the browser's storage, not in cloud projects.

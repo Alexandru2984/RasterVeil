@@ -7,6 +7,7 @@ import { useActiveDoc, useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi, type PanelId } from "../state/ui";
 import { toolLabel } from "../tools";
+import { ActionsPanel } from "../panels/ActionsPanel";
 import { ChannelsPanel } from "../panels/ChannelsPanel";
 import { LayersPanel } from "../panels/LayersPanel";
 import { ColorPanel, HistogramPanel, HistoryPanel, InfoPanel, NavigatorPanel } from "../panels/Panels";
@@ -121,6 +122,7 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "properties", render: () => <PropertiesPanel /> },
   { id: "info", render: () => <InfoPanel /> },
   { id: "history", render: () => <HistoryPanel /> },
+  { id: "actions", render: () => <ActionsPanel /> },
   // Next to Layers, as Photoshop groups them.
   { id: "channels", render: () => <ChannelsPanel /> },
 ];

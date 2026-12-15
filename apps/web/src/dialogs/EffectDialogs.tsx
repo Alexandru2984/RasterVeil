@@ -91,11 +91,11 @@ function centerParams(def: FilterDef): Param[] {
     : [];
 }
 
-export function FilterDialog({ filter }: { filter: string }) {
+export function FilterDialog({ filter, initial }: { filter: string; initial?: Filter }) {
   const d = activeDoc();
   const def = filter === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(filter);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
-  const [value, setValue] = useState<Filter | null>(() => (def && d ? def.make(d.info.width, d.info.height) : null));
+  const [value, setValue] = useState<Filter | null>(() => (def && d ? (initial?.type === def.type ? structuredClone(initial) : def.make(d.info.width, d.info.height)) : null));
   const [preview, setPreview] = useState(true);
   const plane = !!d && isPlaneTarget(d.target);
   const smart = layer?.kind === "smart-object" && !plane;
@@ -119,11 +119,11 @@ export function FilterDialog({ filter }: { filter: string }) {
 
 // ------------------------------------------------------------------ adjustments
 
-export function AdjustmentDialog({ adjustment, asLayer }: { adjustment: string; asLayer: boolean }) {
+export function AdjustmentDialog({ adjustment, asLayer, initial }: { adjustment: string; asLayer: boolean; initial?: Adjustment }) {
   const d = activeDoc();
   const def = adjustmentDef(adjustment);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
-  const [value, setValue] = useState<Adjustment | null>(() => def?.make() ?? null);
+  const [value, setValue] = useState<Adjustment | null>(() => (initial && initial.type === def?.type ? structuredClone(initial) : (def?.make() ?? null)));
   const [preview, setPreview] = useState(true);
   const plane = !!d && isPlaneTarget(d.target);
   const command: Command | null = value && d ? (asLayer ? { cmd: "add-adjustment-layer", adjustment: value, above: d.info.activeLayer } : layer || plane ? { cmd: "apply-adjustment", id: layer?.id ?? 0, target: d.target, adjustment: value } : null) : null;

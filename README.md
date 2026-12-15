@@ -73,6 +73,16 @@ Every filter has a live preview.
 - Quick Mask (Q): brushes, fills, gradients, filters and adjustments edit the selection itself, shown as a red overlay; alpha channels are edited the same way.
 - Content-aware fill (patch-based texture synthesis, optionally to a new layer), repair fill (diffusion inpainting from the selection border) and stroke.
 
+### Automation
+- Actions panel (Alt+F9):
+  - record commands into actions and play them on any document;
+  - turn steps off, insert stops with a message, and show a step's dialog during playback;
+  - optionally record brush strokes;
+  - save and load action sets as files.
+- Batch (File ▸ Automate): play an action on chosen files, a folder or the open documents, and save the results as JPEG, PNG, WebP, TIFF or PSD. The results go into a ZIP download, a folder (Chromium-based browsers) or stay open.
+
+See [docs/architecture/actions.md](docs/architecture/actions.md).
+
 ### Color
 - Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB, with undoable convert and assign (Image ▸ Color Space).
 - Embedded ICC profiles are applied when images are opened or placed: the pixels are converted into the smallest working space that holds the profile's colors, or kept unmanaged if preferred. Exports embed the document's profile, and can convert to sRGB. Non-sRGB documents are converted to sRGB for display. See [docs/architecture/color-management.md](docs/architecture/color-management.md).

@@ -171,6 +171,7 @@ export const ACTIONS = {
   "file.save-cloud": { label: "Save to Cloud", enabled: idle, run: () => void saveToCloud(doc().id) },
   "file.save-cloud-new": { label: "Save to Cloud as New", enabled: idle, run: () => void saveToCloud(doc().id, { asNew: true }) },
   "file.export": { label: "Export As…", shortcut: "Mod+Alt+Shift+W", enabled: idle, run: open({ kind: "export" }) },
+  "file.batch": { label: "Batch…", run: open({ kind: "batch" }) },
   "file.duplicate": { label: "Duplicate Document", enabled: idle, run: duplicateDocument },
   "file.close": { label: "Close", shortcut: "Alt+W", enabled: hasDoc, run: () => closeDocument(doc().id) },
 
@@ -340,6 +341,7 @@ export const ACTIONS = {
 
   // ---- window / help
   "window.layers": { label: "Layers", shortcut: "F7", checked: () => useUi.getState().panels.layers, run: () => useUi.getState().togglePanel("layers") },
+  "window.actions": { label: "Actions", shortcut: "Alt+F9", checked: () => useUi.getState().panels.actions, run: () => useUi.getState().togglePanel("actions") },
   "window.history": { label: "History", checked: () => useUi.getState().panels.history, run: () => useUi.getState().togglePanel("history") },
   "window.properties": { label: "Properties", checked: () => useUi.getState().panels.properties, run: () => useUi.getState().togglePanel("properties") },
   "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
@@ -489,7 +491,9 @@ export const TOOL_KEYS: Record<string, string[]> = {
 export function installShortcuts(): () => void {
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    // Fields that take typing keep their keys; checkboxes and radios do not.
+    const toggle = t instanceof HTMLInputElement && (t.type === "checkbox" || t.type === "radio");
+    if (t && !toggle && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
     if (document.querySelector("[role=dialog]") && !e.ctrlKey && !e.metaKey) return;
     const combo = canonical(normalize(e));
     const id = shortcutTable().get(combo);

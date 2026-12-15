@@ -4,6 +4,7 @@ import type { BitDepth, Command, DocInfo, ExecuteResult, ExportOptions, ImageFor
 import { engine, memoryBudget } from "../engine/client";
 import { baseName } from "../lib/format";
 import { deleteProject, getProject, getProjectBytes, newProjectId, putProject } from "../storage/projects";
+import { recordCommand } from "../automation/recorder";
 import { useDocs, type DocEntry } from "./docs";
 import { notifyError, notifyWarnings, useUi } from "./ui";
 import { threadsOverride, usePrefs } from "./prefs";
@@ -102,21 +103,30 @@ async function readForEngine(file: File): Promise<{ bytes: ArrayBuffer; warnings
   throw new Error(`${file.name} is not a supported image format.`);
 }
 
+/**
+ * Opens one file as a new document (without the dialogs `openFiles` may
+ * show). Errors are thrown; warnings are shown.
+ */
+export async function openFile(file: File): Promise<{ doc: number; info: DocInfo }> {
+  const { bytes, warnings, project } = await readForEngine(file);
+  if (project) {
+    const r = await engine().call("open-project", { bytes }, [bytes]);
+    addDoc(r.doc, r.info);
+    notifyWarnings(r.warnings);
+    return r;
+  }
+  const r = await engine().call("open-image", { bytes, name: file.name, profiles: usePrefs.getState().colorProfiles }, [bytes]);
+  addDoc(r.doc, r.info);
+  notifyWarnings([...warnings, ...r.warnings]);
+  return r;
+}
+
 export async function openFiles(files: Iterable<File>): Promise<void> {
   let raw: number | null = null;
   for (const file of files) {
     try {
-      const { bytes, warnings, project } = await readForEngine(file);
-      if (project) {
-        const r = await engine().call("open-project", { bytes }, [bytes]);
-        addDoc(r.doc, r.info);
-        notifyWarnings(r.warnings);
-      } else {
-        const r = await engine().call("open-image", { bytes, name: file.name, profiles: usePrefs.getState().colorProfiles }, [bytes]);
-        addDoc(r.doc, r.info);
-        notifyWarnings([...warnings, ...r.warnings]);
-        raw = r.info.sourceFormat === "dng" ? r.doc : null;
-      }
+      const r = await openFile(file);
+      raw = r.info.sourceFormat === "dng" ? r.doc : null;
     } catch (e) {
       notifyError(e, `Could not open ${file.name}`);
     }
@@ -154,23 +164,39 @@ export interface RunOptions {
   busy?: string;
 }
 
-/** Executes a command on a document and syncs its info. Returns null on error. */
-export async function runOn(doc: number, command: Command, opts: RunOptions = {}): Promise<ExecuteResult | null> {
+/**
+ * Executes a command on a document and syncs its info; errors are thrown.
+ * Commands are offered to the Actions recorder.
+ */
+export async function execOn(doc: number, command: Command, opts: RunOptions = {}): Promise<ExecuteResult> {
   const docs = useDocs.getState();
-  if (!docs.docs[doc]) return null;
+  if (!docs.docs[doc]) throw new Error("The document is closed.");
+  const record = recordCommand(doc, command);
   if (opts.busy) docs.patch(doc, { busy: opts.busy });
   try {
-    const r = await engine().call("execute", { doc, command, info: !opts.quiet });
+    const r = await engine().call("execute", { doc, command, info: !opts.quiet || record !== null });
     if (r.info) useDocs.getState().setInfo(doc, r.info);
     notifyWarnings(r.warnings);
+    record?.(r.info);
     return r;
   } catch (e) {
-    if (!opts.silent) notifyError(e);
+    record?.(null);
     // Keep the UI consistent with the engine after a failure.
     void refreshInfo(doc);
-    return null;
+    throw e;
   } finally {
     if (opts.busy) useDocs.getState().patch(doc, { busy: null });
+  }
+}
+
+/** Executes a command on a document and syncs its info. Returns null on error. */
+export async function runOn(doc: number, command: Command, opts: RunOptions = {}): Promise<ExecuteResult | null> {
+  if (!useDocs.getState().docs[doc]) return null;
+  try {
+    return await execOn(doc, command, opts);
+  } catch (e) {
+    if (!opts.silent) notifyError(e);
+    return null;
   }
 }
 
@@ -192,6 +218,25 @@ export async function refreshInfo(doc: number): Promise<void> {
 
 // ---------------------------------------------------------------- previews
 
+/** Documents with an open preview session, and who waits for its end. */
+const openPreviews = new Map<number, ((r: "commit" | "cancel") => void)[]>();
+
+function settlePreview(doc: number, r: "commit" | "cancel"): void {
+  const waiters = openPreviews.get(doc) ?? [];
+  openPreviews.delete(doc);
+  for (const f of waiters) f(r);
+}
+
+/**
+ * How the preview session open on `doc` ends: committed or cancelled
+ * ("none" when there is none). Dialogs close before their commit finishes.
+ */
+export function previewSettled(doc: number): Promise<"commit" | "cancel" | "none"> {
+  const waiters = openPreviews.get(doc);
+  if (!waiters) return Promise.resolve("none");
+  return new Promise((done) => waiters.push(done));
+}
+
 /** Live preview session: each `update` replaces the previous result. */
 export class Preview {
   private open = false;
@@ -212,6 +257,7 @@ export class Preview {
   async begin(): Promise<boolean> {
     const r = await runOn(this.doc, { cmd: "preview-begin", label: this.label }, { quiet: true });
     this.open = r !== null;
+    if (this.open) openPreviews.set(this.doc, []);
     return this.open;
   }
 
@@ -248,7 +294,8 @@ export class Preview {
     while (this.inflight) await new Promise((r) => setTimeout(r, 10));
     if (this.pending) await this.pump();
     this.open = false;
-    await runOn(this.doc, { cmd: "preview-commit" });
+    const r = await runOn(this.doc, { cmd: "preview-commit" });
+    settlePreview(this.doc, r ? "commit" : "cancel");
   }
 
   async cancel(): Promise<void> {
@@ -257,6 +304,7 @@ export class Preview {
     while (this.inflight) await new Promise((r) => setTimeout(r, 10));
     this.open = false;
     await runOn(this.doc, { cmd: "preview-cancel" });
+    settlePreview(this.doc, "cancel");
   }
 
   get isOpen(): boolean {

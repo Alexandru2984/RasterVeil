@@ -2,24 +2,29 @@ import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { notifyError } from "../state/ui";
 
-const ACCEPT = "image/*,.rvl,.psd,.psb,.ora,.tif,.tiff,.dng,.exr,.avif,.heic,.heif,.jxl,.svg";
+export const IMAGE_ACCEPT = "image/*,.rvl,.psd,.psb,.ora,.tif,.tiff,.dng,.exr,.avif,.heic,.heif,.jxl,.svg";
 
 /**
  * Shows the browser's file picker and passes the chosen files to `onFiles`.
  * Only a change event delivers files: Firefox may report a cancel before
  * the change of a successful pick (observed under Playwright), so a
- * cancel does not end the pick.
+ * cancel does not end the pick. `directory` picks a folder (all its files).
  */
-function pick(multiple: boolean, onFiles: (files: File[]) => void): void {
+export function pickFiles(opts: { accept?: string; multiple?: boolean; directory?: boolean }, onFiles: (files: File[]) => void): void {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ACCEPT;
-  input.multiple = multiple;
+  input.accept = opts.accept ?? IMAGE_ACCEPT;
+  input.multiple = opts.multiple ?? false;
+  if (opts.directory) input.webkitdirectory = true;
   input.onchange = () => {
     const files = [...(input.files ?? [])];
     if (files.length) onFiles(files);
   };
   input.click();
+}
+
+function pick(multiple: boolean, onFiles: (files: File[]) => void): void {
+  pickFiles({ multiple }, onFiles);
 }
 
 export function openFilePicker(): void {

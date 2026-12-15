@@ -58,7 +58,7 @@ const filterItems: Entry[] = [
 ];
 
 const MENUS: { label: string; items: Entry[] }[] = [
-  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "-", "file.duplicate", "file.close"] },
+  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "-", { label: "Automate", items: ["file.batch"] }, "-", "file.duplicate", "file.close"] },
   {
     label: "Edit",
     items: [
@@ -151,7 +151,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
     label: "View",
     items: ["view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
   },
-  { label: "Window", items: ["window.layers", "window.channels", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
+  { label: "Window", items: ["window.actions", "window.layers", "window.channels", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },
 ];
 

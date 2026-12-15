@@ -6,6 +6,7 @@ import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 import { CameraRawDialog } from "./CameraRawDialog";
+import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -26,9 +27,9 @@ export function DialogHost() {
     case "export":
       return <ExportDialog key={key} />;
     case "filter":
-      return <FilterDialog key={key} filter={d.filter} />;
+      return <FilterDialog key={key} filter={d.filter} initial={d.initial} />;
     case "adjustment":
-      return <AdjustmentDialog key={key} adjustment={d.adjustment} asLayer={d.asLayer} />;
+      return <AdjustmentDialog key={key} adjustment={d.adjustment} asLayer={d.asLayer} initial={d.initial} />;
     case "layer-style":
       return <LayerStyleDialog key={key} layer={d.layer} />;
     case "modify-selection":
@@ -69,5 +70,19 @@ export function DialogHost() {
       return <LoadSelectionDialog key={key} channel={d.channel} />;
     case "channel-options":
       return <ChannelOptionsDialog key={key} channel={d.channel} />;
+    case "new-action":
+      return <NewActionDialog key={key} set={d.set} />;
+    case "new-action-set":
+      return <NewActionSetDialog key={key} />;
+    case "action-options":
+      return <ActionOptionsDialog key={key} set={d.set} action={d.action} />;
+    case "delete-action":
+      return <DeleteActionDialog key={key} set={d.set} action={d.action} />;
+    case "insert-stop":
+      return <InsertStopDialog key={key} set={d.set} action={d.action} after={d.after} />;
+    case "action-stop":
+      return <ActionStopDialog key={key} message={d.message} allowContinue={d.allowContinue} />;
+    case "batch":
+      return <BatchDialog key={key} />;
   }
 }

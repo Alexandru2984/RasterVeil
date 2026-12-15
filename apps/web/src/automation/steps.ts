@@ -1,0 +1,306 @@
+// Actions: recorded engine commands that replay against any document.
+//
+// Commands name layers and alpha channels by id, which only mean something
+// in the document they were recorded in. Recording replaces each id with a
+// reference that replay resolves against the target document, as Photoshop
+// does: the active layer (or the selected layers), a layer or channel made by
+// an earlier step of the same action, or else a layer or channel by name.
+
+import type { Command, DocInfo } from "@rasterveil/wasm-bridge";
+
+export type LayerRef = { $layer: "active" } | { $layer: "selected" } | { $layer: "created"; step: string; index: number } | { $layer: "name"; name: string };
+export type ChannelRef = { $channel: "created"; step: string; index: number } | { $channel: "name"; name: string };
+
+/** A command whose layer and channel ids are replaced by references. */
+export type RecordedCommand = Record<string, unknown> & { cmd: string };
+
+export interface CommandStep {
+  kind: "command";
+  id: string;
+  label: string;
+  enabled: boolean;
+  /** Show the step's dialog during playback (filters and adjustments). */
+  dialog: boolean;
+  /** One command, or a tool session (begin, points, end). */
+  commands: RecordedCommand[];
+}
+
+export interface StopStep {
+  kind: "stop";
+  id: string;
+  label: string;
+  enabled: boolean;
+  message: string;
+  /** Offer Continue next to Stop. */
+  allowContinue: boolean;
+}
+
+export type Step = CommandStep | StopStep;
+
+export interface Action {
+  id: string;
+  name: string;
+  steps: Step[];
+}
+
+export interface ActionSet {
+  id: string;
+  name: string;
+  actions: Action[];
+}
+
+/** Layers and channels each step created, by step id (replay and recording). */
+export type Created = Map<string, { layers: number[]; channels: number[] }>;
+
+/** Where recording found each id: the step that created it. */
+export interface RecordContext {
+  layers: Map<number, { step: string; index: number }>;
+  channels: Map<number, { step: string; index: number }>;
+}
+
+export function newId(): string {
+  return crypto.randomUUID();
+}
+
+// Top-level command fields that hold layer ids. Every command uses these
+// names for layers only.
+const LAYER_KEYS = ["id", "layer", "above", "parent", "map"] as const;
+const LAYER_LIST_KEYS = ["ids"] as const;
+
+/** Commands that never become steps. */
+const NOT_RECORDED = new Set(["undo", "redo", "jump-history", "clear-history", "mark-saved"]);
+/** Commands recorded even though they add no history state. */
+const LAYER_SELECTION = new Set(["set-active-layer", "set-selected-layers"]);
+
+/** Begin and end commands of tool sessions, which record as one step. */
+export const SESSIONS: Record<string, { inner: string[]; end: string; cancel: string; label: string }> = {
+  "stroke-begin": { inner: ["stroke-add"], end: "stroke-end", cancel: "stroke-cancel", label: "Brush Stroke" },
+  "quick-select-begin": { inner: ["quick-select-add"], end: "quick-select-end", cancel: "quick-select-cancel", label: "Quick Selection" },
+  "liquify-begin": { inner: ["liquify-dab", "liquify-end-stroke", "liquify-reset"], end: "liquify-commit", cancel: "liquify-cancel", label: "Liquify" },
+};
+
+/** Commands inside a tool session (points, dabs), which run quietly. */
+export const SESSION_INNER = new Set(Object.values(SESSIONS).flatMap((s) => s.inner));
+
+export function isRecordable(cmd: Command): boolean {
+  if (NOT_RECORDED.has(cmd.cmd) || cmd.cmd.startsWith("preview-")) return false;
+  // Expanding a group in the Layers panel is view state.
+  if (cmd.cmd === "set-layer-props" && Object.keys(cmd.props).every((k) => k === "expanded")) return false;
+  return true;
+}
+
+/** Whether `after` has a history state that `before` did not. */
+export function historyChanged(before: DocInfo, after: DocInfo): boolean {
+  const a = before.history;
+  const b = after.history;
+  return a.cursor !== b.cursor || a.labels.length !== b.labels.length || a.labels.join("\u0000") !== b.labels.join("\u0000");
+}
+
+/** The selected layers as commands use them: the selection when it includes the active layer, otherwise the active layer. */
+export function targetLayers(info: DocInfo): number[] {
+  const a = info.activeLayer;
+  if (a === null) return [];
+  return info.selectedLayers.includes(a) ? [...info.selectedLayers] : [a];
+}
+
+function layerName(info: DocInfo, id: number): string {
+  return info.layers.find((l) => l.id === id)?.name ?? `#${id}`;
+}
+
+/** Label of a recorded step: the new history state, or a description. */
+export function stepLabel(cmd: Command, before: DocInfo, after: DocInfo | null): string {
+  if (cmd.cmd === "set-active-layer") return cmd.id === null ? "Select No Layers" : `Select Layer “${layerName(before, cmd.id)}”`;
+  if (cmd.cmd === "set-selected-layers") return cmd.ids.length === 1 ? `Select Layer “${layerName(before, cmd.ids[0] ?? -1)}”` : `Select ${cmd.ids.length} Layers`;
+  const h = after?.history;
+  return (h && h.cursor > 0 ? h.labels[h.cursor - 1] : undefined) ?? cmd.cmd.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Whether a command run outside a session should become a step. */
+export function shouldRecord(cmd: Command, before: DocInfo, after: DocInfo | null): boolean {
+  if (!isRecordable(cmd)) return false;
+  if (LAYER_SELECTION.has(cmd.cmd)) return true;
+  return after !== null && historyChanged(before, after);
+}
+
+function layerRef(id: unknown, before: DocInfo, ctx: RecordContext): unknown {
+  if (typeof id !== "number" || !before.layers.some((l) => l.id === id)) return id;
+  if (id === before.activeLayer) return { $layer: "active" } satisfies LayerRef;
+  const c = ctx.layers.get(id);
+  if (c) return { $layer: "created", step: c.step, index: c.index } satisfies LayerRef;
+  return { $layer: "name", name: layerName(before, id) } satisfies LayerRef;
+}
+
+function channelRef(id: unknown, before: DocInfo, ctx: RecordContext): unknown {
+  if (typeof id !== "number") return id;
+  const ch = before.channels.find((c) => c.id === id);
+  if (!ch) return id;
+  const c = ctx.channels.get(id);
+  if (c) return { $channel: "created", step: c.step, index: c.index } satisfies ChannelRef;
+  return { $channel: "name", name: ch.name } satisfies ChannelRef;
+}
+
+/** Replaces the layer and channel ids of `cmd` with references valid in any document. */
+export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): RecordedCommand {
+  const out: RecordedCommand = { ...(structuredClone(cmd) as RecordedCommand) };
+  for (const k of LAYER_KEYS) if (k in out) out[k] = layerRef(out[k], before, ctx);
+  for (const k of LAYER_LIST_KEYS) {
+    const ids = out[k];
+    if (!Array.isArray(ids)) continue;
+    const sel = targetLayers(before);
+    const same = ids.length > 0 && ids.length === sel.length && ids.every((i) => sel.includes(i as number));
+    out[k] = same ? [{ $layer: "selected" }] : ids.map((i) => layerRef(i, before, ctx));
+  }
+  if ("channel" in out) out.channel = channelRef(out.channel, before, ctx);
+  const t = out.target;
+  if (t && typeof t === "object" && "channel" in t) out.target = { channel: channelRef((t as { channel: unknown }).channel, before, ctx) };
+  return out;
+}
+
+/** A step's dependence on earlier steps, for error messages. */
+export class ReplayError extends Error {}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function resolveLayer(v: unknown, info: DocInfo, created: Created): unknown {
+  if (!isObj(v) || !("$layer" in v)) return v;
+  const r = v as LayerRef;
+  switch (r.$layer) {
+    case "active":
+    case "selected":
+      if (info.activeLayer === null) throw new ReplayError("There is no active layer.");
+      return info.activeLayer;
+    case "created": {
+      const id = created.get(r.step)?.layers[r.index];
+      if (id === undefined || !info.layers.some((l) => l.id === id)) throw new ReplayError("The layer made by an earlier step of this action is missing (was that step turned off?).");
+      return id;
+    }
+    case "name": {
+      const l = info.layers.find((x) => x.name === r.name);
+      if (!l) throw new ReplayError(`There is no layer named “${r.name}”.`);
+      return l.id;
+    }
+    default:
+      throw new ReplayError("Unknown layer reference.");
+  }
+}
+
+function resolveChannel(v: unknown, info: DocInfo, created: Created): unknown {
+  if (!isObj(v) || !("$channel" in v)) return v;
+  const r = v as ChannelRef;
+  if (r.$channel === "created") {
+    const id = created.get(r.step)?.channels[r.index];
+    if (id === undefined || !info.channels.some((c) => c.id === id)) throw new ReplayError("The channel made by an earlier step of this action is missing.");
+    return id;
+  }
+  if (r.$channel === "name") {
+    const c = info.channels.find((x) => x.name === r.name);
+    if (!c) throw new ReplayError(`There is no channel named “${r.name}”.`);
+    return c.id;
+  }
+  throw new ReplayError("Unknown channel reference.");
+}
+
+/** Turns a recorded command back into a command for the document `info`. */
+export function resolve(rec: RecordedCommand, info: DocInfo, created: Created): Command {
+  const out: Record<string, unknown> = { ...structuredClone(rec) };
+  for (const k of LAYER_KEYS) if (k in out) out[k] = resolveLayer(out[k], info, created);
+  for (const k of LAYER_LIST_KEYS) {
+    const ids = out[k];
+    if (!Array.isArray(ids)) continue;
+    out[k] = ids.flatMap((i) => (isObj(i) && i.$layer === "selected" ? targetLayers(info) : [resolveLayer(i, info, created)]));
+  }
+  if ("channel" in out) out.channel = resolveChannel(out.channel, info, created);
+  const t = out.target;
+  if (isObj(t) && "channel" in t) out.target = { channel: resolveChannel(t.channel, info, created) };
+  return out as unknown as Command;
+}
+
+/** Layers and channels present in `after` but not in `before`, in panel order. */
+export function createdBy(before: DocInfo, after: DocInfo): { layers: number[]; channels: number[] } {
+  const layers = new Set(before.layers.map((l) => l.id));
+  const channels = new Set(before.channels.map((c) => c.id));
+  return { layers: after.layers.filter((l) => !layers.has(l.id)).map((l) => l.id), channels: after.channels.filter((c) => !channels.has(c.id)).map((c) => c.id) };
+}
+
+// ------------------------------------------------------------------ files
+
+export const ACTIONS_FORMAT = "rasterveil-actions";
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+export function serializeSet(set: ActionSet): string {
+  return JSON.stringify({ format: ACTIONS_FORMAT, version: 1, set }, null, 1);
+}
+
+function str(v: unknown, what: string, max = 500): string {
+  if (typeof v !== "string" || v.length > max) throw new Error(`Invalid ${what}.`);
+  return v;
+}
+
+function parseStep(v: unknown): Step {
+  if (!isObj(v)) throw new Error("Invalid step.");
+  const base = { id: newId(), label: str(v.label, "step label"), enabled: v.enabled !== false };
+  if (v.kind === "stop") return { ...base, kind: "stop", message: str(v.message ?? "", "stop message", 2000), allowContinue: v.allowContinue === true };
+  if (v.kind !== "command" || !Array.isArray(v.commands) || v.commands.length === 0) throw new Error("Invalid step.");
+  const commands = v.commands.map((c) => {
+    if (!isObj(c) || typeof c.cmd !== "string") throw new Error("Invalid command in a step.");
+    return c as RecordedCommand;
+  });
+  return { ...base, kind: "command", dialog: v.dialog === true, commands };
+}
+
+/**
+ * Reads an action set file. Commands are checked by the engine when they
+ * run; this checks the structure and gives every set, action and step a new
+ * id (references between steps are remapped).
+ */
+export function parseSetFile(text: string): ActionSet {
+  if (text.length > MAX_FILE_BYTES) throw new Error("The actions file is too large.");
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("This is not an actions file.");
+  }
+  if (!isObj(data) || data.format !== ACTIONS_FORMAT || data.version !== 1 || !isObj(data.set)) throw new Error("This is not a RasterVeil actions file (Photoshop .atn files cannot be read).");
+  const set = data.set;
+  if (!Array.isArray(set.actions)) throw new Error("Invalid action set.");
+  const actions = set.actions.map((a): Action => {
+    if (!isObj(a) || !Array.isArray(a.steps)) throw new Error("Invalid action.");
+    const ids = new Map<string, string>();
+    const steps = a.steps.map((s) => {
+      const step = parseStep(s);
+      if (isObj(s) && typeof s.id === "string") ids.set(s.id, step.id);
+      return step;
+    });
+    // Point "created by step" references at the new step ids.
+    for (const s of steps) {
+      if (s.kind !== "command") continue;
+      s.commands = s.commands.map((c) => remapSteps(c, ids) as RecordedCommand);
+    }
+    return { id: newId(), name: str(a.name, "action name"), steps };
+  });
+  return { id: newId(), name: str(set.name, "set name"), actions };
+}
+
+function remapSteps(v: unknown, ids: Map<string, string>): unknown {
+  if (Array.isArray(v)) return v.map((x) => remapSteps(x, ids));
+  if (!isObj(v)) return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) out[k] = remapSteps(x, ids);
+  if ((out.$layer === "created" || out.$channel === "created") && typeof out.step === "string") out.step = ids.get(out.step) ?? out.step;
+  return out;
+}
+
+/** A copy of an action with new step ids (references remapped). */
+export function copyAction(a: Action, name = a.name): Action {
+  const ids = new Map<string, string>();
+  const steps = a.steps.map((s) => {
+    const id = newId();
+    ids.set(s.id, id);
+    return { ...structuredClone(s), id };
+  });
+  for (const s of steps) if (s.kind === "command") s.commands = s.commands.map((c) => remapSteps(c, ids) as RecordedCommand);
+  return { id: newId(), name, steps };
+}

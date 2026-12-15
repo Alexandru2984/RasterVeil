@@ -369,7 +369,7 @@ export function RotateArbitraryDialog() {
   );
 }
 
-const FORMATS: { value: ImageFormat; label: string; ext: string; depths: BitDepth[]; quality: boolean; alpha: boolean; layered?: boolean }[] = [
+export const EXPORT_FORMATS: { value: ImageFormat; label: string; ext: string; depths: BitDepth[]; quality: boolean; alpha: boolean; layered?: boolean }[] = [
   { value: "png", label: "PNG", ext: "png", depths: ["u8", "u16"], quality: false, alpha: true },
   { value: "jpeg", label: "JPEG", ext: "jpg", depths: ["u8"], quality: true, alpha: false },
   { value: "webp", label: "WebP (lossless)", ext: "webp", depths: ["u8"], quality: false, alpha: true },
@@ -395,7 +395,7 @@ export function ExportDialog() {
   const [name, setName] = useState(baseName(d?.info.name ?? "image"));
   const [busy, setBusy] = useState(false);
   if (!d) return null;
-  const f = FORMATS.find((x) => x.value === format) ?? FORMATS[0];
+  const f = EXPORT_FORMATS.find((x) => x.value === format) ?? EXPORT_FORMATS[0];
   if (!f) return null;
   const layered = f.layered === true;
   const profile = d.info.iccProfile;
@@ -453,7 +453,7 @@ export function ExportDialog() {
           </span>
         </Field>
         <Field label="Format">
-          <Select ariaLabel="Format" value={format} onChange={setFormat} options={FORMATS.map((x) => [x.value, x.label] as const)} />
+          <Select ariaLabel="Format" value={format} onChange={setFormat} options={EXPORT_FORMATS.map((x) => [x.value, x.label] as const)} />
         </Field>
         {f.depths.length > 1 && (
           <Field label="Bit depth">

@@ -1,3 +1,4 @@
+import type { Adjustment, Filter } from "@rasterveil/wasm-bridge";
 import { create } from "zustand";
 
 export type ToastKind = "info" | "success" | "warning" | "error";
@@ -17,8 +18,8 @@ export type DialogState =
   | { kind: "rotate-arbitrary" }
   | { kind: "color-space" }
   | { kind: "export" }
-  | { kind: "filter"; filter: string }
-  | { kind: "adjustment"; adjustment: string; asLayer: boolean }
+  | { kind: "filter"; filter: string; initial?: Filter }
+  | { kind: "adjustment"; adjustment: string; asLayer: boolean; initial?: Adjustment }
   | { kind: "layer-style"; layer: number }
   | { kind: "modify-selection"; op: "feather" | "expand" | "contract" | "border" | "smooth" }
   | { kind: "color-range" }
@@ -38,9 +39,16 @@ export type DialogState =
   | { kind: "select-and-mask" }
   | { kind: "camera-raw" }
   | { kind: "load-selection"; channel?: number }
-  | { kind: "channel-options"; channel: number };
+  | { kind: "channel-options"; channel: number }
+  | { kind: "new-action"; set?: string }
+  | { kind: "new-action-set" }
+  | { kind: "action-options"; set: string; action: string | null }
+  | { kind: "insert-stop"; set: string; action: string; after: string | null }
+  | { kind: "action-stop"; message: string; allowContinue: boolean }
+  | { kind: "delete-action"; set: string; action: string | null }
+  | { kind: "batch" };
 
-export type PanelId = "layers" | "channels" | "history" | "properties" | "color" | "histogram" | "navigator" | "info";
+export type PanelId = "layers" | "channels" | "history" | "actions" | "properties" | "color" | "histogram" | "navigator" | "info";
 
 interface UiState {
   dialog: DialogState | null;
@@ -63,7 +71,7 @@ let toastSeq = 0;
 export const useUi = create<UiState>((set, get) => ({
   dialog: null,
   toasts: [],
-  panels: { layers: true, channels: false, history: true, properties: true, color: true, histogram: false, navigator: true, info: true },
+  panels: { layers: true, channels: false, history: true, actions: false, properties: true, color: true, histogram: false, navigator: true, info: true },
   showGuides: true,
   showSelection: true,
   showRulers: true,
