@@ -61,7 +61,7 @@ test("applies a filter through the live preview dialog", async ({ page }) => {
   await page.keyboard.press("b");
   await stroke(page, [-60, 0], [60, 0]);
   await page.getByRole("menuitem", { name: "Filter" }).click();
-  await page.getByRole("menuitem", { name: "Blur" }).click();
+  await page.getByRole("menuitem", { name: "Blur", exact: true }).click();
   await page.getByRole("menuitem", { name: "Gaussian Blur…" }).click();
   const dlg = page.getByRole("dialog", { name: "Gaussian Blur" });
   await expect(dlg.getByRole("button", { name: "OK" })).toBeEnabled();

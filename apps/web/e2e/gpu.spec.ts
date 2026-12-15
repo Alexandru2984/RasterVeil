@@ -230,7 +230,7 @@ test("recovers from a lost GPU device and falls back to the CPU", async ({ page 
 
 async function applyGaussianBlur(page: Page) {
   await page.getByRole("menuitem", { name: "Filter" }).click();
-  await page.getByRole("menuitem", { name: "Blur" }).click();
+  await page.getByRole("menuitem", { name: "Blur", exact: true }).click();
   await page.getByRole("menuitem", { name: "Gaussian Blur…" }).click();
   const dlg = page.getByRole("dialog", { name: "Gaussian Blur" });
   await expect(dlg.getByRole("button", { name: "OK" })).toBeEnabled();

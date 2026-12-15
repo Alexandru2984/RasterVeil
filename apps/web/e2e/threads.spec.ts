@@ -57,7 +57,7 @@ async function openTestImage(page: Page) {
 
 async function applyFilter(page: Page, submenu: string, item: string, title: string) {
   await page.getByRole("menuitem", { name: "Filter" }).click();
-  await page.getByRole("menuitem", { name: submenu }).click();
+  await page.getByRole("menuitem", { name: submenu, exact: true }).click();
   await page.getByRole("menuitem", { name: item }).click();
   const dlg = page.getByRole("dialog", { name: title });
   await expect(dlg.getByRole("button", { name: "OK" })).toBeEnabled();
