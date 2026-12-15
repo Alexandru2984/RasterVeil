@@ -118,6 +118,41 @@ describe("recorded commands", () => {
     expect(resolve(blur, other, new Map())).toMatchObject({ filter: { depth_channel: 11 } });
   });
 
+  it("refer to Apply Image and Calculations sources by name, in this or another document", () => {
+    const before = doc(
+      [
+        [1, "Background"],
+        [2, "Texture"],
+      ],
+      1,
+      { channels: [{ id: 3, name: "Alpha 1", color: [255, 0, 0], opacity: 0.5 }] },
+    );
+    const source = doc([[5, "Paper"]], 5, { name: "paper.png", channels: [{ id: 9, name: "Grain", color: [255, 0, 0], opacity: 0.5 }] });
+    const c: RecordContext = { ...ctx(), docs: (id) => (id === 40 ? { name: "paper.png", info: source } : null) };
+    const cmd: Command = {
+      cmd: "apply-image",
+      id: 1,
+      source: { doc: 40, layer: 5, channel: { alpha: 9 } },
+      mask: { layer: 2, channel: { alpha: 3 } },
+      options: { blend: "multiply", opacity: 1 },
+    };
+    const rec = generalize(cmd, before, c);
+    expect(rec.source).toEqual({ doc: { $doc: "paper.png" }, layer: { $layer: "name", name: "Paper" }, channel: { alpha: { $channel: "name", name: "Grain" } } });
+    expect(rec.mask).toEqual({ layer: { $layer: "name", name: "Texture" }, channel: { alpha: { $channel: "name", name: "Alpha 1" } } });
+    const target = doc(
+      [
+        [7, "Background"],
+        [8, "Texture"],
+      ],
+      7,
+      { channels: [{ id: 4, name: "Alpha 1", color: [255, 0, 0], opacity: 0.5 }] },
+    );
+    const paper = doc([[6, "Paper"]], 6, { channels: [{ id: 2, name: "Grain", color: [255, 0, 0], opacity: 0.5 }] });
+    const find = (name: string) => (name === "paper.png" ? { id: 12, info: paper } : null);
+    expect(resolve(rec, target, new Map(), find)).toMatchObject({ id: 7, source: { doc: 12, layer: 6, channel: { alpha: 2 } }, mask: { layer: 8, channel: { alpha: 4 } } });
+    expect(() => resolve(rec, target, new Map(), () => null)).toThrow(/paper\.png/);
+  });
+
   it("drop document-specific History Brush states", () => {
     const before = doc([[1, "Background"]], 1);
     const stroke: Command = {

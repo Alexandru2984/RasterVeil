@@ -101,12 +101,21 @@ fn trim_to_canvas(doc: &mut Document) -> EngineResult<()> {
 /// Crop to `rect` (document coordinates). With `delete_cropped = false`
 /// pixels outside the new canvas are kept and can be revealed later.
 pub fn crop(doc: &mut Document, rect: IRect, delete_cropped: bool) -> EngineResult<()> {
+    crop_labeled(doc, rect, delete_cropped, "Crop")
+}
+
+fn crop_labeled(
+    doc: &mut Document,
+    rect: IRect,
+    delete_cropped: bool,
+    label: &str,
+) -> EngineResult<()> {
     if rect.is_empty() {
         return Err(EngineError::InvalidParameter("crop area is empty".into()));
     }
     validate_dimensions(rect.w as u32, rect.h as u32)?;
     let h = Homography::from_affine(&Affine::translate(-rect.x as f64, -rect.y as f64));
-    doc.transact("Crop", |d| {
+    doc.transact(label, |d| {
         transform_document(d, &h, Filter::Nearest)?;
         d.set_canvas_size(rect.w as u32, rect.h as u32)?;
         if delete_cropped {
@@ -114,6 +123,84 @@ pub fn crop(doc: &mut Document, rect: IRect, delete_cropped: bool) -> EngineResu
         }
         Ok(())
     })
+}
+
+/// What Image ▸ Trim removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrimBasis {
+    /// Transparent pixels.
+    Transparent,
+    /// Pixels the color of the top left pixel.
+    TopLeft,
+    /// Pixels the color of the bottom right pixel.
+    BottomRight,
+}
+
+/// Which edges Trim moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrimSides {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+/// Image ▸ Trim: crops away the border of the merged image that is
+/// transparent, or the color of a corner pixel. Returns the new canvas
+/// rectangle in the old coordinates.
+pub fn trim(doc: &mut Document, basis: TrimBasis, sides: TrimSides) -> EngineResult<IRect> {
+    let canvas = doc.canvas_rect();
+    let opts = engine_render::CompositeOptions::default();
+    let corner = |x: i32, y: i32| -> EngineResult<[f32; 4]> {
+        let b = engine_render::composite_region(doc, IRect::new(x, y, 1, 1), &opts)?;
+        Ok([b.data[0], b.data[1], b.data[2], b.data[3]])
+    };
+    let reference = match basis {
+        TrimBasis::Transparent => None,
+        TrimBasis::TopLeft => Some(corner(0, 0)?),
+        TrimBasis::BottomRight => Some(corner(canvas.w - 1, canvas.h - 1)?),
+    };
+    // Kept: pixels that differ from the reference by half an 8-bit level.
+    let tol = 0.5 / 255.0;
+    let keep = |p: &[f32]| match &reference {
+        None => p[3] >= tol,
+        Some(r) => p.iter().zip(r).any(|(a, b)| (a - b).abs() >= tol),
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    let step = 1024;
+    let mut y = 0;
+    while y < canvas.h {
+        let mut x = 0;
+        while x < canvas.w {
+            let r = IRect::new(x, y, step.min(canvas.w - x), step.min(canvas.h - y));
+            let b = engine_render::composite_region(doc, r, &opts)?;
+            for (i, p) in b.data.chunks_exact(4).enumerate() {
+                if keep(p) {
+                    let (px, py) = (r.x + (i as i32 % r.w), r.y + (i as i32 / r.w));
+                    x0 = x0.min(px);
+                    y0 = y0.min(py);
+                    x1 = x1.max(px);
+                    y1 = y1.max(py);
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if x1 < x0 {
+        return Err(EngineError::Noop("the whole image would be trimmed away"));
+    }
+    let left = if sides.left { x0 } else { 0 };
+    let top = if sides.top { y0 } else { 0 };
+    let right = if sides.right { x1 + 1 } else { canvas.w };
+    let bottom = if sides.bottom { y1 + 1 } else { canvas.h };
+    let rect = IRect::new(left, top, right - left, bottom - top);
+    if rect == canvas {
+        return Err(EngineError::Noop("there is nothing to trim"));
+    }
+    crop_labeled(doc, rect, true, "Trim")?;
+    Ok(rect)
 }
 
 /// Crop to a rotated rectangle: rotates the document by `-angle` around
@@ -612,5 +699,82 @@ mod tests {
         assert!(d.width() < 40 && d.height() < 20);
         let ratio = d.width() as f64 / d.height() as f64;
         assert!((ratio - 2.0).abs() < 0.15, "{ratio}");
+    }
+
+    #[test]
+    fn trim_removes_transparent_and_corner_colored_borders() {
+        let mut d = Document::new("t", 20, 10, engine_core::pixel::BitDepth::U8).expect("ok");
+        let id = d
+            .transact("setup", |d| {
+                let id = d.new_raster_layer("L", None)?;
+                let mut b = ImageBuf::new(IRect::new(0, 0, 20, 10))?;
+                // White frame two pixels wide around a 3 × 2 red block at (6, 4).
+                for y in 1..9 {
+                    for x in 2..14 {
+                        b.set(x, y, [1.0, 1.0, 1.0, 1.0]);
+                    }
+                }
+                for y in 4..6 {
+                    for x in 6..9 {
+                        b.set(x, y, [1.0, 0.0, 0.0, 1.0]);
+                    }
+                }
+                d.layer_mut(id)?
+                    .raster_mut()
+                    .expect("raster")
+                    .pixels
+                    .write_from(&b, b.rect, (0, 0));
+                Ok(id)
+            })
+            .expect("ok");
+        let all = TrimSides {
+            top: true,
+            bottom: true,
+            left: true,
+            right: true,
+        };
+        let r = trim(&mut d, TrimBasis::Transparent, all).expect("ok");
+        assert_eq!(r, IRect::new(2, 1, 12, 8));
+        assert_eq!((d.width(), d.height()), (12, 8));
+        assert_eq!(d.history().labels().last().copied(), Some("Trim"));
+        // Now the top left pixel is white: trimming it leaves the red block.
+        let r = trim(&mut d, TrimBasis::TopLeft, all).expect("ok");
+        assert_eq!(r, IRect::new(4, 3, 3, 2));
+        assert_eq!((d.width(), d.height()), (3, 2));
+        let c = engine_render::composite_region(
+            &d,
+            IRect::new(0, 0, 1, 1),
+            &engine_render::CompositeOptions::default(),
+        )
+        .expect("ok");
+        assert_eq!(&c.data[..4], &[1.0, 0.0, 0.0, 1.0]);
+        assert!(d.layer(id).is_some());
+        assert!(trim(&mut d, TrimBasis::BottomRight, all).is_err());
+        // Only some edges move.
+        let mut d = Document::new("t", 10, 10, engine_core::pixel::BitDepth::U8).expect("ok");
+        d.transact("setup", |d| {
+            let id = d.new_raster_layer("L", None)?;
+            let mut b = ImageBuf::new(IRect::new(3, 3, 4, 4))?;
+            b.fill([0.0, 0.0, 0.0, 1.0]);
+            d.layer_mut(id)?
+                .raster_mut()
+                .expect("raster")
+                .pixels
+                .write_from(&b, b.rect, (0, 0));
+            Ok(())
+        })
+        .expect("ok");
+        let r = trim(
+            &mut d,
+            TrimBasis::Transparent,
+            TrimSides {
+                top: true,
+                bottom: false,
+                left: true,
+                right: false,
+            },
+        )
+        .expect("ok");
+        assert_eq!(r, IRect::new(3, 3, 7, 7));
     }
 }

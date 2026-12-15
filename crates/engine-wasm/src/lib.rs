@@ -134,6 +134,24 @@ impl Engine {
             .map_err(js_err)
     }
 
+    /// Image ▸ Calculations into a new document; `spec` is JSON
+    /// `{source1, source2, mask, options}`. Returns the new document id.
+    #[wasm_bindgen(js_name = calculationsDocument)]
+    pub fn calculations_document(&mut self, doc: u32, spec: &str) -> Result<u32, JsError> {
+        #[derive(serde::Deserialize)]
+        struct Spec {
+            source1: commands::ImageSource,
+            source2: commands::ImageSource,
+            #[serde(default)]
+            mask: Option<commands::ImageSource>,
+            options: engine_tools::calc::CalcOptions,
+        }
+        let s: Spec = parse(spec)?;
+        self.host
+            .calculations_document(doc, &s.source1, &s.source2, s.mask.as_ref(), s.options)
+            .map_err(js_err)
+    }
+
     /// `profiles`: "convert" or "keep" (embedded color profiles).
     #[wasm_bindgen(js_name = openImage)]
     pub fn open_image(
@@ -1060,5 +1078,96 @@ mod tests {
         assert_eq!((rect.w, rect.h, px.len()), (100, 60, 100 * 60 * 4));
         assert_eq!(&px[(20 * 100 + 20) * 4..][..4], &[0, 0, 255, 255]);
         assert!(h.selection_pixels(doc, 50).is_err());
+    }
+
+    #[test]
+    fn apply_image_and_calculations_read_other_documents() {
+        let mut h = EngineHost::new();
+        let red = engine_core::pixel::Rgba::new(1.0, 0.0, 0.0, 1.0);
+        let a = h.create_document("a", 20, 10, None, Some(red)).expect("a");
+        let b = h
+            .create_document("b", 20, 10, None, Some(engine_core::pixel::Rgba::WHITE))
+            .expect("b");
+        let layer = h.info(b).expect("info")["activeLayer"].clone();
+        // Multiply a's merged image into b: b turns red.
+        exec(
+            &mut h,
+            b,
+            json!({"cmd": "apply-image", "id": layer, "source": {"doc": a, "channel": "rgb"},
+                "options": {"blend": "multiply", "opacity": 1}}),
+        );
+        let px = h.sample_color(b, 5, 5, 0, true, None).expect("sample");
+        assert_eq!(px, [1.0, 0.0, 0.0, 1.0]);
+        // Calculations: a's red channel, subtracted from b's green (0):
+        // nothing remains; with offset 255 everything is white.
+        let r = exec(
+            &mut h,
+            b,
+            json!({"cmd": "calculations",
+                "source1": {"doc": a, "channel": "red"},
+                "source2": {"channel": "green"},
+                "options": {"blend": "subtract", "opacity": 1, "offset": 255},
+                "result": "new-channel"}),
+        );
+        let ch = r["value"].as_u64().expect("channel id") as u32;
+        let info = h.info(b).expect("info");
+        assert!(
+            info["channels"]
+                .as_array()
+                .expect("channels")
+                .iter()
+                .any(|c| c["id"] == ch)
+        );
+        let spec = engine_tools::calc::CalcOptions {
+            blend: engine_tools::calc::CalcBlend::Mode(engine_core::blend::BlendMode::Screen),
+            opacity: 1.0,
+            scale: 1.0,
+            offset: 0.0,
+        };
+        let src = |doc, channel| crate::commands::ImageSource {
+            doc: Some(doc),
+            layer: None,
+            channel,
+            invert: false,
+        };
+        use engine_tools::calc::SourceChannel;
+        let d = h
+            .calculations_document(
+                b,
+                &src(a, SourceChannel::Blue),
+                &src(b, SourceChannel::Red),
+                None,
+                spec,
+            )
+            .expect("new document");
+        let px = h.sample_color(d, 3, 3, 0, true, None).expect("sample");
+        assert_eq!(px, [1.0, 1.0, 1.0, 1.0]);
+        // Sources must be the size of the target.
+        let small = h.create_document("s", 5, 5, None, None).expect("s");
+        let cmd = serde_json::from_value(json!({"cmd": "apply-image", "id": layer,
+            "source": {"doc": small, "channel": "rgb"}, "options": {"blend": "normal", "opacity": 1}}))
+        .expect("cmd");
+        assert!(h.execute(b, cmd).is_err());
+        // Previews read the source before the previous preview: inverted
+        // green (0 → 1) stays white when set twice.
+        exec(
+            &mut h,
+            b,
+            json!({"cmd": "preview-begin", "label": "Apply Image"}),
+        );
+        let set = json!({"cmd": "preview-set", "command": {"cmd": "apply-image", "id": layer,
+            "source": {"channel": "green", "invert": true}, "options": {"blend": "normal", "opacity": 1}}});
+        exec(&mut h, b, set.clone());
+        exec(&mut h, b, set);
+        let px = h.sample_color(b, 5, 5, 0, true, None).expect("sample");
+        assert_eq!(px, [1.0, 1.0, 1.0, 1.0]);
+        exec(&mut h, b, json!({"cmd": "preview-cancel"}));
+        let px = h.sample_color(b, 5, 5, 0, true, None).expect("sample");
+        assert_eq!(px, [1.0, 0.0, 0.0, 1.0]);
+        // Trimming an empty document would remove everything.
+        let trim = serde_json::from_value(json!({"cmd": "trim", "basis": "transparent",
+            "sides": {"top": true, "bottom": true, "left": true, "right": true}}))
+        .expect("cmd");
+        assert!(h.execute(small, trim).is_err());
     }
 }

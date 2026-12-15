@@ -109,7 +109,11 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "image.canvas-size",
       { label: "Image Rotation", items: ["image.rotate-180", "image.rotate-cw", "image.rotate-ccw", "image.rotate-arbitrary", "-", "image.flip-h", "image.flip-v"] },
       "image.crop-selection",
+      "image.trim",
       "image.reveal-all",
+      "-",
+      "image.apply-image",
+      "image.calculations",
     ],
   },
   {

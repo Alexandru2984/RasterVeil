@@ -4,7 +4,7 @@
 //! testable natively.
 
 use crate::color::{self, ProfilePolicy};
-use crate::commands::{Command, FillSourceSpec};
+use crate::commands::{Command, FillSourceSpec, ImageSource};
 use crate::info;
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::{Homography, IRect, Point};
@@ -18,6 +18,7 @@ use engine_gpu::{FilterJob, GpuRenderer};
 use engine_render::{CompositeCache, ViewState};
 use engine_text::FontRegistry;
 use engine_tools::brush::{SampledTip, Stroke, StrokeAssets, StrokeKind, StrokeParams};
+use engine_tools::calc::{self, CalcOptions, SourcePlane};
 use engine_tools::fill::{FillSource, Pattern};
 use engine_tools::liquify::LiquifySession;
 use rustc_hash::FxHashMap;
@@ -119,6 +120,8 @@ pub enum AssetKind {
 struct Resolved {
     fill: Option<FillSource>,
     stroke: StrokeAssets,
+    /// Apply Image: source, mask. Calculations: source 1, source 2, mask.
+    sources: Vec<Option<SourcePlane>>,
 }
 
 #[derive(Serialize)]
@@ -503,6 +506,61 @@ impl EngineHost {
         })
     }
 
+    /// Resolves an Apply Image or Calculations source against the target
+    /// document `doc_id` (sources must have its pixel size).
+    fn image_source(&self, doc_id: u32, s: &ImageSource) -> EngineResult<SourcePlane> {
+        let target = &self.doc(doc_id)?.doc;
+        let source = &self.doc(s.doc.unwrap_or(doc_id))?.doc;
+        calc::check_size(source, target)?;
+        SourcePlane::resolve(source, &s.spec())
+    }
+
+    /// Image ▸ Calculations with Result: New Document. The gray result is
+    /// the Background of a new document the size of the sources.
+    pub fn calculations_document(
+        &mut self,
+        doc_id: u32,
+        source1: &ImageSource,
+        source2: &ImageSource,
+        mask: Option<&ImageSource>,
+        options: CalcOptions,
+    ) -> EngineResult<u32> {
+        let a = self.image_source(doc_id, source1)?;
+        let b = self.image_source(doc_id, source2)?;
+        let m = mask.map(|m| self.image_source(doc_id, m)).transpose()?;
+        let base = &self.doc(doc_id)?.doc;
+        let (canvas, depth) = (base.canvas_rect(), base.depth());
+        let grid = calc::calculate(canvas, &a, &b, m.as_ref(), options)?;
+        let mut doc = Document::new("Calculations", canvas.w as u32, canvas.h as u32, depth)?;
+        doc.color_space = base.color_space;
+        doc.dpi = base.dpi;
+        doc.transact("Calculations", |d| {
+            let id = d.alloc_id();
+            let mut rc = RasterContent::new(d.depth());
+            let mut y = 0;
+            while y < canvas.h {
+                let r = IRect::new(0, y, canvas.w, 1024.min(canvas.h - y));
+                let mut m = engine_core::buffer::MaskBuf::new(r, 0.0)?;
+                grid.read_into(&mut m, (0, 0));
+                let mut b = engine_core::buffer::ImageBuf::new(r)?;
+                for (p, v) in b.data.chunks_exact_mut(4).zip(m.data) {
+                    p.copy_from_slice(&[v, v, v, 1.0]);
+                }
+                rc.pixels.write_from(&b, r, (0, 0));
+                y += 1024;
+            }
+            let mut layer = Layer::new(id, "Background", LayerKind::Raster(rc));
+            layer.background = true;
+            layer.locks.position = true;
+            d.insert_above(layer, None)?;
+            d.active_layer = Some(id);
+            Ok(())
+        })?;
+        doc.clear_history();
+        doc.mark_saved();
+        Ok(self.insert_doc(doc))
+    }
+
     fn fill_source(&self, s: &FillSourceSpec) -> EngineResult<FillSource> {
         Ok(match s {
             FillSourceSpec::Color { color } => FillSource::Color(*color),
@@ -531,12 +589,43 @@ impl EngineHost {
             } => command.as_ref(),
             c => c,
         };
+        // A preview is applied to the document: sources must be read from
+        // the state before it, so it is rolled back first.
+        if !std::ptr::eq(inner, &cmd)
+            && matches!(inner, Command::ApplyImage { .. })
+            && let Ok(st) = self.doc_mut(doc_id)
+            && matches!(st.session, Some(Session::Preview { .. }))
+        {
+            preview_restart(st)?;
+        }
         let mut resolved = Resolved::default();
         match inner {
             Command::Fill { source, .. } | Command::BucketFill { source, .. } => {
                 resolved.fill = Some(self.fill_source(source)?);
             }
             Command::StrokeBegin { params, .. } => resolved.stroke = self.stroke_assets(params)?,
+            Command::ApplyImage { source, mask, .. } => {
+                resolved.sources = vec![
+                    Some(self.image_source(doc_id, source)?),
+                    mask.as_ref()
+                        .map(|m| self.image_source(doc_id, m))
+                        .transpose()?,
+                ];
+            }
+            Command::Calculations {
+                source1,
+                source2,
+                mask,
+                ..
+            } => {
+                resolved.sources = vec![
+                    Some(self.image_source(doc_id, source1)?),
+                    Some(self.image_source(doc_id, source2)?),
+                    mask.as_ref()
+                        .map(|m| self.image_source(doc_id, m))
+                        .transpose()?,
+                ];
+            }
             _ => {}
         }
         self.check_session(doc_id, &cmd)?;
@@ -1645,6 +1734,45 @@ fn run(
             };
             json!(fill::bucket_fill(doc, id, x, y, &src, o)?)
         }
+        Command::ApplyImage {
+            id,
+            target,
+            options,
+            preserve_transparency,
+            ..
+        } => {
+            let mut s = resolved.sources.into_iter();
+            let source = s.next().flatten().ok_or(EngineError::Noop("no source"))?;
+            let mask = s.next().flatten();
+            json!(calc::apply_image(
+                doc,
+                id,
+                target,
+                &source,
+                mask.as_ref(),
+                options,
+                preserve_transparency
+            )?)
+        }
+        Command::Calculations {
+            options, result, ..
+        } => {
+            let mut s = resolved.sources.into_iter();
+            let (a, b) = (s.next().flatten(), s.next().flatten());
+            let (Some(a), Some(b)) = (a, b) else {
+                return Err(EngineError::Noop("no source"));
+            };
+            let mask = s.next().flatten();
+            json!(calc::calculations(
+                doc,
+                &a,
+                &b,
+                mask.as_ref(),
+                options,
+                result
+            )?)
+        }
+        Command::Trim { basis, sides } => json!(canvas::trim(doc, basis, sides)?),
         Command::MagicErase { id, x, y, options } => {
             json!(fill::magic_erase(doc, id, x, y, options)?)
         }

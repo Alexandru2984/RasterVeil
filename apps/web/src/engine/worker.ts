@@ -337,6 +337,10 @@ const handlers: Handlers = {
     const doc = need().createDocument(name, width, height, depth, JSON.stringify(background));
     return { doc, info: info(doc), warnings: [] };
   },
+  "calculations-document"({ doc, source1, source2, mask, options }) {
+    const id = need().calculationsDocument(doc, JSON.stringify({ source1, source2, mask, options }));
+    return { doc: id, info: info(id), warnings: [] };
+  },
   "open-image"({ bytes, name, profiles }) {
     const r = JSON.parse(need().openImage(new Uint8Array(bytes), name, profiles)) as { doc: number; warnings: string[] };
     return { doc: r.doc, info: info(r.doc), warnings: r.warnings };

@@ -7,6 +7,7 @@
 
 pub mod apply;
 pub mod brush;
+pub mod calc;
 pub mod canvas;
 pub mod channels;
 pub mod content_aware;

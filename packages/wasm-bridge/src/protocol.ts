@@ -3,7 +3,7 @@
 // Requests carry an id and receive exactly one response. The worker also
 // posts unsolicited events (rendered frames, fatal errors).
 
-import type { Command, Target } from "./commands";
+import type { CalcOptions, Command, ImageSource, Target } from "./commands";
 import type {
   AbrImport,
   Adjustment,
@@ -120,6 +120,11 @@ export interface Api {
     result: OpenResult;
   };
   "open-image": { args: { bytes: ArrayBuffer; name: string; profiles: ProfilePolicy }; result: OpenResult };
+  /** Image ▸ Calculations with Result: New Document. */
+  "calculations-document": {
+    args: { doc: number; source1: ImageSource; source2: ImageSource; mask: ImageSource | null; options: CalcOptions };
+    result: OpenResult;
+  };
   "open-project": { args: { bytes: ArrayBuffer }; result: OpenResult };
   "import-layer": {
     args: { doc: number; bytes: ArrayBuffer; name: string; smart: boolean; profiles: ProfilePolicy };

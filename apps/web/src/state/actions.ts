@@ -1,6 +1,6 @@
 // Operations that talk to the engine and keep the stores in sync.
 
-import type { BitDepth, Command, DocInfo, ExecuteResult, ExportOptions, ImageFormat, Rgba } from "@rasterveil/wasm-bridge";
+import type { BitDepth, CalcOptions, Command, DocInfo, ExecuteResult, ExportOptions, ImageFormat, ImageSource, Rgba } from "@rasterveil/wasm-bridge";
 import { ensureAssets } from "../storage/assets";
 import { engine, memoryBudget } from "../engine/client";
 import { baseName } from "../lib/format";
@@ -50,6 +50,16 @@ export async function newDocument(opts: { name: string; width: number; height: n
     addDoc(r.doc, info);
   } catch (e) {
     notifyError(e, "Could not create the document");
+  }
+}
+
+/** Image ▸ Calculations with Result: New Document. */
+export async function calculationsDocument(doc: number, spec: { source1: ImageSource; source2: ImageSource; mask: ImageSource | null; options: CalcOptions }): Promise<void> {
+  try {
+    const r = await engine().call("calculations-document", { doc, ...spec });
+    addDoc(r.doc, r.info);
+  } catch (e) {
+    notifyError(e, "Calculations failed");
   }
 }
 

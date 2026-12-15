@@ -15,7 +15,8 @@ use engine_filters::tonal::AutoOptions;
 use engine_filters::{Adjustment, Filter, GradientFill};
 use engine_selection::CombineMode;
 use engine_tools::brush::{StrokeParams, StrokePoint};
-use engine_tools::canvas::{Anchor, Rotation};
+use engine_tools::calc::{CalcOptions, CalcResult, SourceChannel, SourceSpec};
+use engine_tools::canvas::{Anchor, Rotation, TrimBasis, TrimSides};
 use engine_tools::channels::{ChannelProps, CompositeChannel};
 use engine_tools::fill::{FillOptions, MagicEraseOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
@@ -26,6 +27,30 @@ use engine_tools::retouch::ContentAwareFill;
 use engine_tools::select::{Modify, SelectShape};
 use engine_vector::ShapeSpec;
 use serde::{Deserialize, Deserializer};
+
+/// A source of Apply Image or Calculations: a layer (or the merged image)
+/// and channel of an open document of the same size.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct ImageSource {
+    /// The document; `None` for the target document.
+    #[serde(default)]
+    pub doc: Option<u32>,
+    #[serde(default)]
+    pub layer: Option<LayerId>,
+    pub channel: SourceChannel,
+    #[serde(default)]
+    pub invert: bool,
+}
+
+impl ImageSource {
+    pub fn spec(&self) -> SourceSpec {
+        SourceSpec {
+            layer: self.layer,
+            channel: self.channel,
+            invert: self.invert,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -254,6 +279,32 @@ pub enum Command {
         options: FillOptions,
         #[serde(default)]
         target: Target,
+    },
+    /// Image ▸ Apply Image.
+    ApplyImage {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        source: ImageSource,
+        #[serde(default)]
+        mask: Option<ImageSource>,
+        options: CalcOptions,
+        #[serde(default)]
+        preserve_transparency: bool,
+    },
+    /// Image ▸ Calculations into this document (a new channel or the selection).
+    Calculations {
+        source1: ImageSource,
+        source2: ImageSource,
+        #[serde(default)]
+        mask: Option<ImageSource>,
+        options: CalcOptions,
+        result: CalcResult,
+    },
+    /// Image ▸ Trim.
+    Trim {
+        basis: TrimBasis,
+        sides: TrimSides,
     },
     /// Magic Eraser click.
     MagicErase {
@@ -614,6 +665,7 @@ impl Command {
         matches!(
             self,
             Command::ApplyFilter { .. }
+                | Command::ApplyImage { .. }
                 | Command::ApplyAdjustment { .. }
                 | Command::AutoAdjust { .. }
                 | Command::Equalize { .. }

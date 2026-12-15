@@ -86,7 +86,10 @@ async function playStop(step: StopStep): Promise<boolean> {
 
 async function runCommands(doc: number, step: CommandStep, created: Created): Promise<void> {
   for (const rec of step.commands) {
-    const cmd = resolve(rec, info(doc), created);
+    const cmd = resolve(rec, info(doc), created, (name) => {
+      const d = Object.values(useDocs.getState().docs).find((x) => x.id !== doc && x.info.name === name);
+      return d ? { id: d.id, info: d.info } : null;
+    });
     await execOn(doc, cmd, { quiet: SESSION_INNER.has(cmd.cmd), busy: `Playing “${step.label}”…` });
   }
 }

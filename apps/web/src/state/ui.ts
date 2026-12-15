@@ -15,6 +15,9 @@ export type DialogState =
   | { kind: "new-document" }
   | { kind: "image-size" }
   | { kind: "canvas-size" }
+  | { kind: "apply-image" }
+  | { kind: "calculations" }
+  | { kind: "trim" }
   | { kind: "rotate-arbitrary" }
   | { kind: "color-space" }
   | { kind: "export" }

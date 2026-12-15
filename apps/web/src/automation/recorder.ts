@@ -40,7 +40,14 @@ export function resumeRecording(): void {
 function context(doc: number): RecordContext {
   let c = contexts.get(doc);
   if (!c) {
-    c = { layers: new Map(), channels: new Map() };
+    c = {
+      layers: new Map(),
+      channels: new Map(),
+      docs: (id) => {
+        const d = useDocs.getState().docs[id];
+        return d ? { name: d.info.name, info: d.info } : null;
+      },
+    };
     contexts.set(doc, c);
   }
   return c;

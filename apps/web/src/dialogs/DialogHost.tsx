@@ -6,6 +6,7 @@ import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, 
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
+import { ApplyImageDialog, CalculationsDialog, TrimDialog } from "./ImageDialogs";
 import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
@@ -22,6 +23,12 @@ export function DialogHost() {
       return <ImageSizeDialog key={key} />;
     case "canvas-size":
       return <CanvasSizeDialog key={key} />;
+    case "apply-image":
+      return <ApplyImageDialog key={key} />;
+    case "calculations":
+      return <CalculationsDialog key={key} />;
+    case "trim":
+      return <TrimDialog key={key} />;
     case "rotate-arbitrary":
       return <RotateArbitraryDialog key={key} />;
     case "color-space":

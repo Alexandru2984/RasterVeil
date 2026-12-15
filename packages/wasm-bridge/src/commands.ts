@@ -90,6 +90,30 @@ export interface FillOptions {
 /** `id`: the key a pattern was registered under (`register-pattern`). */
 export type FillSourceSpec = { type: "color"; color: Rgba } | { type: "pattern"; id: string; offset?: [number, number] };
 
+/** A channel of an Apply Image or Calculations source. */
+export type SourceChannel = "rgb" | "red" | "green" | "blue" | "gray" | "transparency" | "selection" | "mask" | { alpha: number };
+
+/** A source: a layer (or the merged image when `layer` is omitted) of an
+ *  open document the size of the target (`doc` omitted: the target). */
+export interface ImageSource {
+  doc?: number;
+  layer?: LayerId;
+  channel: SourceChannel;
+  invert?: boolean;
+}
+
+/** Apply Image / Calculations blending. `scale` (1–2) and `offset`
+ *  (−255–255 levels) apply to Add and Subtract. */
+export interface CalcOptions {
+  blend: BlendMode | "add" | "subtract";
+  opacity: number;
+  scale?: number;
+  offset?: number;
+}
+
+export type CalcResult = "new-channel" | "selection";
+export type TrimBasis = "transparent" | "top-left" | "bottom-right";
+
 /** Magic Eraser options; `tolerance` in 8-bit levels. */
 export interface MagicEraseOptions {
   tolerance: number;
@@ -361,6 +385,9 @@ export type Command =
       target?: Target;
     }
   | { cmd: "magic-erase"; id: LayerId; x: number; y: number; options: MagicEraseOptions }
+  | { cmd: "apply-image"; id: LayerId; target?: Target; source: ImageSource; mask?: ImageSource | null; options: CalcOptions; preserve_transparency?: boolean }
+  | { cmd: "calculations"; source1: ImageSource; source2: ImageSource; mask?: ImageSource | null; options: CalcOptions; result: CalcResult }
+  | { cmd: "trim"; basis: TrimBasis; sides: { top: boolean; bottom: boolean; left: boolean; right: boolean } }
   | { cmd: "gradient"; id: LayerId; target?: Target; gradient: GradientFill; options?: FillOptions }
   // brush strokes
   | { cmd: "stroke-begin"; layer: LayerId; params: StrokeParams }

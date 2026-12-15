@@ -10,6 +10,8 @@ import type { Command, DocInfo } from "@rasterveil/wasm-bridge";
 
 export type LayerRef = { $layer: "active" } | { $layer: "selected" } | { $layer: "created"; step: string; index: number } | { $layer: "name"; name: string };
 export type ChannelRef = { $channel: "created"; step: string; index: number } | { $channel: "name"; name: string };
+/** Another open document, by name (Apply Image and Calculations sources). */
+export type DocRef = { $doc: string };
 
 /** A command whose layer and channel ids are replaced by references. */
 export type RecordedCommand = Record<string, unknown> & { cmd: string };
@@ -56,6 +58,51 @@ export type Created = Map<string, { layers: number[]; channels: number[] }>;
 export interface RecordContext {
   layers: Map<number, { step: string; index: number }>;
   channels: Map<number, { step: string; index: number }>;
+  /** Other open documents, for sources that name one. */
+  docs?: (id: number) => { name: string; info: DocInfo } | null;
+}
+
+/** Looks up an open document by name at replay. */
+export type FindDoc = (name: string) => { id: number; info: DocInfo } | null;
+
+/** Keys of Apply Image and Calculations commands that hold an image source. */
+const SOURCE_KEYS = ["source", "source1", "source2", "mask"] as const;
+const SOURCE_COMMANDS = new Set(["apply-image", "calculations"]);
+
+function generalizeSource(src: unknown, before: DocInfo, ctx: RecordContext): unknown {
+  if (!isObj(src)) return src;
+  const out = { ...src };
+  const alpha = isObj(out.channel) && "alpha" in out.channel ? out.channel.alpha : undefined;
+  if (typeof out.doc !== "number") {
+    if ("layer" in out) out.layer = layerRef(out.layer, before, ctx);
+    if (alpha !== undefined) out.channel = { alpha: channelRef(alpha, before, ctx) };
+    return out;
+  }
+  const other = ctx.docs?.(out.doc);
+  if (!other) return out;
+  out.doc = { $doc: other.name } satisfies DocRef;
+  if (typeof out.layer === "number") out.layer = { $layer: "name", name: layerName(other.info, out.layer) } satisfies LayerRef;
+  const ch = other.info.channels.find((c) => c.id === alpha);
+  if (ch) out.channel = { alpha: { $channel: "name", name: ch.name } satisfies ChannelRef };
+  return out;
+}
+
+function resolveSource(src: unknown, info: DocInfo, created: Created, findDoc: FindDoc | undefined): unknown {
+  if (!isObj(src)) return src;
+  const out = { ...src };
+  const alpha = isObj(out.channel) && "alpha" in out.channel ? out.channel.alpha : undefined;
+  if (!isObj(out.doc)) {
+    if ("layer" in out) out.layer = resolveLayer(out.layer, info, created);
+    if (alpha !== undefined) out.channel = { alpha: resolveChannel(alpha, info, created) };
+    return out;
+  }
+  const name = String((out.doc as DocRef).$doc);
+  const other = findDoc?.(name);
+  if (!other) throw new ReplayError(`There is no open document named “${name}” to use as a source.`);
+  out.doc = other.id;
+  if (out.layer !== undefined) out.layer = resolveLayer(out.layer, other.info, new Map());
+  if (alpha !== undefined) out.channel = { alpha: resolveChannel(alpha, other.info, new Map()) };
+  return out;
 }
 
 export function newId(): string {
@@ -151,6 +198,7 @@ export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): R
     out[k] = same ? [{ $layer: "selected" }] : ids.map((i) => layerRef(i, before, ctx));
   }
   if ("channel" in out) out.channel = channelRef(out.channel, before, ctx);
+  if (SOURCE_COMMANDS.has(out.cmd)) for (const k of SOURCE_KEYS) if (out[k]) out[k] = generalizeSource(out[k], before, ctx);
   const t = out.target;
   if (t && typeof t === "object" && "channel" in t) out.target = { channel: channelRef((t as { channel: unknown }).channel, before, ctx) };
   // Lens Blur can read depth from an alpha channel.
@@ -209,7 +257,7 @@ function resolveChannel(v: unknown, info: DocInfo, created: Created): unknown {
 }
 
 /** Turns a recorded command back into a command for the document `info`. */
-export function resolve(rec: RecordedCommand, info: DocInfo, created: Created): Command {
+export function resolve(rec: RecordedCommand, info: DocInfo, created: Created, findDoc?: FindDoc): Command {
   const out: Record<string, unknown> = { ...structuredClone(rec) };
   for (const k of LAYER_KEYS) if (k in out) out[k] = resolveLayer(out[k], info, created);
   for (const k of LAYER_LIST_KEYS) {
@@ -218,6 +266,7 @@ export function resolve(rec: RecordedCommand, info: DocInfo, created: Created): 
     out[k] = ids.flatMap((i) => (isObj(i) && i.$layer === "selected" ? targetLayers(info) : [resolveLayer(i, info, created)]));
   }
   if ("channel" in out) out.channel = resolveChannel(out.channel, info, created);
+  if (SOURCE_COMMANDS.has(String(out.cmd))) for (const k of SOURCE_KEYS) if (out[k]) out[k] = resolveSource(out[k], info, created, findDoc);
   const t = out.target;
   if (isObj(t) && "channel" in t) out.target = { channel: resolveChannel(t.channel, info, created) };
   const f = out.filter;

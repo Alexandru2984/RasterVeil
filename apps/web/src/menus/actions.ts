@@ -246,6 +246,9 @@ export const ACTIONS = {
     },
   },
   "image.reveal-all": { label: "Reveal All", enabled: idle, run: () => exec({ cmd: "reveal-all" }) },
+  "image.trim": { label: "Trim…", enabled: idle, run: open({ kind: "trim" }) },
+  "image.apply-image": { label: "Apply Image…", enabled: () => pixelPlane() || (idle() && activeDoc()?.target === "mask"), run: open({ kind: "apply-image" }) },
+  "image.calculations": { label: "Calculations…", enabled: idle, run: open({ kind: "calculations" }) },
 
   // ---- layer
   "layer.new": { label: "New Layer", shortcut: "Mod+Shift+N", enabled: idle, run: () => exec({ cmd: "new-layer" }) },
