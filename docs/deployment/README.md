@@ -103,6 +103,8 @@ Until the certificate exists, the 443 server block can temporarily use any valid
 
 Behind Cloudflare, configure `real_ip` so that `$remote_addr` is the visitor address. The proxy forwards it as `X-Real-IP`. The web container trusts this header only from private and loopback addresses, and the API trusts it only from `TRUSTED_PROXIES`.
 
+Cloudflare can also add headers at the edge, depending on the zone's settings. Its script monitor (Page Shield) adds a `Content-Security-Policy-Report-Only` header to a sample of responses, and Network Error Logging adds `NEL` and `Report-To`. Neither blocks anything, but browsers then send reports to Cloudflare: the URLs of the page and of its resources, never image data. Turn both off in the zone if the deployment must not report to a third party. The end-to-end tests ignore report-only violations.
+
 ## Operations
 
 | Task | Command |

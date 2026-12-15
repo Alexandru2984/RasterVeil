@@ -19,7 +19,7 @@ Image editing happens entirely in the browser, inside a WebAssembly engine runni
 
 Files are opened from the local disk and stay local. Nothing is uploaded unless a signed-in user explicitly chooses **Save to Cloud**. The app loads no third-party scripts, fonts, analytics or telemetry.
 
-HTML responses carry `Cache-Control: no-transform`, so a CDN must not inject scripts. The CSP would block such scripts anyway.
+HTML responses carry `Cache-Control: no-transform`, so a CDN must not inject scripts. The CSP would block such scripts anyway. A CDN can still add reporting headers of its own, such as Cloudflare's report-only CSP and Network Error Logging; see the [deployment guide](docs/deployment/README.md).
 
 ### Browser hardening
 
