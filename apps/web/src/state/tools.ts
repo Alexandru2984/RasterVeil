@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { BlendMode, CombineMode, GradientShape, LiquifyTool, Rgba, TextAlign, ToneRange } from "@rasterveil/wasm-bridge";
+import type { BlendMode, CombineMode, GradientShape, LiquifyTool, Rgba, SpotHealMode, TextAlign, ToneRange } from "@rasterveil/wasm-bridge";
 import { BLACK, WHITE } from "../lib/color";
 
 export type ToolId =
@@ -58,7 +58,7 @@ export interface ToolOptions {
   eraser: BrushOptions;
   clone: BrushOptions & { sampleMerged: boolean; aligned: boolean };
   heal: BrushOptions & { sampleMerged: boolean; aligned: boolean };
-  spotHeal: BrushOptions;
+  spotHeal: BrushOptions & { mode: SpotHealMode };
   retouch: BrushOptions & { strength: number };
   tone: BrushOptions & { range: ToneRange; exposure: number; saturate: boolean };
   marquee: { mode: CombineMode; feather: number; antiAlias: boolean; fixedRatio: number | null };
@@ -95,7 +95,7 @@ const DEFAULT_OPTIONS: ToolOptions = {
   eraser: { ...DEFAULT_BRUSH, size: 40 },
   clone: { ...DEFAULT_BRUSH, size: 40, hardness: 0.6, sampleMerged: false, aligned: true },
   heal: { ...DEFAULT_BRUSH, size: 40, hardness: 0.6, sampleMerged: false, aligned: true },
-  spotHeal: { ...DEFAULT_BRUSH, size: 30, hardness: 0.6, pressureSize: false },
+  spotHeal: { ...DEFAULT_BRUSH, size: 30, hardness: 0.6, pressureSize: false, mode: "content-aware" },
   retouch: { ...DEFAULT_BRUSH, size: 40, hardness: 0.5, strength: 0.5 },
   tone: { ...DEFAULT_BRUSH, size: 60, hardness: 0.3, range: "midtones", exposure: 0.3, saturate: false },
   marquee: { mode: "replace", feather: 0, antiAlias: true, fixedRatio: null },

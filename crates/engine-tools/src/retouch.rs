@@ -7,11 +7,16 @@
 //! mean boundary difference (which converges much faster than starting
 //! from the source itself).
 
-use crate::region::editable_raster;
+use crate::apply::process_region;
+use crate::content_aware;
+use crate::region::{Target, editable_raster, read_pixels};
 use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::{EngineError, EngineResult};
+use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
 use engine_document::{Document, Selection};
+use engine_filters::Halo;
+use serde::{Deserialize, Serialize};
 
 /// Largest region (pixels) solved with Poisson blending.
 pub const MAX_POISSON_PIXELS: u64 = 4_000_000;
@@ -225,6 +230,136 @@ pub fn inpaint_diffuse(doc: &mut Document, id: LayerId) -> EngineResult<()> {
     })
 }
 
+/// Where content-aware fill takes its texture from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SamplingArea {
+    /// A band around the selection, as wide as the selection's longer side
+    /// (at least 64 pixels).
+    #[default]
+    Around,
+    /// The whole canvas.
+    Canvas,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContentAwareFill {
+    #[serde(default)]
+    pub sampling: SamplingArea,
+    /// Samples the composite of all visible layers instead of the layer.
+    #[serde(default)]
+    pub sample_all_layers: bool,
+    /// Writes the result to a new layer above the layer.
+    #[serde(default)]
+    pub new_layer: bool,
+    /// Varies the result: each seed gives another valid fill.
+    #[serde(default)]
+    pub seed: u64,
+}
+
+/// Edit ▸ Content-Aware Fill: replaces the selection with texture
+/// synthesized from the rest of the image (see [`content_aware`]). Soft
+/// selection edges blend the result with the original. Returns the layer
+/// written, which is a new one with `new_layer`.
+pub fn content_aware_fill(
+    doc: &mut Document,
+    id: LayerId,
+    opts: &ContentAwareFill,
+) -> EngineResult<LayerId> {
+    let canvas = doc.canvas_rect();
+    let sel = doc
+        .selection()
+        .mask
+        .clone()
+        .ok_or(EngineError::Noop("select the area to fill"))?;
+    let sel = engine_selection::bounded(&sel, canvas);
+    let bounds = sel
+        .nonzero_bounds()
+        .ok_or(EngineError::Noop("empty selection"))?
+        .intersect(&canvas);
+    let rect = sampling_rect(bounds, canvas, opts.sampling)?;
+    let mut buf = if opts.sample_all_layers {
+        engine_render::composite_region(doc, rect, &engine_render::CompositeOptions::default())?
+    } else {
+        read_pixels(editable_raster(doc, id)?, rect)?
+    };
+    let mut m = MaskBuf::new(rect, 0.0)?;
+    sel.read_into(&mut m, (0, 0));
+    let hole: Vec<bool> = m.data.iter().map(|v| *v > 0.5 / 255.0).collect();
+    let mut px: Vec<[f32; 4]> = buf
+        .data
+        .chunks_exact(4)
+        .map(|c| [c[0], c[1], c[2], c[3]])
+        .collect();
+    let source = vec![true; px.len()];
+    content_aware::complete(
+        &mut px,
+        rect.w as usize,
+        rect.h as usize,
+        &hole,
+        &source,
+        opts.seed,
+    )?;
+    for (d, p) in buf.data.chunks_exact_mut(4).zip(&px) {
+        d.copy_from_slice(p);
+    }
+    doc.transact("Content-Aware Fill", |d| {
+        let target = if opts.new_layer {
+            let l = d.new_raster_layer("Content-Aware Fill", Some(id))?;
+            d.active_layer = Some(l);
+            l
+        } else {
+            id
+        };
+        process_region(
+            d,
+            target,
+            Target::Pixels,
+            bounds,
+            Halo::Pixels(0),
+            true,
+            &|_, out| buf.crop(out),
+        )?;
+        Ok(target)
+    })
+}
+
+/// The area content-aware fill works on: the selection and the region it
+/// samples, within [`content_aware::MAX_PIXELS`].
+fn sampling_rect(bounds: IRect, canvas: IRect, area: SamplingArea) -> EngineResult<IRect> {
+    let max = content_aware::MAX_PIXELS as i64;
+    let too_large = || {
+        EngineError::InvalidParameter(format!(
+            "selection too large for content-aware fill ({} MP max)",
+            content_aware::MAX_PIXELS >> 20
+        ))
+    };
+    if bounds.area() as i64 > max {
+        return Err(too_large());
+    }
+    match area {
+        SamplingArea::Canvas if canvas.area() as i64 <= max => Ok(canvas),
+        SamplingArea::Canvas => Err(EngineError::InvalidParameter(format!(
+            "canvas too large to sample whole ({} MP max): sample around the selection",
+            content_aware::MAX_PIXELS >> 20
+        ))),
+        SamplingArea::Around => {
+            let mut band = bounds.w.max(bounds.h).max(64);
+            loop {
+                let r = bounds.inflate(band).intersect(&canvas);
+                if r.area() as i64 <= max || band <= 8 {
+                    return if r.area() as i64 <= max {
+                        Ok(r)
+                    } else {
+                        Err(too_large())
+                    };
+                }
+                band = band * 3 / 4;
+            }
+        }
+    }
+}
+
 /// Clears the selection after a destructive retouch if requested.
 pub fn deselect(doc: &mut Document) -> EngineResult<()> {
     doc.transact("Deselect", |d| d.set_selection(Selection::none()))
@@ -260,6 +395,131 @@ mod tests {
         // …while the detail (local contrast) survives.
         let detail = dst.get(20, 20)[0] - dst.get(26, 20)[0];
         assert!(detail > 0.15, "{detail}");
+    }
+
+    /// 8-bit document with a vertical-stripe layer and a square selection.
+    fn striped(sel: IRect) -> (Document, LayerId) {
+        let mut doc = Document::new("t", 120, 90, BitDepth::U8).expect("doc");
+        let id = doc
+            .transact("l", |d| {
+                let id = d.new_raster_layer("L", None)?;
+                let mut b = ImageBuf::new(IRect::new(0, 0, 120, 90))?;
+                for y in 0..90 {
+                    for x in 0..120 {
+                        let v = if (x / 5) % 2 == 0 { 0.8 } else { 0.2 };
+                        b.set(x, y, [v, v, v, 1.0]);
+                    }
+                }
+                // A defect to remove.
+                for y in sel.y..sel.bottom() {
+                    for x in sel.x..sel.right() {
+                        b.set(x, y, [1.0, 0.0, 0.0, 1.0]);
+                    }
+                }
+                d.layer_mut(id)?
+                    .raster_mut()
+                    .expect("r")
+                    .pixels
+                    .write_from(&b, b.rect, (0, 0));
+                let mut m = MaskGrid::new(0);
+                m.fill_rect(sel, 255);
+                d.set_selection(Selection { mask: Some(m) })?;
+                Ok(id)
+            })
+            .expect("setup");
+        (doc, id)
+    }
+
+    fn rgba(doc: &Document, id: LayerId, x: i32, y: i32) -> [u8; 4] {
+        doc.layer(id)
+            .and_then(|l| l.raster())
+            .map(|r| r.pixels.pixel(x, y).to_u8())
+            .expect("px")
+    }
+
+    #[test]
+    fn content_aware_fill_continues_texture_in_one_undo_step() {
+        let sel = IRect::new(50, 30, 20, 20);
+        let (mut doc, id) = striped(sel);
+        let steps = doc.history().len();
+        let out = content_aware_fill(&mut doc, id, &ContentAwareFill::default()).expect("fill");
+        assert_eq!(out, id);
+        assert_eq!(doc.history().len(), steps + 1);
+        let mut matching = 0;
+        for y in sel.y..sel.bottom() {
+            for x in sel.x..sel.right() {
+                let p = rgba(&doc, id, x, y);
+                assert_eq!(p[0], p[1], "red defect left at {x},{y}: {p:?}");
+                let want = if (x / 5) % 2 == 0 { 204 } else { 51 };
+                if (i32::from(p[0]) - want).abs() <= 3 {
+                    matching += 1;
+                }
+            }
+        }
+        assert!(
+            matching * 10 >= 400 * 9,
+            "{matching} of 400 continue the stripes"
+        );
+        assert_eq!(rgba(&doc, id, 10, 10), [204, 204, 204, 255]);
+        doc.undo();
+        assert_eq!(rgba(&doc, id, 60, 40), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn content_aware_fill_can_write_a_new_layer() {
+        let sel = IRect::new(50, 30, 20, 20);
+        let (mut doc, id) = striped(sel);
+        let opts = ContentAwareFill {
+            new_layer: true,
+            ..Default::default()
+        };
+        let out = content_aware_fill(&mut doc, id, &opts).expect("fill");
+        assert_ne!(out, id);
+        assert_eq!(
+            rgba(&doc, id, 60, 40),
+            [255, 0, 0, 255],
+            "source layer changed"
+        );
+        assert_eq!(rgba(&doc, out, 60, 40)[3], 255);
+        assert_eq!(
+            rgba(&doc, out, 10, 10),
+            [0, 0, 0, 0],
+            "outside the selection"
+        );
+    }
+
+    #[test]
+    fn content_aware_fill_needs_a_selection() {
+        let (mut doc, id) = striped(IRect::new(50, 30, 20, 20));
+        doc.transact("d", |d| d.set_selection(Selection::none()))
+            .expect("deselect");
+        assert!(matches!(
+            content_aware_fill(&mut doc, id, &ContentAwareFill::default()),
+            Err(EngineError::Noop(_))
+        ));
+    }
+
+    #[test]
+    fn sampling_band_shrinks_to_the_size_limit() {
+        let canvas = IRect::new(0, 0, 20_000, 20_000);
+        let r = sampling_rect(
+            IRect::new(9_000, 9_000, 2_000, 2_000),
+            canvas,
+            SamplingArea::Around,
+        )
+        .expect("rect");
+        assert!(r.contains_rect(&IRect::new(9_000, 9_000, 2_000, 2_000)));
+        assert!(r.area() as usize <= content_aware::MAX_PIXELS);
+        let small =
+            sampling_rect(IRect::new(10, 10, 4, 4), canvas, SamplingArea::Around).expect("rect");
+        assert_eq!(
+            small,
+            IRect::new(10, 10, 4, 4).inflate(64).intersect(&canvas)
+        );
+        assert!(sampling_rect(IRect::new(0, 0, 10, 10), canvas, SamplingArea::Canvas).is_err());
+        assert!(
+            sampling_rect(IRect::new(0, 0, 4_000, 4_000), canvas, SamplingArea::Around).is_err()
+        );
     }
 
     #[test]

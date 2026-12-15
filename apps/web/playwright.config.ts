@@ -4,7 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 // or against any deployment when RV_E2E_BASE_URL is set (e.g. the public site).
 const external = process.env.RV_E2E_BASE_URL;
 const baseURL = external ?? "http://127.0.0.1:4173";
-const CROSS_BROWSER = /(editor|color|threads|production)\.spec\.ts/;
+const CROSS_BROWSER = /(editor|color|retouch|threads|production)\.spec\.ts/;
 
 export default defineConfig({
   testDir: "e2e",

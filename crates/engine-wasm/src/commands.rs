@@ -19,6 +19,7 @@ use engine_tools::fill::{FillOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
 use engine_tools::region::Target;
+use engine_tools::retouch::ContentAwareFill;
 use engine_tools::select::{Modify, SelectShape};
 use engine_vector::ShapeSpec;
 use serde::{Deserialize, Deserializer};
@@ -417,6 +418,11 @@ pub enum Command {
     Repair {
         id: LayerId,
     },
+    ContentAwareFill {
+        id: LayerId,
+        #[serde(default)]
+        options: ContentAwareFill,
+    },
     LiquifyBegin {
         layer: LayerId,
     },
@@ -527,6 +533,7 @@ impl Command {
                 | Command::ModifySelection { .. }
                 | Command::Patch { .. }
                 | Command::Repair { .. }
+                | Command::ContentAwareFill { .. }
                 | Command::ImageSize { .. }
                 | Command::CanvasSize { .. }
                 | Command::RotateCanvas { .. }

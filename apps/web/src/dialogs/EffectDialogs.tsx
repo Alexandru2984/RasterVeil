@@ -1,4 +1,4 @@
-import { BLEND_MODES, type Adjustment, type BlendMode, type Command, type CombineMode, type Filter, type LayerEffect, type Resample, type Rgba, type SmartFilter, type StrokeLocation } from "@rasterveil/wasm-bridge";
+import { BLEND_MODES, type Adjustment, type BlendMode, type Command, type CombineMode, type ContentAwareFillOptions, type Filter, type LayerEffect, type Resample, type Rgba, type SmartFilter, type StrokeLocation } from "@rasterveil/wasm-bridge";
 import { ArrowDown, ArrowUp, Plus, Trash } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { rgb3, toCss } from "../lib/color";
@@ -295,23 +295,32 @@ export function ColorRangeDialog() {
 
 // ------------------------------------------------------------------ fill & stroke
 
-type FillSource = "foreground" | "background" | "color" | "white" | "black" | "50-gray" | "repair";
+type FillSource = "foreground" | "background" | "color" | "white" | "black" | "50-gray" | "content-aware" | "repair";
 
-export function FillDialog() {
+export function FillDialog({ initial }: { initial?: "content-aware" }) {
   const d = activeDoc();
   const t = useTools();
-  const [source, setSource] = useState<FillSource>("foreground");
+  const [source, setSource] = useState<FillSource>(initial ?? "foreground");
+  const [caf, setCaf] = useState<Required<ContentAwareFillOptions>>({ sampling: "around", sample_all_layers: false, new_layer: false, seed: 0 });
   const [custom, setCustom] = useState<Rgba>(t.foreground);
   const [op, setOp] = useState(1);
   const [mode, setMode] = useState<BlendMode>("normal");
   const [preserve, setPreserve] = useState(false);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const color = source === "foreground" ? t.foreground : source === "background" ? t.background : source === "white" ? { r: 1, g: 1, b: 1, a: 1 } : source === "black" ? { r: 0, g: 0, b: 0, a: 1 } : source === "50-gray" ? { r: 0.5, g: 0.5, b: 0.5, a: 1 } : custom;
-  const command: Command | null = !layer || !d ? null : source === "repair" ? { cmd: "repair", id: layer.id } : { cmd: "fill", id: layer.id, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
-  const p = useDialogPreview(source === "repair" ? "Repair Fill" : "Fill", command, true);
+  const command: Command | null =
+    !layer || !d
+      ? null
+      : source === "repair"
+        ? { cmd: "repair", id: layer.id }
+        : source === "content-aware"
+          ? { cmd: "content-aware-fill", id: layer.id, options: caf }
+          : { cmd: "fill", id: layer.id, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
+  const needsSelection = source === "repair" || source === "content-aware";
+  const p = useDialogPreview(source === "repair" ? "Repair Fill" : source === "content-aware" ? "Content-Aware Fill" : "Fill", needsSelection && !d?.info.selection.active ? null : command, true);
   if (!d || !layer) return null;
   return (
-    <Dialog open modal={false} onClose={() => void p.cancel()} title="Fill" footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (source === "repair" && !d.info.selection.active)} />}>
+    <Dialog open modal={false} onClose={() => void p.cancel()} title={source === "content-aware" ? "Content-Aware Fill" : "Fill"} footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (needsSelection && !d.info.selection.active)} />}>
       <div className="grid gap-3">
         <Field label="Contents">
           <Select
@@ -325,12 +334,37 @@ export function FillDialog() {
               ["white", "White"],
               ["black", "Black"],
               ["50-gray", "50% gray"],
+              ["content-aware", "Content-Aware"],
               ["repair", "Repair (smooth inpainting from the edges)"],
             ]}
           />
         </Field>
         {source === "color" && <ColorPicker value={custom} onChange={(c) => setCustom(c)} />}
-        {source === "repair" ? (
+        {source === "content-aware" ? (
+          d.info.selection.active ? (
+            <>
+              <p className="text-[11px] text-muted">Replaces the selection with texture copied from the rest of the image, matched patch by patch. Soft selection edges blend with the original.</p>
+              <Field label="Sample">
+                <Segmented<"around" | "canvas">
+                  ariaLabel="Sampling area"
+                  value={caf.sampling}
+                  onChange={(sampling) => setCaf({ ...caf, sampling })}
+                  options={[
+                    { value: "around", label: "Around the selection" },
+                    { value: "canvas", label: "Entire image" },
+                  ]}
+                />
+              </Field>
+              <Check label="Sample all layers" checked={caf.sample_all_layers} onChange={(sample_all_layers) => setCaf({ ...caf, sample_all_layers })} />
+              <Check label="Output to a new layer" checked={caf.new_layer} onChange={(new_layer) => setCaf({ ...caf, new_layer })} />
+              <div>
+                <Button onClick={() => setCaf({ ...caf, seed: caf.seed + 1 })}>Try another fill</Button>
+              </div>
+            </>
+          ) : (
+            <p className="text-[11px] text-muted">Select the area to replace first.</p>
+          )
+        ) : source === "repair" ? (
           <p className="text-[11px] text-muted">{d.info.selection.active ? "Fills the selection smoothly from its border pixels (diffusion inpainting). Best for small defects such as dust, wires or blemishes; it does not synthesize texture." : "Make a selection around the area to repair first."}</p>
         ) : (
           <>

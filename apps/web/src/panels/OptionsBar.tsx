@@ -1,4 +1,4 @@
-import { BLEND_MODES, type BlendMode, type CombineMode } from "@rasterveil/wasm-bridge";
+import { BLEND_MODES, type BlendMode, type CombineMode, type SpotHealMode } from "@rasterveil/wasm-bridge";
 import { Check as CheckIcon, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTools, type BrushOptions, type ToolOptions } from "../state/tools";
@@ -145,6 +145,20 @@ function ToolSpecific() {
             <Check label="Aligned" checked={o[tool].aligned} onChange={(aligned) => set(tool, { aligned })} />
             <Check label="Sample all layers" checked={o[tool].sampleMerged} onChange={(sampleMerged) => set(tool, { sampleMerged })} />
             <span className="text-[11px] text-muted">Alt-click sets the source</span>
+          </>
+        )}
+        {tool === "spot-heal" && (
+          <>
+            <Sep />
+            <Segmented<SpotHealMode>
+              ariaLabel="Spot healing type"
+              value={o.spotHeal.mode}
+              onChange={(mode) => set("spotHeal", { mode })}
+              options={[
+                { value: "content-aware", label: "Content-Aware" },
+                { value: "proximity-match", label: "Proximity Match" },
+              ]}
+            />
           </>
         )}
         {(tool === "blur" || tool === "sharpen" || tool === "smudge") && <Num label="Strength" value={o.retouch.strength} onChange={(strength) => set("retouch", { strength })} min={0.01} max={1} step={0.01} scale={100} unit="%" />}

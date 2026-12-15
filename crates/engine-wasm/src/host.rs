@@ -1673,6 +1673,9 @@ fn run(
             retouch::inpaint_diffuse(doc, id)?;
             Value::Null
         }
+        Command::ContentAwareFill { id, options } => {
+            json!(retouch::content_aware_fill(doc, id, &options)?)
+        }
         Command::LiquifyBegin { layer } => {
             let s = liquify::LiquifySession::begin(doc, layer)?;
             doc.begin("Liquify");

@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-12-09. The plan is in `IMPLEMENTATION_PLAN.md`; the summary report is in `docs/FINAL_IMPLEMENTATION_REPORT.md`.
+Last updated: 2026-12-15. The plan is in `IMPLEMENTATION_PLAN.md`; the summary report is in `docs/FINAL_IMPLEMENTATION_REPORT.md`; remaining work toward Photoshop parity is in `docs/photoshop-parity.md`.
 
 ## Done and verified
 
@@ -23,7 +23,7 @@ Last updated: 2026-12-09. The plan is in `IMPLEMENTATION_PLAN.md`; the summary r
 | Color | Embedded RGB and gray ICC profiles are applied (ADR-0014), with relative colorimetric intent only: no perceptual intent, black point compensation, soft-proofing, CMYK or Lab documents. Some LUT-based profiles that moxcms cannot connect are ignored with a warning. The canvas is sRGB: wider working spaces are clipped to sRGB on screen, even on wide-gamut displays |
 | PSD | Text and smart objects import as pixels; layer styles, vector masks and adjustment layers without pixels are not imported (each reported). Export rasterizes text and shapes and leaves out layer styles and adjustments (visible only in the flattened image). Validated with psd-tools, not with files saved by Photoshop itself. Indexed, CMYK, Lab, duotone, multichannel and bitmap documents are refused |
 | OpenRaster | No masks, clipping or fill opacity in the format: masks and fill are applied to the pixels, clipped layers are exported unclipped (reported) |
-| Repair fill | Diffusion inpainting from the selection border; it does not synthesize texture (no exemplar-based content-aware fill) |
+| Content-aware fill | Patch-based (PatchMatch) without color adaptation, structure guidance or a sampling-area brush; the selection and its sampling area are limited to 8 MP together |
 | Browsers | Automated end-to-end tests run in Chromium, Firefox and WebKit (Playwright's builds); WebGPU is tested in Chromium only. Safari itself, Edge and mobile browsers have not been tested |
 | Email | Production runs with email delivery disabled until a dedicated Resend API key is configured. Registration is closed automatically while email is disabled |
 | Storage | Cloud projects use a filesystem volume; there is no S3/R2 backend (ADR-0010) |

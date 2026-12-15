@@ -51,6 +51,11 @@ The formulas follow W3C *Compositing and Blending Level 1*, with documented exte
   - Accumulating tools (paint, erase, clone, heal) keep a per-stroke coverage buffer. Dabs build coverage up to 1 with `flow`, and the layer is recomputed as `f(base, coverage × opacity)`. Overlapping dabs therefore never exceed the stroke opacity, and a stroke is one undo step.
   - Build-up tools (dodge, burn, sponge, blur, sharpen, smudge) modify the pixels per dab.
 - **Healing and patch:** gradient-domain (Poisson) blending after Pérez et al. 2003, solved with successive over-relaxation. The patch tool takes texture from the selection shifted by the drag offset.
+- **Content-aware fill** (`content_aware.rs`): exemplar-based completion after Wexler, Shechtman and Irani (2007), with PatchMatch nearest-neighbour search (Barnes et al. 2009). No learned model is involved.
+  - Work runs coarse to fine on an image pyramid. Each level alternates a PatchMatch search for every 7 × 7 patch that overlaps the hole with a vote, in which each hole pixel becomes the similarity-weighted mean of the values its patches propose.
+  - A last pass copies the centre of each pixel's best patch, so fine texture is not blurred by the averaging.
+  - The search runs on fixed bands of rows, and its random candidates are hashed from the pixel and the iteration, so the result is identical with any number of threads.
+  - Edit ▸ Content-Aware Fill and the Spot Healing Brush (Content-Aware type) use it. The selection and its sampling area are limited to 8 MP together; the band around the selection shrinks to fit.
 - **Repair fill:** classical diffusion inpainting. It solves Laplace's equation inside the selection, with the surrounding pixels as the boundary. It suits small defects (dust, wires) and does no texture synthesis.
 - **Liquify:** a displacement field edited by push, twirl, pinch and bloat brushes, applied with bilinear sampling.
 - **Selection** (`engine-selection`):

@@ -69,12 +69,25 @@ export interface BrushDynamics {
   tilt_angle?: boolean;
 }
 
+/** How the Spot Healing Brush repairs: synthesized texture, or the best-matching nearby area. */
+export type SpotHealMode = "content-aware" | "proximity-match";
+
+/** Edit ▸ Content-Aware Fill options (`retouch::ContentAwareFill`). */
+export interface ContentAwareFillOptions {
+  /** "around": a band around the selection; "canvas": the whole image. */
+  sampling?: "around" | "canvas";
+  sample_all_layers?: boolean;
+  new_layer?: boolean;
+  /** Each seed gives another valid fill. */
+  seed?: number;
+}
+
 export type StrokeKind =
   | { type: "paint" }
   | { type: "erase" }
   | { type: "clone"; offset: [number, number]; sample_merged?: boolean }
   | { type: "heal"; offset: [number, number]; sample_merged?: boolean }
-  | { type: "spot-heal" }
+  | { type: "spot-heal"; mode?: SpotHealMode }
   | { type: "dodge"; range: ToneRange; exposure: number }
   | { type: "burn"; range: ToneRange; exposure: number }
   | { type: "sponge"; saturate: boolean }
@@ -272,6 +285,7 @@ export type Command =
   // retouching and distortion
   | { cmd: "patch"; id: LayerId; dx: number; dy: number }
   | { cmd: "repair"; id: LayerId }
+  | { cmd: "content-aware-fill"; id: LayerId; options?: ContentAwareFillOptions }
   | { cmd: "liquify-begin"; layer: LayerId }
   | { cmd: "liquify-dab"; tool: LiquifyTool; x: number; y: number; brush: LiquifyBrush }
   | { cmd: "liquify-end-stroke" }

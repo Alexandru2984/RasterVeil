@@ -133,7 +133,7 @@ function kindFor(id: StrokeToolId, start: Vec): StrokeKind | null {
       return { type: id, offset: [offset.x, offset.y], sample_merged: opts.sampleMerged };
     }
     case "spot-heal":
-      return { type: "spot-heal" };
+      return { type: "spot-heal", mode: o.spotHeal.mode };
     case "blur":
     case "sharpen":
     case "smudge":

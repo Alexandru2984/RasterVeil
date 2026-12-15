@@ -66,7 +66,7 @@ The full list is in `IMPLEMENTATION_STATUS.md`. The most significant:
 - The GPU path is verified on software adapters only, and no physical-GPU timings exist. Software adapters measured about 100× slower than the CPU renderer for compositing, so they are not used by default.
 - Color management uses relative colorimetric intent only, without CMYK or soft-proofing, and the canvas is sRGB: wider working spaces are clipped to sRGB on screen.
 - PSD layer styles and adjustment layers are not converted.
-- Repair fill is diffusion-based; it does not synthesize texture.
+- Content-aware fill is patch-based (PatchMatch), without color adaptation or a sampling-area brush, and limited to 8 MP of selection and sampling area.
 - Automated browser tests use Playwright's Chromium, Firefox and WebKit builds; Safari itself, Edge and mobile browsers have not been tested, and WebGPU is tested in Chromium only.
 
 ## Operator actions outstanding

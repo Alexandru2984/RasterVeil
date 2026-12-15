@@ -28,7 +28,7 @@ Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradie
 - **Move and transform:** move, free transform, crop.
 - **Selection:** marquee, lasso, polygonal lasso, magic wand.
 - **Painting:** brush, eraser, clone stamp, gradient, paint bucket, eyedropper.
-- **Retouching:** spot healing, healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
+- **Retouching:** content-aware fill, spot healing (content-aware or proximity match), healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
 - **Vector and text:** pen, type, rectangle, ellipse, polygon, line.
 - **Other:** liquify, hand, zoom.
 
@@ -59,7 +59,7 @@ Every filter has a live preview.
 
 ### Selection
 - Feather, grow, shrink, border, smooth and color range.
-- Repair fill (diffusion inpainting from the selection border) and stroke.
+- Content-aware fill (patch-based texture synthesis, optionally to a new layer), repair fill (diffusion inpainting from the selection border) and stroke.
 
 ### Color
 - Color spaces: sRGB, Display P3, Adobe RGB, Rec. 2020 and linear sRGB, with undoable convert and assign (Image ▸ Color Space).
@@ -147,6 +147,7 @@ See [docs/deployment/README.md](docs/deployment/README.md): a Docker Compose sta
 
 ## Documentation
 
+- [Photoshop parity roadmap](docs/photoshop-parity.md): what is comparable, what is missing, and the order of work
 - [Architecture overview](docs/architecture/overview.md) and the other documents in `docs/architecture/`
 - [Architecture decision records](docs/adr/)
 - [Security model](SECURITY.md) and [docs/security/](docs/security/)

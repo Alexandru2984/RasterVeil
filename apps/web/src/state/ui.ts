@@ -22,7 +22,7 @@ export type DialogState =
   | { kind: "layer-style"; layer: number }
   | { kind: "modify-selection"; op: "feather" | "expand" | "contract" | "border" | "smooth" }
   | { kind: "color-range" }
-  | { kind: "fill" }
+  | { kind: "fill"; contents?: "content-aware" }
   | { kind: "stroke" }
   | { kind: "color-picker"; target: "foreground" | "background" }
   | { kind: "projects" }

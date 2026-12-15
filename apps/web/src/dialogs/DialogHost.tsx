@@ -33,7 +33,7 @@ export function DialogHost() {
     case "color-range":
       return <ColorRangeDialog key={key} />;
     case "fill":
-      return <FillDialog key={key} />;
+      return <FillDialog key={key} initial={d.contents} />;
     case "stroke":
       return <StrokeDialog key={key} />;
     case "color-picker":

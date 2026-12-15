@@ -70,6 +70,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "edit.clear",
       "-",
       "edit.fill",
+      "edit.content-aware-fill",
       "edit.fill-fg",
       "edit.fill-bg",
       "edit.stroke",

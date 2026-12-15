@@ -171,6 +171,7 @@ export const ACTIONS = {
   "edit.paste-new": { label: "Paste as New Document", enabled: () => useDocs.getState().ready, run: () => pasteFromClipboard(true) },
   "edit.clear": { label: "Clear", shortcut: "Delete", alt: ["Backspace"], enabled: hasLayer, run: () => exec({ cmd: "clear", id: layerId(), target: doc().target, background: useTools.getState().background }) },
   "edit.fill": { label: "Fill…", shortcut: "Shift+F5", enabled: hasLayer, run: open({ kind: "fill" }) },
+  "edit.content-aware-fill": { label: "Content-Aware Fill…", enabled: () => rasterLayer() && hasSelection(), run: open({ kind: "fill", contents: "content-aware" }) },
   "edit.fill-fg": { label: "Fill with Foreground", shortcut: "Alt+Backspace", enabled: hasLayer, run: () => exec({ cmd: "fill", id: layerId(), target: doc().target, source: { type: "color", color: useTools.getState().foreground } }) },
   "edit.fill-bg": { label: "Fill with Background", shortcut: "Mod+Backspace", enabled: hasLayer, run: () => exec({ cmd: "fill", id: layerId(), target: doc().target, source: { type: "color", color: useTools.getState().background } }) },
   "edit.stroke": { label: "Stroke…", enabled: () => rasterLayer() && hasSelection(), run: open({ kind: "stroke" }) },

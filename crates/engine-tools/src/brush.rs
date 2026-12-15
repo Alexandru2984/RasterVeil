@@ -82,6 +82,18 @@ pub enum ToneRange {
     Highlights,
 }
 
+/// How the Spot Healing Brush repairs the painted area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpotHealMode {
+    /// Synthesizes texture from patches around the area
+    /// ([`crate::content_aware`]).
+    #[default]
+    ContentAware,
+    /// Heals with the nearby area whose border matches best.
+    ProximityMatch,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum StrokeKind {
@@ -99,8 +111,11 @@ pub enum StrokeKind {
         #[serde(default)]
         sample_merged: bool,
     },
-    /// Automatic source search, applied when the stroke ends.
-    SpotHeal,
+    /// Automatic repair of the painted area, applied when the stroke ends.
+    SpotHeal {
+        #[serde(default)]
+        mode: SpotHealMode,
+    },
     Dodge {
         range: ToneRange,
         exposure: f32,
@@ -130,7 +145,7 @@ impl StrokeKind {
             StrokeKind::Erase => "Eraser",
             StrokeKind::Clone { .. } => "Clone Stamp",
             StrokeKind::Heal { .. } => "Healing Brush",
-            StrokeKind::SpotHeal => "Spot Healing Brush",
+            StrokeKind::SpotHeal { .. } => "Spot Healing Brush",
             StrokeKind::Dodge { .. } => "Dodge",
             StrokeKind::Burn { .. } => "Burn",
             StrokeKind::Sponge { .. } => "Sponge",
@@ -147,7 +162,7 @@ impl StrokeKind {
                 | StrokeKind::Erase
                 | StrokeKind::Clone { .. }
                 | StrokeKind::Heal { .. }
-                | StrokeKind::SpotHeal
+                | StrokeKind::SpotHeal { .. }
         )
     }
 }
@@ -240,6 +255,8 @@ pub struct Stroke {
     rng: SplitMix64,
     pub dirty: IRect,
     smudge: Option<ImageBuf>,
+    /// Content-aware spot healing result for the stroke's area.
+    healed: Option<ImageBuf>,
     dabs: u64,
 }
 
@@ -275,6 +292,7 @@ impl Stroke {
             rng: SplitMix64::new(seed ^ 0xB5),
             dirty: IRect::EMPTY,
             smudge: None,
+            healed: None,
             dabs: 0,
         })
     }
@@ -508,7 +526,7 @@ impl Stroke {
             if region.is_empty() {
                 return Ok(region);
             }
-            if !matches!(self.params.kind, StrokeKind::SpotHeal) {
+            if !matches!(self.params.kind, StrokeKind::SpotHeal { .. }) {
                 self.recompute(doc, region)?;
             }
             self.dirty = self.dirty.union(&region);
@@ -605,7 +623,9 @@ impl Stroke {
                                 [b[0] * k, b[1] * k, b[2] * k, b[3] * k]
                             }
                         }
-                        StrokeKind::Clone { .. } | StrokeKind::Heal { .. } => {
+                        StrokeKind::Clone { .. }
+                        | StrokeKind::Heal { .. }
+                        | StrokeKind::SpotHeal { .. } => {
                             let s = match &source {
                                 Some(src) => [
                                     src.data[o],
@@ -642,6 +662,9 @@ impl Stroke {
 
     /// Source pixels for clone/heal, aligned to `region`.
     fn source_pixels(&self, doc: &Document, region: IRect) -> EngineResult<Option<ImageBuf>> {
+        if let StrokeKind::SpotHeal { .. } = self.params.kind {
+            return self.healed.as_ref().map(|h| h.crop(region)).transpose();
+        }
         let (offset, merged, heal) = match &self.params.kind {
             StrokeKind::Clone {
                 offset,
@@ -850,7 +873,7 @@ impl Stroke {
 
     /// Finishes the stroke (one undo step). Spot healing runs here.
     pub fn end(mut self, doc: &mut Document) -> EngineResult<IRect> {
-        if matches!(self.params.kind, StrokeKind::SpotHeal)
+        if matches!(self.params.kind, StrokeKind::SpotHeal { .. })
             && !self.dirty.is_empty()
             && let Err(e) = self.spot_heal(doc)
         {
@@ -865,11 +888,59 @@ impl Stroke {
         doc.rollback();
     }
 
-    /// Spot healing: searches a ring of candidate offsets for the source
-    /// patch whose border best matches the destination border, then heals.
     fn spot_heal(&mut self, doc: &mut Document) -> EngineResult<()> {
+        let region = self.dirty.intersect(&doc.canvas_rect());
+        match self.params.kind {
+            StrokeKind::SpotHeal {
+                mode: SpotHealMode::ContentAware,
+            } => self.spot_heal_content_aware(doc, region),
+            _ => self.spot_heal_proximity(doc, region),
+        }
+    }
+
+    /// Content-aware spot healing: synthesizes the painted area from
+    /// patches in a band around it.
+    fn spot_heal_content_aware(&mut self, doc: &mut Document, region: IRect) -> EngineResult<()> {
         let canvas = doc.canvas_rect();
-        let region = self.dirty.intersect(&canvas);
+        let base = self.base.as_ref().ok_or(EngineError::Noop("no base"))?;
+        let band = (2.0 * self.params.tip.diameter).ceil() as i32;
+        let band = band.max(region.w.max(region.h)).max(24);
+        let rect = region.inflate(band).intersect(&canvas);
+        if rect.area() as usize > crate::content_aware::MAX_PIXELS {
+            return Err(EngineError::InvalidParameter(
+                "area too large for content-aware healing".into(),
+            ));
+        }
+        let mut buf = read_pixels(base, rect)?;
+        let w = rect.w as usize;
+        let hole: Vec<bool> = (0..rect.area() as usize)
+            .map(|i| self.accum_get(rect.x + (i % w) as i32, rect.y + (i / w) as i32) > 0.0)
+            .collect();
+        let mut px: Vec<[f32; 4]> = buf
+            .data
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
+        let source = vec![true; px.len()];
+        crate::content_aware::complete(
+            &mut px,
+            w,
+            rect.h as usize,
+            &hole,
+            &source,
+            self.params.seed,
+        )?;
+        for (d, p) in buf.data.chunks_exact_mut(4).zip(&px) {
+            d.copy_from_slice(p);
+        }
+        self.healed = Some(buf.crop(region)?);
+        self.recompute(doc, region)
+    }
+
+    /// Proximity match: searches a ring of candidate offsets for the source
+    /// patch whose border best matches the destination border, then heals.
+    fn spot_heal_proximity(&mut self, doc: &mut Document, region: IRect) -> EngineResult<()> {
+        let canvas = doc.canvas_rect();
         let base = self
             .base
             .as_ref()
@@ -971,6 +1042,50 @@ mod tests {
             .and_then(|l| l.raster())
             .map(|r| r.pixels.pixel(x, y).to_u8())
             .unwrap_or([0; 4])
+    }
+
+    #[test]
+    fn content_aware_spot_heal_removes_a_blemish() {
+        let (mut doc, id) = doc_with_layer();
+        let mut b = ImageBuf::new(IRect::new(0, 0, 200, 100)).expect("buf");
+        for y in 0..100 {
+            for x in 0..200 {
+                let v = if (y / 4) % 2 == 0 { 0.8 } else { 0.3 };
+                b.set(x, y, [v, v, v, 1.0]);
+            }
+        }
+        for y in 47..54 {
+            for x in 97..104 {
+                b.set(x, y, [1.0, 0.0, 0.0, 1.0]);
+            }
+        }
+        doc.transact("px", |d| {
+            d.layer_mut(id)?
+                .raster_mut()
+                .expect("raster")
+                .pixels
+                .write_from(&b, b.rect, (0, 0));
+            Ok(())
+        })
+        .expect("setup");
+        let kind = StrokeKind::SpotHeal {
+            mode: SpotHealMode::ContentAware,
+        };
+        // A brush comfortably larger than the blemish, as one would use.
+        let mut p = params(kind);
+        p.tip.diameter = 16.0;
+        let mut s = Stroke::begin(&mut doc, id, p).expect("begin");
+        s.add_points(&mut doc, &[pt(100.0, 50.0), pt(100.5, 50.0)])
+            .expect("points");
+        s.end(&mut doc).expect("end");
+        for y in 47..54 {
+            for x in 97..104 {
+                let p = px(&doc, id, x, y);
+                assert_eq!(p[0], p[1], "blemish left at {x},{y}: {p:?}");
+                let want = if (y / 4) % 2 == 0 { 204 } else { 77 };
+                assert!((i32::from(p[0]) - want).abs() <= 4, "{x},{y}: {p:?}");
+            }
+        }
     }
 
     #[test]

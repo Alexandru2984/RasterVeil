@@ -468,6 +468,38 @@ mod tests {
     }
 
     #[test]
+    fn content_aware_fill_command_fills_the_selection_on_a_new_layer() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("C", 160, 120, None, None).expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.2, "g": 0.4, "b": 0.6, "a": 1.0}}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 60.0, "y": 40.0, "w": 30.0, "h": 30.0}}),
+        );
+        let out = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "content-aware-fill", "id": layer, "options": {"sampling": "around", "new_layer": true}}),
+        );
+        let info = h.info(doc).expect("info");
+        assert_ne!(out["value"], layer);
+        assert_eq!(info["activeLayer"], out["value"]);
+        assert_eq!(
+            info["history"]["labels"]
+                .as_array()
+                .and_then(|a| a.last())
+                .cloned(),
+            Some(json!("Content-Aware Fill"))
+        );
+    }
+
+    #[test]
     fn liquify_session_is_one_step_and_cancellable() {
         let mut h = EngineHost::new();
         let doc = h.create_document("L", 128, 128, None, None).expect("doc");

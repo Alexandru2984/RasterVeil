@@ -8,6 +8,7 @@
 pub mod apply;
 pub mod brush;
 pub mod canvas;
+pub mod content_aware;
 pub mod fill;
 pub mod layers;
 pub mod liquify;
