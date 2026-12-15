@@ -293,6 +293,7 @@ export const ACTIONS = {
   "select.reselect": { label: "Reselect", shortcut: "Mod+Shift+D", enabled: () => idle() && doc().info.selection.canReselect, run: () => exec({ cmd: "reselect" }) },
   "select.inverse": { label: "Inverse", shortcut: "Mod+Shift+I", enabled: hasSelection, run: () => exec({ cmd: "invert-selection" }) },
   "select.color-range": { label: "Color Range…", enabled: idle, run: open({ kind: "color-range" }) },
+  "select.select-and-mask": { label: "Select and Mask…", shortcut: "Mod+Alt+R", enabled: hasSelection, run: open({ kind: "select-and-mask" }) },
   "select.feather": { label: "Feather…", shortcut: "Shift+F6", enabled: hasSelection, run: open({ kind: "modify-selection", op: "feather" }) },
   "select.expand": { label: "Expand…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "expand" }) },
   "select.contract": { label: "Contract…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "contract" }) },
@@ -377,7 +378,8 @@ export function runAction(id: ActionId): void {
 function resizeBrush(f: number): void {
   const t = useTools.getState();
   const key = brushOptionKey(t.tool);
-  if (key === "liquify") t.setOptions("liquify", { size: Math.round(Math.min(2000, Math.max(5, t.options.liquify.size * f))) });
+  if (t.tool === "quick-selection") t.setOptions("quick", { size: Math.round(Math.min(1000, Math.max(1, t.options.quick.size * f))) });
+  else if (key === "liquify") t.setOptions("liquify", { size: Math.round(Math.min(2000, Math.max(5, t.options.liquify.size * f))) });
   else if (key) t.setOptions(key, { size: Math.round(Math.min(2500, Math.max(1, t.options[key].size * f))) });
 }
 
@@ -459,7 +461,7 @@ export const TOOL_KEYS: Record<string, string[]> = {
   V: ["move"],
   M: ["marquee-rect", "marquee-ellipse"],
   L: ["lasso", "polygon-lasso"],
-  W: ["magic-wand"],
+  W: ["quick-selection", "magic-wand"],
   C: ["crop"],
   I: ["eyedropper"],
   J: ["spot-heal", "heal", "patch"],

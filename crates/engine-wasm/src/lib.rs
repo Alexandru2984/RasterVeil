@@ -521,6 +521,69 @@ mod tests {
     }
 
     #[test]
+    fn quick_selection_session_and_select_and_mask() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("Q", 100, 80, None, None).expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        // A red square on white.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 20.0, "y": 20.0, "w": 40.0, "h": 30.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.9, "g": 0.1, "b": 0.1, "a": 1.0}}}),
+        );
+        exec(&mut h, doc, json!({"cmd": "deselect"}));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "quick-select-begin", "layer": layer, "options": {"mode": "replace", "size": 6}}),
+        );
+        assert_eq!(h.info(doc).expect("info")["session"], "quick-select");
+        // Other edits wait for the drag to end.
+        let cmd = serde_json::from_value(json!({"cmd": "select-all"})).expect("cmd");
+        assert!(h.execute(doc, cmd).is_err());
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "quick-select-add", "points": [{"x": 35.0, "y": 30.0}, {"x": 45.0, "y": 35.0}]}),
+        );
+        exec(&mut h, doc, json!({"cmd": "quick-select-end"}));
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["session"], "none");
+        assert_eq!(
+            info["history"]["labels"]
+                .as_array()
+                .and_then(|l| l.last())
+                .cloned(),
+            Some(json!("Quick Selection"))
+        );
+        let sel = h
+            .mask_image(doc, None, IRect::new(0, 0, 100, 80), 100, 80)
+            .expect("selection");
+        assert_eq!((sel[21 * 100 + 21], sel[48 * 100 + 58]), (255, 255));
+        assert_eq!((sel[10 * 100 + 10], sel[60 * 100 + 70]), (0, 0));
+        // Select and Mask to a new layer with a mask.
+        let before = info["layers"].as_array().map(|l| l.len()).unwrap_or(0);
+        let out = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select-and-mask", "layer": layer, "options": {"radius": 3, "feather": 1, "output": "new-layer-with-mask"}}),
+        )["value"]
+            .clone();
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["activeLayer"], out);
+        assert_eq!(
+            info["layers"].as_array().map(|l| l.len()).unwrap_or(0),
+            before + 1
+        );
+        assert_eq!(info["selection"]["active"], false);
+    }
+
+    #[test]
     fn channel_commands_save_load_and_edit_through_targets() {
         let mut h = EngineHost::new();
         let doc = h.create_document("C", 100, 80, None, None).expect("doc");

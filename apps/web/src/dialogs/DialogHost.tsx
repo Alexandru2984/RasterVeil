@@ -4,6 +4,7 @@ import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, Ne
 import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
+import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -59,6 +60,8 @@ export function DialogHost() {
       return <ConfirmCloseDialog key={key} doc={d.doc} />;
     case "save-selection":
       return <SaveSelectionDialog key={key} />;
+    case "select-and-mask":
+      return <SelectAndMaskDialog key={key} />;
     case "load-selection":
       return <LoadSelectionDialog key={key} channel={d.channel} />;
     case "channel-options":

@@ -12,6 +12,8 @@ import { Button, Check, NumberInput, Segmented, Select } from "../ui/controls";
 import { useEffect, useState } from "react";
 import { engine } from "../engine/client";
 import { loadUserFont, useFonts } from "../lib/fonts";
+import { runAction } from "../menus/actions";
+import { useDocs } from "../state/docs";
 import type { FaceInfo } from "@rasterveil/wasm-bridge";
 
 export const BLEND_OPTIONS = BLEND_MODES.map((m) => [m, m.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())] as const);
@@ -74,7 +76,7 @@ function BrushControls({ k, blend }: { k: "brush" | "eraser" | "clone" | "heal" 
   );
 }
 
-function ModeControl({ value, onChange }: { value: CombineMode; onChange: (m: CombineMode) => void }) {
+function ModeControl({ value, onChange, intersect = true }: { value: CombineMode; onChange: (m: CombineMode) => void; intersect?: boolean }) {
   return (
     <Segmented<CombineMode>
       ariaLabel="Selection mode"
@@ -84,9 +86,19 @@ function ModeControl({ value, onChange }: { value: CombineMode; onChange: (m: Co
         { value: "replace", label: "New", title: "New selection" },
         { value: "add", label: "Add", title: "Add to selection (Shift)" },
         { value: "subtract", label: "Sub", title: "Subtract from selection (Alt)" },
-        { value: "intersect", label: "Int", title: "Intersect with selection (Shift+Alt)" },
+        ...(intersect ? [{ value: "intersect" as const, label: "Int", title: "Intersect with selection (Shift+Alt)" }] : []),
       ]}
     />
+  );
+}
+
+/** Opens Select and Mask, as from the selection tools' options in common editors. */
+function SelectAndMaskButton() {
+  const active = useDocs((s) => (s.active === null ? false : !!s.docs[s.active]?.info.selection.active));
+  return (
+    <Button onClick={() => runAction("select.select-and-mask")} disabled={!active}>
+      Select and Mask…
+    </Button>
   );
 }
 
@@ -186,6 +198,7 @@ function ToolSpecific() {
             onChange={(v) => set("marquee", { fixedRatio: v === "free" ? null : Number(v) })}
             options={[["free", "Free"], ["1", "1:1"], [String(4 / 3), "4:3"], [String(3 / 2), "3:2"], [String(16 / 9), "16:9"]]}
           />
+          <SelectAndMaskButton />
         </Group>
       );
     case "lasso":
@@ -196,6 +209,7 @@ function ToolSpecific() {
           <Num label="Feather" value={o.lasso.feather} onChange={(feather) => set("lasso", { feather })} min={0} max={250} step={0.5} decimals={1} unit="px" />
           <Check label="Anti-alias" checked={o.lasso.antiAlias} onChange={(antiAlias) => set("lasso", { antiAlias })} />
           {tool === "polygon-lasso" && <span className="text-[11px] text-muted">Click to add points · double-click or Enter to close · Backspace removes a point</span>}
+          <SelectAndMaskButton />
         </Group>
       );
     case "magic-wand":
@@ -206,6 +220,17 @@ function ToolSpecific() {
           <Check label="Anti-alias" checked={o.wand.antiAlias} onChange={(antiAlias) => set("wand", { antiAlias })} />
           <Check label="Contiguous" checked={o.wand.contiguous} onChange={(contiguous) => set("wand", { contiguous })} />
           <Check label="Sample all layers" checked={o.wand.sampleMerged} onChange={(sampleMerged) => set("wand", { sampleMerged })} />
+          <SelectAndMaskButton />
+        </Group>
+      );
+    case "quick-selection":
+      return (
+        <Group>
+          <ModeControl value={o.quick.mode} onChange={(mode) => set("quick", { mode })} intersect={false} />
+          <Num label="Size" value={o.quick.size} onChange={(size) => set("quick", { size })} min={1} max={1000} unit="px" />
+          <Check label="Sample all layers" checked={o.quick.sampleAllLayers} onChange={(sampleAllLayers) => set("quick", { sampleAllLayers })} />
+          <Check label="Auto-Enhance" checked={o.quick.autoEnhance} onChange={(autoEnhance) => set("quick", { autoEnhance })} title="Refine the brushed edges when the drag ends" />
+          <SelectAndMaskButton />
         </Group>
       );
     case "bucket":

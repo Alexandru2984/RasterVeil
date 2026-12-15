@@ -10,6 +10,7 @@ export type ToolId =
   | "lasso"
   | "polygon-lasso"
   | "magic-wand"
+  | "quick-selection"
   | "crop"
   | "eyedropper"
   | "spot-heal"
@@ -64,6 +65,7 @@ export interface ToolOptions {
   marquee: { mode: CombineMode; feather: number; antiAlias: boolean; fixedRatio: number | null };
   lasso: { mode: CombineMode; feather: number; antiAlias: boolean };
   wand: { mode: CombineMode; tolerance: number; contiguous: boolean; antiAlias: boolean; sampleMerged: boolean };
+  quick: { mode: CombineMode; size: number; sampleAllLayers: boolean; autoEnhance: boolean };
   bucket: { tolerance: number; contiguous: boolean; antiAlias: boolean; sampleMerged: boolean; opacity: number; blendMode: BlendMode };
   gradient: { shape: GradientShape; reverse: boolean; dither: boolean; opacity: number; blendMode: BlendMode; preset: "fg-bg" | "fg-transparent" | "black-white" | "spectrum" };
   text: { family: string; size: number; align: TextAlign; bold: boolean; italic: boolean; lineHeight: number; tracking: number };
@@ -101,6 +103,7 @@ const DEFAULT_OPTIONS: ToolOptions = {
   marquee: { mode: "replace", feather: 0, antiAlias: true, fixedRatio: null },
   lasso: { mode: "replace", feather: 0, antiAlias: true },
   wand: { mode: "replace", tolerance: 32, contiguous: true, antiAlias: true, sampleMerged: false },
+  quick: { mode: "replace", size: 30, sampleAllLayers: false, autoEnhance: false },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleMerged: false, opacity: 1, blendMode: "normal" },
   gradient: { shape: "linear", reverse: false, dither: true, opacity: 1, blendMode: "normal", preset: "fg-bg" },
   text: { family: "Roboto", size: 48, align: "left", bold: false, italic: false, lineHeight: 1.2, tracking: 0 },

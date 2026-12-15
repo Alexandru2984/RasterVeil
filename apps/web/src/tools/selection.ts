@@ -1,8 +1,8 @@
-import type { CombineMode } from "@rasterveil/wasm-bridge";
+import type { CombineMode, QuickSelectOptions } from "@rasterveil/wasm-bridge";
 import { constrainSquare, distance, rectFrom, type Vec } from "../lib/geometry";
-import { run } from "../state/actions";
+import { run, runOn } from "../state/actions";
 import { useTools } from "../state/tools";
-import { contrastPath, docEllipse, docPoly, docRectPoints, handle, label } from "./draw";
+import { circle, contrastPath, crosshair, docEllipse, docPoly, docRectPoints, handle, label } from "./draw";
 import type { Tool, ToolContext, ToolEvent } from "./types";
 
 /** Selection mode from modifiers at pointer-down, else the option value. */
@@ -230,5 +230,135 @@ export const magicWandTool: Tool = {
       },
       { busy: "Selecting…" },
     );
+  },
+};
+
+// ------------------------------------------------------------------ quick selection
+
+/**
+ * One Quick Selection drag. Each batch runs a graph cut in the worker, so a
+ * new batch is sent only when the previous one has finished; points that
+ * arrive meanwhile are merged into the next batch.
+ */
+class QuickSession {
+  private readonly pending: { x: number; y: number }[] = [];
+  private readonly started: Promise<boolean>;
+  private chain: Promise<unknown>;
+  private scheduled = false;
+
+  constructor(
+    private readonly doc: number,
+    layer: number | null,
+    options: QuickSelectOptions,
+  ) {
+    this.started = runOn(doc, { cmd: "quick-select-begin", layer, options }, { quiet: true }).then((r) => r !== null);
+    this.chain = this.started;
+  }
+
+  add(p: Vec): void {
+    this.pending.push({ x: p.x, y: p.y });
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.chain = this.chain.then(async () => {
+      this.scheduled = false;
+      const points = this.pending.splice(0);
+      if (points.length > 0 && (await this.started)) {
+        // Not quiet: the returned info carries the new selection revision.
+        await runOn(this.doc, { cmd: "quick-select-add", points }, { silent: true });
+      }
+    });
+  }
+
+  async end(): Promise<void> {
+    await this.chain;
+    if (await this.started) await runOn(this.doc, { cmd: "quick-select-end" });
+  }
+
+  async cancel(): Promise<void> {
+    this.pending.length = 0;
+    await this.chain;
+    if (await this.started) await runOn(this.doc, { cmd: "quick-select-cancel" });
+  }
+}
+
+let quick: QuickSession | null = null;
+let quickHover: ToolEvent | null = null;
+
+/** Quick Selection modes: Shift adds, Alt subtracts; intersect is not offered. */
+function quickMode(e: ToolEvent | null, fallback: CombineMode, hasSelection: boolean): CombineMode {
+  const m = e ? modeFor(e, fallback, hasSelection) : fallback;
+  return m === "intersect" ? "add" : m;
+}
+
+export const quickSelectionTool: Tool = {
+  id: "quick-selection",
+  cursor: () => "none",
+  down(e, ctx) {
+    const t = useTools.getState();
+    const o = t.options.quick;
+    const mode = quickMode(e, o.mode, ctx.info.selection.active);
+    quick = new QuickSession(ctx.doc, o.sampleAllLayers ? null : ctx.info.activeLayer, {
+      mode,
+      size: o.size,
+      sampleAllLayers: o.sampleAllLayers,
+      autoEnhance: o.autoEnhance,
+    });
+    quick.add(e.doc);
+    // As in common editors, a new selection continues in Add mode.
+    if (o.mode === "replace") t.setOptions("quick", { mode: "add" });
+  },
+  drag(e, ctx, batch) {
+    quickHover = e;
+    if (quick) for (const b of batch) quick.add(b.doc);
+    ctx.redraw();
+  },
+  up() {
+    const s = quick;
+    quick = null;
+    void s?.end();
+  },
+  hover(e, ctx) {
+    quickHover = e;
+    ctx.redraw();
+  },
+  key(e) {
+    if (e.key === "Escape" && quick) {
+      void quick.cancel();
+      quick = null;
+      return true;
+    }
+    return false;
+  },
+  deactivate(ctx) {
+    if (quick) void quick.end();
+    quick = null;
+    quickHover = null;
+    ctx?.redraw();
+  },
+  overlay(g, ctx) {
+    if (!quickHover) return;
+    const o = useTools.getState().options.quick;
+    const c = ctx.toScreen(quickHover.doc);
+    const r = (o.size / 2) * ctx.view.zoom;
+    circle(g, c, r);
+    if (r < 8) crosshair(g, c, 4);
+    // + or − in the middle, like the brush cursor of common editors.
+    const mode = quickMode(quickHover, o.mode, ctx.info.selection.active);
+    if (mode === "replace" || r < 8) return;
+    const s = Math.min(5, r / 2);
+    g.save();
+    for (const [color, width] of [["rgba(0,0,0,0.8)", 3], ["#fff", 1]] as const) {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(c.x - s, c.y);
+      g.lineTo(c.x + s, c.y);
+      if (mode === "add") {
+        g.moveTo(c.x, c.y - s);
+        g.lineTo(c.x, c.y + s);
+      }
+      g.stroke();
+    }
+    g.restore();
   },
 };

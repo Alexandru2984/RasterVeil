@@ -4,7 +4,10 @@
 //! rasterized with tiny-skia's anti-aliased scan converter in bounded chunks
 //! so that very large selections never require a full-canvas buffer.
 
+pub mod graphcut;
+pub mod matting;
 pub mod outline;
+pub mod quick;
 pub mod wand;
 
 use engine_core::buffer::MaskBuf;

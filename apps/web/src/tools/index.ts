@@ -19,7 +19,7 @@ import {
   spotHealTool,
 } from "./paint";
 import { liquifyTool, patchTool } from "./retouch";
-import { lassoTool, magicWandTool, marqueeEllipseTool, marqueeRectTool, polygonLassoTool } from "./selection";
+import { lassoTool, magicWandTool, marqueeEllipseTool, marqueeRectTool, polygonLassoTool, quickSelectionTool } from "./selection";
 import type { Tool } from "./types";
 import { ellipseShapeTool, lineShapeTool, penTool, polygonShapeTool, rectShapeTool, textTool } from "./vector";
 
@@ -31,6 +31,7 @@ export const TOOLS: Record<ToolId, Tool> = {
   lasso: lassoTool,
   "polygon-lasso": polygonLassoTool,
   "magic-wand": magicWandTool,
+  "quick-selection": quickSelectionTool,
   crop: cropTool,
   eyedropper: eyedropperTool,
   "spot-heal": spotHealTool,
@@ -77,7 +78,12 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: "polygon-lasso", label: "Polygonal Lasso", key: "L" },
     ],
   },
-  { tools: [{ id: "magic-wand", label: "Magic Wand", key: "W" }] },
+  {
+    tools: [
+      { id: "quick-selection", label: "Quick Selection", key: "W" },
+      { id: "magic-wand", label: "Magic Wand", key: "W" },
+    ],
+  },
   { tools: [{ id: "crop", label: "Crop", key: "C" }] },
   { tools: [{ id: "eyedropper", label: "Eyedropper", key: "I" }] },
   {

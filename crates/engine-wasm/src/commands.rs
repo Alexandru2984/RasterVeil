@@ -5,7 +5,7 @@
 //! TypeScript mirror lives in `packages/wasm-bridge/src/commands.ts`.
 
 use engine_core::blend::BlendMode;
-use engine_core::geom::IRect;
+use engine_core::geom::{IRect, Point};
 use engine_core::ids::LayerId;
 use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::effects::LayerEffect;
@@ -19,6 +19,7 @@ use engine_tools::channels::{ChannelProps, CompositeChannel};
 use engine_tools::fill::{FillOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
+use engine_tools::refine::{QuickSelectOptions, RefineOptions};
 use engine_tools::region::Target;
 use engine_tools::retouch::ContentAwareFill;
 use engine_tools::select::{Modify, SelectShape};
@@ -285,6 +286,20 @@ pub enum Command {
         #[serde(default)]
         mode: CombineMode,
     },
+    QuickSelectBegin {
+        layer: Option<LayerId>,
+        options: QuickSelectOptions,
+    },
+    QuickSelectAdd {
+        points: Vec<Point>,
+    },
+    QuickSelectEnd,
+    QuickSelectCancel,
+    SelectAndMask {
+        layer: Option<LayerId>,
+        #[serde(default)]
+        options: RefineOptions,
+    },
     LoadSelection {
         id: LayerId,
         from_mask: bool,
@@ -538,6 +553,13 @@ impl Command {
         )
     }
 
+    pub fn is_quick_select_session(&self) -> bool {
+        matches!(
+            self,
+            Command::QuickSelectAdd { .. } | Command::QuickSelectEnd | Command::QuickSelectCancel
+        )
+    }
+
     pub fn is_liquify_session(&self) -> bool {
         matches!(
             self,
@@ -596,6 +618,7 @@ impl Command {
                 | Command::AddAdjustmentLayer { .. }
                 | Command::AddFillLayer { .. }
                 | Command::ColorRange { .. }
+                | Command::SelectAndMask { .. }
                 | Command::LoadSelection { .. }
                 | Command::LoadChannel { .. }
                 | Command::LoadCompositeChannel { .. }

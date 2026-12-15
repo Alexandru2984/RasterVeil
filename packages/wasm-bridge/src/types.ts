@@ -335,7 +335,7 @@ export interface DocInfo {
   /** Alpha channels, in panel order. */
   channels: ChannelInfo[];
   channelsRevision: number;
-  session: "none" | "stroke" | "liquify" | "preview";
+  session: "none" | "stroke" | "quick-select" | "liquify" | "preview";
   memory: MemoryStats;
   derivedWarnings: { layer: LayerId; message: string }[];
 }

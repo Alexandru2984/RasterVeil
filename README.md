@@ -58,6 +58,8 @@ Every filter has a live preview.
 - The CPU engine is multithreaded: compositing, filters, the histogram and tile I/O run on a pool of workers sharing the engine's memory. Results are bit-identical with any thread count. Pages without cross-origin isolation get the single-threaded build. See [docs/architecture/wasm-threads.md](docs/architecture/wasm-threads.md).
 
 ### Selection
+- Quick Selection tool (W): brush over an object and the selection grows to its edges (graph cut with color models, solved around each stroke); Shift adds, Alt subtracts, Auto-Enhance refines the brushed edges.
+- Select and Mask (Alt+Ctrl+R): edge refinement by matting within a radius of the selection edge (color sampling and a guided filter), Smooth, Feather, Contrast, Shift Edge, color decontamination, and output to the selection, a layer mask, a new layer or a new layer with a mask. Views: Overlay, On Black, On White, Black & White, Marching Ants, On Layers.
 - Feather, grow, shrink, border, smooth and color range.
 - Alpha channels: Select ▸ Save Selection and Load Selection (new, add, subtract, intersect, invert), selections from the image's luminosity or its red, green or blue channel, and a Channels panel to show, edit, rename, recolor, reorder, duplicate and delete channels. Channels are saved in projects and PSD files.
 - Quick Mask (Q): brushes, fills, gradients, filters and adjustments edit the selection itself, shown as a red overlay; alpha channels are edited the same way.

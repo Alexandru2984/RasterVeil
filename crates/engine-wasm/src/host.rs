@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 enum Session {
     Stroke(Box<Stroke>),
+    QuickSelect(Box<engine_tools::refine::QuickSelect>),
     Liquify(LiquifySession),
     Preview {
         label: String,
@@ -39,6 +40,7 @@ impl Session {
     fn allows(&self, cmd: &Command) -> bool {
         match self {
             Session::Stroke(_) => cmd.is_stroke_session(),
+            Session::QuickSelect(_) => cmd.is_quick_select_session(),
             Session::Liquify(_) => cmd.is_liquify_session(),
             Session::Preview { .. } => cmd.is_preview_session(),
         }
@@ -452,6 +454,7 @@ impl EngineHost {
                 "finish the current operation first".into(),
             )),
             None if cmd.is_stroke_session()
+                || cmd.is_quick_select_session()
                 || cmd.is_liquify_session()
                 || cmd.is_preview_session() =>
             {
@@ -650,6 +653,7 @@ impl EngineHost {
         let st = self.doc(doc_id)?;
         let session = match &st.session {
             Some(Session::Stroke(_)) => "stroke",
+            Some(Session::QuickSelect(_)) => "quick-select",
             Some(Session::Liquify(_)) => "liquify",
             Some(Session::Preview { .. }) => "preview",
             None => "none",
@@ -1529,6 +1533,42 @@ fn run(
             };
             select::magic_wand_select(doc, layer, x, y, o, sample_merged, mode)?;
             Value::Null
+        }
+        Command::QuickSelectBegin { layer, options } => {
+            let s = refine::QuickSelect::begin(doc, layer, options)?;
+            st.session = Some(Session::QuickSelect(Box::new(s)));
+            Value::Null
+        }
+        Command::QuickSelectAdd { points } => {
+            if points.len() > 10_000 {
+                return Err(EngineError::InvalidParameter(
+                    "too many points in one batch".into(),
+                ));
+            }
+            let Some(Session::QuickSelect(s)) = st.session.as_mut() else {
+                return Err(EngineError::Noop("no active Quick Selection"));
+            };
+            json!(s.add_points(&mut st.doc, &points)?)
+        }
+        Command::QuickSelectEnd => match st.session.take() {
+            Some(Session::QuickSelect(s)) => json!(s.end(&mut st.doc)?),
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no active Quick Selection"));
+            }
+        },
+        Command::QuickSelectCancel => match st.session.take() {
+            Some(Session::QuickSelect(s)) => {
+                s.cancel(&mut st.doc);
+                Value::Null
+            }
+            other => {
+                st.session = other;
+                return Err(EngineError::Noop("no active Quick Selection"));
+            }
+        },
+        Command::SelectAndMask { layer, options } => {
+            json!(refine::select_and_mask(doc, layer, options)?.map(|id| id.0))
         }
         Command::ColorRange {
             color,

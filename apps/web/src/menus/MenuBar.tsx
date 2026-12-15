@@ -133,6 +133,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "select.inverse",
       "-",
       "select.color-range",
+      "select.select-and-mask",
       { label: "Modify", items: ["select.border", "select.smooth", "select.expand", "select.contract", "select.feather"] },
       "-",
       "select.quick-mask",

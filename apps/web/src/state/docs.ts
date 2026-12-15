@@ -2,6 +2,9 @@ import { create } from "zustand";
 import type { DocInfo, LayerId, LayerInfo, RendererState, Target } from "@rasterveil/wasm-bridge";
 import type { ViewParams } from "../lib/geometry";
 
+/** How Select and Mask shows the selection while its dialog is open. */
+export type SelectionView = "overlay" | "on-black" | "on-white" | "black-white" | "marching-ants" | "on-layers";
+
 export interface DocEntry {
   id: number;
   info: DocInfo;
@@ -23,6 +26,8 @@ export interface DocEntry {
   target: Target;
   /** Channels panel view: composite shown, and alpha channels shown over it. */
   channelView: { composite: boolean; shown: number[] };
+  /** Select and Mask view mode while its dialog is open. */
+  selectionView: SelectionView | null;
   /** Linked cloud project and the version this document is based on. */
   cloud: { id: string; version: number } | null;
 }
@@ -41,7 +46,7 @@ interface DocsState {
   renderer: RendererState | null;
   /** Incremented when the viewport needs a new canvas element. */
   canvasEpoch: number;
-  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "cloud"> & Partial<DocEntry>) => void;
+  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "selectionView" | "cloud"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
@@ -63,7 +68,7 @@ export const useDocs = create<DocsState>((set) => ({
   canvasEpoch: 0,
   add: (entry) =>
     set((s) => ({
-      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, cloud: null, ...entry } },
+      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, selectionView: null, cloud: null, ...entry } },
       order: [...s.order, entry.id],
       active: entry.id,
     })),

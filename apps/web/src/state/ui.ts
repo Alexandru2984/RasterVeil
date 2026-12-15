@@ -35,6 +35,7 @@ export type DialogState =
   | { kind: "displace" }
   | { kind: "confirm-close"; doc: number }
   | { kind: "save-selection" }
+  | { kind: "select-and-mask" }
   | { kind: "load-selection"; channel?: number }
   | { kind: "channel-options"; channel: number };
 

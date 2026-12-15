@@ -13,6 +13,7 @@ pub mod content_aware;
 pub mod fill;
 pub mod layers;
 pub mod liquify;
+pub mod refine;
 pub mod region;
 pub mod retouch;
 pub mod select;

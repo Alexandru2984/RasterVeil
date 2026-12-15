@@ -15,7 +15,7 @@ import { TOOLS } from "../tools";
 import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../tools/move";
 import { panBy } from "../tools/navigation";
 import type { ToolContext, ToolEvent } from "../tools/types";
-import { MaskOverlay } from "./maskOverlay";
+import { MaskOverlay, hidesAnts } from "./maskOverlay";
 import { TextEditor } from "./TextEditor";
 import { Welcome } from "./Welcome";
 
@@ -260,8 +260,9 @@ export function Viewport() {
       const ui = useUi.getState();
       maskOverlay.draw(g, ctx.doc, ctx.view, s.w, s.h, s.dpr);
       drawCanvasBorder(g, ctx);
-      // In Quick Mask mode the tint shows the selection instead of its outline.
-      if (ui.showSelection && entryRef.current?.target !== "selection") drawSelection(g, ctx, outlineRef.current, phase);
+      // The Quick Mask and Select and Mask views show the selection instead of its outline.
+      const e = entryRef.current;
+      if (ui.showSelection && !(e && hidesAnts(e))) drawSelection(g, ctx, outlineRef.current, phase);
       if (ui.showGuides) drawGuides(g, ctx);
       TOOLS[useTools.getState().tool].overlay?.(g, ctx);
       if (ui.showRulers && Math.abs(ctx.view.rotation) < 1e-9) drawRulers(g, ctx);

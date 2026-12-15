@@ -34,6 +34,38 @@ export interface ChannelProps {
 }
 export type Resample = "nearest" | "bilinear" | "bicubic" | "lanczos3";
 export type CombineMode = "replace" | "add" | "subtract" | "intersect";
+
+/** Quick Selection brush options; `mode` is replace, add or subtract. */
+export interface QuickSelectOptions {
+  mode?: CombineMode;
+  /** Brush diameter in pixels (1–1000). */
+  size: number;
+  sampleAllLayers?: boolean;
+  /** Refines the brushed edges when the drag ends. */
+  autoEnhance?: boolean;
+}
+
+export type RefineOutput = "selection" | "layer-mask" | "new-layer" | "new-layer-with-mask";
+
+/** Select and Mask settings (all optional; defaults leave the selection unchanged). */
+export interface RefineOptions {
+  /** Edge detection radius in pixels (0–250). */
+  radius?: number;
+  /** 0–100. */
+  smooth?: number;
+  /** Pixels (0–250). */
+  feather?: number;
+  /** Percent (0–100). */
+  contrast?: number;
+  /** Percent (−100–100). */
+  shiftEdge?: number;
+  /** Needs a new-layer output. */
+  decontaminate?: boolean;
+  /** Percent (0–100). */
+  decontaminateAmount?: number;
+  sampleAllLayers?: boolean;
+  output?: RefineOutput;
+}
 export type StrokeLocation = "inside" | "center" | "outside";
 export type NewMask = "reveal-all" | "hide-all" | "reveal-selection" | "hide-selection" | "from-transparency";
 export type Anchor = "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right";
@@ -261,6 +293,12 @@ export type Command =
       mode?: CombineMode;
     }
   | { cmd: "color-range"; color: [number, number, number]; fuzziness: number; mode?: CombineMode }
+  | { cmd: "quick-select-begin"; layer: LayerId | null; options: QuickSelectOptions }
+  | { cmd: "quick-select-add"; points: { x: number; y: number }[] }
+  | { cmd: "quick-select-end" }
+  | { cmd: "quick-select-cancel" }
+  /** Returns the new layer's id for the layer outputs. */
+  | { cmd: "select-and-mask"; layer: LayerId | null; options: RefineOptions }
   | { cmd: "load-selection"; id: LayerId; from_mask: boolean; invert?: boolean; mode?: CombineMode }
   | { cmd: "save-selection"; channel?: number | null; name?: string | null; mode?: CombineMode }
   | { cmd: "load-channel"; channel: number; invert?: boolean; mode?: CombineMode }
@@ -324,8 +362,9 @@ export type Command =
 export type CommandName = Command["cmd"];
 
 /** Commands accepted while the corresponding session is open. */
-export const SESSION_COMMANDS: Readonly<Record<"stroke" | "liquify" | "preview", ReadonlySet<CommandName>>> = {
+export const SESSION_COMMANDS: Readonly<Record<"stroke" | "quick-select" | "liquify" | "preview", ReadonlySet<CommandName>>> = {
   stroke: new Set<CommandName>(["stroke-add", "stroke-end", "stroke-cancel"]),
+  "quick-select": new Set<CommandName>(["quick-select-add", "quick-select-end", "quick-select-cancel"]),
   liquify: new Set<CommandName>(["liquify-dab", "liquify-end-stroke", "liquify-reset", "liquify-commit", "liquify-cancel"]),
   preview: new Set<CommandName>(["preview-set", "preview-commit", "preview-cancel"]),
 };

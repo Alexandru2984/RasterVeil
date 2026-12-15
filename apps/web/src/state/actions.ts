@@ -193,7 +193,11 @@ export class Preview {
   private inflight = false;
   private readonly doc: number;
 
-  constructor(private readonly label: string) {
+  /** `withInfo`: refresh document info after each update (selection previews). */
+  constructor(
+    private readonly label: string,
+    private readonly withInfo = false,
+  ) {
     const doc = useDocs.getState().active;
     if (doc === null) throw new Error("no document");
     this.doc = doc;
@@ -227,7 +231,7 @@ export class Preview {
       const c = this.pending.command;
       this.pending = null;
       useDocs.getState().patch(this.doc, { busy: "Previewing…" });
-      await runOn(this.doc, { cmd: "preview-set", command: c }, { quiet: true });
+      await runOn(this.doc, { cmd: "preview-set", command: c }, { quiet: !this.withInfo });
     }
     useDocs.getState().patch(this.doc, { busy: null });
     this.inflight = false;

@@ -4,11 +4,24 @@
 import type { IRect } from "@rasterveil/wasm-bridge";
 import { engine } from "../engine/client";
 import { apply, docToScreen, screenToDoc, type ViewParams } from "../lib/geometry";
-import type { DocEntry } from "../state/docs";
+import type { DocEntry, SelectionView } from "../state/docs";
 
 /** Photoshop's Quick Mask default: masked areas tinted red at 50 %. */
 export const QUICK_MASK_COLOR: [number, number, number] = [255, 0, 0];
 export const QUICK_MASK_OPACITY = 0.5;
+
+/** Select and Mask view modes drawn as a plane over the image. */
+const SELECTION_VIEWS: Partial<Record<SelectionView, Omit<Plane, "key" | "channel">>> = {
+  overlay: { gray: false, color: QUICK_MASK_COLOR, opacity: QUICK_MASK_OPACITY },
+  "on-black": { gray: false, color: [0, 0, 0], opacity: 1 },
+  "on-white": { gray: false, color: [255, 255, 255], opacity: 1 },
+  "black-white": { gray: true, color: [0, 0, 0], opacity: 1 },
+};
+
+/** Whether the marching ants are hidden for this document's overlays. */
+export function hidesAnts(entry: DocEntry): boolean {
+  return entry.target === "selection" || (entry.selectionView !== null && entry.selectionView !== "marching-ants");
+}
 
 /** Largest overlay bitmap, in pixels (the view is sampled down to fit). */
 const MAX_PIXELS = 4 << 20;
@@ -36,6 +49,9 @@ export function overlayPlanes(entry: DocEntry): Plane[] {
     .filter((c) => shown.includes(c.id))
     .map((c, i) => ({ key: `c${c.id}:${c.color.join()}:${c.opacity}`, channel: c.id, gray: !composite && i === 0, color: c.color, opacity: c.opacity }));
   if (entry.target === "selection") planes.push({ key: "qm", channel: null, gray: false, color: QUICK_MASK_COLOR, opacity: QUICK_MASK_OPACITY });
+  const sv = entry.selectionView ? SELECTION_VIEWS[entry.selectionView] : undefined;
+  // Without a selection everything counts as selected, as for the Quick Mask.
+  if (sv && entry.info.selection.active) planes.push({ key: `sv:${entry.selectionView ?? ""}`, channel: null, ...sv });
   return planes;
 }
 
