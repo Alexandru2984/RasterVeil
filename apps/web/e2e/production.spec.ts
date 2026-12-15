@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { REPORT_ONLY } from "./console";
 
 // Deployment checks that only make sense against the real server stack
 // (NGINX headers, cross-origin isolation, service worker).
@@ -7,7 +8,8 @@ test.skip(!process.env.RV_E2E_BASE_URL, "RV_E2E_BASE_URL not set");
 test("serves an isolated, CSP-clean app with a working engine and service worker", async ({ page }) => {
   const problems: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error" || /Content Security Policy|Refused to/.test(m.text())) problems.push(m.text());
+    const text = m.text();
+    if ((m.type() === "error" || /Content[- ]Security[- ]Policy|Refused to/.test(text)) && !REPORT_ONLY.test(text)) problems.push(text);
   });
   page.on("pageerror", (e) => problems.push(e.message));
 

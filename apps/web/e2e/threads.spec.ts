@@ -5,11 +5,12 @@
 // builds must export byte-identical images.
 
 import { expect, test, type Page } from "@playwright/test";
+import { REPORT_ONLY } from "./console";
 
 async function open(page: Page, query: string, errors: string[]) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text())) errors.push(m.text());
+    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text()) && !REPORT_ONLY.test(m.text())) errors.push(m.text());
   });
   await page.goto(`/${query}`);
   await expect(page.getByRole("button", { name: "New…" })).toBeEnabled();

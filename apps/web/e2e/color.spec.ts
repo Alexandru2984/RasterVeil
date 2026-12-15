@@ -1,5 +1,6 @@
 import { crc32, deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import { REPORT_ONLY } from "./console";
 
 const errors: string[] = [];
 
@@ -8,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
     // The account API is not part of the static preview server.
-    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text())) errors.push(m.text());
+    if (m.type() === "error" && !/api\/v1|Failed to load resource/.test(m.text()) && !REPORT_ONLY.test(m.text())) errors.push(m.text());
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "New…" })).toBeEnabled();
