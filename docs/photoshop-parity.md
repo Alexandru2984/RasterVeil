@@ -10,6 +10,7 @@ Last reviewed: 2026-12-15. The status columns describe the code on `main`.
 |---|---|
 | Documents | 8/16/32-bit RGB, tiles, layers, groups, clipping, masks, 27 blend modes, adjustment and fill layers, smart objects with smart filters, layer styles, text and shape layers, PSD/PSB and OpenRaster, ICC profiles |
 | Tools | Move, transform (free, skew, distort, perspective, mesh warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, brush, clone, eraser, gradient, bucket, blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
+| Camera Raw | Camera Raw Filter (white balance, exposure, tone, texture, clarity, dehaze, vibrance, color mixer, color grading, noise reduction, sharpening, vignette), also as a smart filter; DNG import developed with the file's camera profile |
 | Adjustments | Brightness/Contrast, Exposure, Gamma, Levels, Curves, Hue/Saturation, Vibrance, Color Balance, White Balance, Channel Mixer, Black & White, Invert, Threshold, Posterize, Gradient Map, Photo Filter, Selective Color, 3D LUT, Shadows/Highlights |
 | Filters | Gaussian, box, motion, spin, zoom, surface and bilateral blur; median; sharpen, unsharp mask, high pass; noise; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither; morphology; frequency filters; twirl, pinch, wave, polar coordinates, displace, lens correction; liquify |
 | Selection | Quick Selection, Select and Mask (edge refinement, smooth, feather, contrast, shift edge, color decontamination, output to selection, layer mask or new layer), Color Range, feather, expand, contract, border, smooth, transparency and mask as selection, alpha channels, Save/Load Selection, Quick Mask, luminosity selection |
@@ -24,7 +25,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 1 | Content-Aware Fill, content-aware Spot Healing | P1 | Multiscale PatchMatch completion (Wexler 2007, Barnes 2009) | Done |
 | 2 | Channels panel, alpha channels, Save/Load Selection, Quick Mask | P1 | Document-level channel store, saved in `.rvl` and PSD | Done (alpha channels; color channels load as selections only) |
 | 3 | Select and Mask (refine edge, decontaminate colors), Quick Selection tool | P1 | Guided-filter matting; graph cut on brushed seeds | Done (no Refine Edge Brush, Smart Radius or brushes inside the dialog) |
-| 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Planned |
+| 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Done (DNG only: proprietary raw files need conversion to DNG; adjustments apply to the rendered 16-bit image) |
 | 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Planned |
 | 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Planned |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Planned |
@@ -49,3 +50,13 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Engine: `crates/engine-tools/src/content_aware.rs`. It builds an image pyramid and refines a patch nearest-neighbour field coarse to fine with PatchMatch. It then votes on similarity-weighted patches, and copies the best patch centres in a last pass so fine texture (grass, noise) stays sharp.
 - Results are identical with any number of threads.
 - Limit: 8 MP for the selection and its sampling area together. The sampling band shrinks to fit.
+
+### Camera Raw Filter and DNG import
+
+- Filter ▸ Camera Raw Filter… (Shift+Ctrl+A) on pixel layers, and as a smart filter on smart objects. Panels: Basic, Detail, Color Mixer, Color Grading, Effects.
+- Opening a DNG develops it with its camera profile into 16-bit Adobe RGB and opens Camera Raw over it.
+- Engine: `crates/engine-filters/src/camera_raw.rs` and `crates/engine-codecs/src/dng/`. The algorithms, the differences from Adobe Camera Raw and the verification against LibRaw are in [algorithms/camera-raw.md](algorithms/camera-raw.md).
+- Limits:
+  - Proprietary raw formats need conversion to DNG.
+  - Without a ProfileToneCurve in the file, the default rendering is scene-referred rather than Adobe's unpublished default curve.
+  - Adjustments apply to the rendered image, so clipped highlights cannot be recovered.

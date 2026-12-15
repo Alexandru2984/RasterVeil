@@ -37,6 +37,7 @@ fn interp_filter(i: Interpolation) -> Filter {
 pub fn render_smart(
     so: &SmartObjectContent,
     depth: engine_core::pixel::BitDepth,
+    space: engine_color::spaces::ColorSpace,
     clip: IRect,
 ) -> EngineResult<RasterContent> {
     let h = Homography::from_affine(&so.transform);
@@ -98,7 +99,18 @@ pub fn render_smart(
         interp_filter(so.interpolation),
     )?;
     for f in active {
-        let filtered = f.filter.apply(&cur, area)?;
+        // Camera Raw develops in the document's color space; its frame is
+        // the filtered area (a global filter here).
+        let filtered = match &f.filter {
+            engine_filters::Filter::CameraRaw(c) => {
+                let mut c = c.clone();
+                c.space = space;
+                c.frame = None;
+                c.haze = None;
+                c.apply(&cur, area)?
+            }
+            other => other.apply(&cur, area)?,
+        };
         let mut next = cur.clone();
         let opacity = f.opacity.clamp(0.0, 1.0);
         if f.blend_mode == BlendMode::Normal {
@@ -128,6 +140,7 @@ pub fn render_smart(
 pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId, String)> {
     let clip = render_clip(doc);
     let depth = doc.depth();
+    let space = doc.color_space;
     let mut warnings = Vec::new();
     for id in doc.stale_layers() {
         let Some(layer) = doc.layer(id) else { continue };
@@ -140,7 +153,7 @@ pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId
                 Err(e) => Err(e),
             },
             LayerKind::Shape(s) => engine_vector::render_shape(s, depth, clip),
-            LayerKind::SmartObject(s) => render_smart(s, depth, clip),
+            LayerKind::SmartObject(s) => render_smart(s, depth, space, clip),
             _ => continue,
         };
         let content = match result {

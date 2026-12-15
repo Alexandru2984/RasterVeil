@@ -59,6 +59,20 @@ fn filters(c: &mut Criterion) {
     g.bench_function("median_r2_1024", |b| {
         b.iter(|| engine_filters::blur::median(black_box(&buf), 2, rect).expect("median"))
     });
+    // Camera Raw as in a typical edit: tone, local contrast, color.
+    let cr = engine_filters::CameraRaw {
+        exposure: 0.3,
+        contrast: 20.0,
+        highlights: -40.0,
+        shadows: 30.0,
+        clarity: 20.0,
+        vibrance: 20.0,
+        frame: Some(rect),
+        ..Default::default()
+    };
+    g.bench_function("camera_raw_basic_1024", |b| {
+        b.iter(|| cr.apply(black_box(&buf), rect).expect("camera raw"))
+    });
     g.finish();
 }
 

@@ -45,6 +45,14 @@ All of them are available destructively or as adjustment layers.
 - **Frequency:** FFT low-pass and high-pass.
 - **Distort:** twirl, pinch, wave, polar coordinates, lens correction, displace.
 
+- **Camera Raw Filter** (Shift+Ctrl+A):
+  - white balance, exposure, contrast, highlights, shadows, whites, blacks;
+  - texture, clarity, dehaze, vibrance, saturation;
+  - an eight-band color mixer and color grading wheels;
+  - luminance and color noise reduction, sharpening, vignette.
+
+  It is also available as a smart filter.
+
 Every filter has a live preview.
 
 ### Rendering
@@ -70,7 +78,7 @@ Every filter has a live preview.
 - Embedded ICC profiles are applied when images are opened or placed: the pixels are converted into the smallest working space that holds the profile's colors, or kept unmanaged if preferred. Exports embed the document's profile, and can convert to sRGB. Non-sRGB documents are converted to sRGB for display. See [docs/architecture/color-management.md](docs/architecture/color-management.md).
 
 ### File formats
-- **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF and OpenEXR.
+- **Open:** PNG, JPEG, WebP, GIF, BMP, TIFF, OpenEXR and DNG camera raw (developed with the file's camera profile into 16-bit Adobe RGB, then opened in Camera Raw; proprietary raw formats need conversion to DNG). See [docs/algorithms/camera-raw.md](docs/algorithms/camera-raw.md).
 - **Layered interchange:** Photoshop PSD/PSB (open: RGB and grayscale, 8/16/32-bit, groups, masks, blend modes) and OpenRaster (open and export). Layered PSD export at 8 or 16 bits. See [docs/file-formats/psd.md](docs/file-formats/psd.md) and [docs/file-formats/ora.md](docs/file-formats/ora.md).
 - **Open through the browser decoder:** AVIF, HEIF and JPEG XL, where the browser supports them. SVG is rasterized.
 - **Export:** PNG, JPEG, WebP, TIFF, OpenEXR, BMP, GIF, layered PSD and OpenRaster.

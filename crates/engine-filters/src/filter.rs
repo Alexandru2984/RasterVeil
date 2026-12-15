@@ -1,6 +1,7 @@
 //! Serializable filter definitions and dispatch.
 
 use crate::blur::{self, gaussian_halo};
+use crate::camera_raw::CameraRaw;
 use crate::distort;
 use crate::freq;
 use crate::morph::{self, MorphOp};
@@ -137,6 +138,7 @@ pub enum Filter {
         highlights: f32,
         radius: f32,
     },
+    CameraRaw(Box<CameraRaw>),
 }
 
 impl Filter {
@@ -172,6 +174,7 @@ impl Filter {
             Filter::PolarCoordinates => "Polar Coordinates",
             Filter::LensCorrection { .. } => "Lens Correction",
             Filter::ShadowsHighlights { .. } => "Shadows/Highlights",
+            Filter::CameraRaw(_) => "Camera Raw Filter",
         }
     }
 
@@ -222,6 +225,7 @@ impl Filter {
             Filter::ShadowsHighlights { radius, .. } if !(fin(&[*radius]) && *radius <= 500.0) => {
                 bad("radius out of range")
             }
+            Filter::CameraRaw(c) => c.validate().map_err(EngineError::InvalidParameter),
             _ => Ok(()),
         }
     }
@@ -274,6 +278,11 @@ impl Filter {
             | Filter::Wave { .. }
             | Filter::PolarCoordinates
             | Filter::LensCorrection { .. } => Halo::Global,
+            // Radii follow the frame; without one the region is the frame.
+            Filter::CameraRaw(c) => match c.frame {
+                Some(f) => Halo::Pixels(c.halo(f)),
+                None => Halo::Global,
+            },
         }
     }
 
@@ -376,6 +385,7 @@ impl Filter {
                 highlights,
                 radius,
             } => stylize::shadows_highlights(input, *shadows, *highlights, *radius, out)?,
+            Filter::CameraRaw(c) => c.apply(input, out)?,
         };
         Ok(r)
     }
@@ -513,6 +523,13 @@ mod tests {
                 highlights: 0.5,
                 radius: 4.0,
             },
+            Filter::CameraRaw(Box::new(CameraRaw {
+                exposure: 0.5,
+                clarity: 30.0,
+                dehaze: 20.0,
+                vibrance: 20.0,
+                ..Default::default()
+            })),
         ];
         for f in filters {
             let out = f

@@ -41,6 +41,8 @@ const adjustmentItems = (asLayer: boolean): Entry[] => [
 ];
 
 const filterItems: Entry[] = [
+  "filter.camera-raw",
+  "-",
   ...FILTER_GROUPS.map(
     (g): Entry => ({
       label: g,

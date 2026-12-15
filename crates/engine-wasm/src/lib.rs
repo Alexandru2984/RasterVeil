@@ -865,4 +865,55 @@ mod tests {
             Some(0)
         );
     }
+    #[test]
+    fn camera_raw_filter_from_the_web_settings() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("C", 64, 48, None, None).expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0}}}),
+        );
+        // The settings object as the web app builds it.
+        let wheel = json!({"hue": 0, "saturation": 0, "luminance": 0});
+        let filter = json!({
+            "type": "camera-raw",
+            "temperature": 0, "tint": 0, "exposure": 1, "contrast": 0, "highlights": 0,
+            "shadows": 0, "whites": 0, "blacks": 0, "texture": 0, "clarity": 10,
+            "dehaze": 20, "vibrance": 0, "saturation": 0,
+            "hsl": [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+            "grading": {"shadows": wheel, "midtones": wheel, "highlights": wheel, "global": wheel,
+                "blending": 50, "balance": 0},
+            "sharpening": {"amount": 0, "radius": 1, "detail": 25, "masking": 0},
+            "noiseReduction": 0, "colorNoiseReduction": 0,
+            "vignette": {"amount": -50, "midpoint": 50, "roundness": 0, "feather": 50, "highlights": 0}
+        });
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "apply-filter", "id": layer, "filter": filter}),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .and_then(|l| l.last())
+                .cloned(),
+            Some(json!("Camera Raw Filter"))
+        );
+        let center = h.sample_color(doc, 32, 24, 0, true, None).expect("sample");
+        let corner = h.sample_color(doc, 0, 0, 0, true, None).expect("sample");
+        assert!(center[0] > 0.6, "one stop brighter: {center:?}");
+        assert!(
+            corner[0] < center[0] - 0.05,
+            "vignette: {corner:?} vs {center:?}"
+        );
+        // Out-of-range values are refused.
+        let mut bad = filter.clone();
+        bad["exposure"] = json!(12);
+        let cmd =
+            serde_json::from_value(json!({"cmd": "apply-filter", "id": layer, "filter": bad}))
+                .expect("cmd");
+        assert!(h.execute(doc, cmd).is_err());
+    }
 }

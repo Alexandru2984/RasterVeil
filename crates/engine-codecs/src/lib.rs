@@ -8,8 +8,11 @@
 //!   flattening, palette quantization) as a warning for the user.
 //!
 //! Supported natively: PNG, JPEG, WebP (lossless encode), BMP, GIF (first
-//! frame), TIFF, OpenEXR. AVIF/HEIF/JPEG XL are detected so the frontend
-//! can fall back to the browser's decoder where available.
+//! frame), TIFF, OpenEXR and DNG camera raw ([`dng`]). AVIF/HEIF/JPEG XL
+//! are detected so the frontend can fall back to the browser's decoder
+//! where available.
+
+pub mod dng;
 
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::pixel::{BitDepth, Rgba};
@@ -34,6 +37,7 @@ pub enum Format {
     Jxl,
     Svg,
     Ora,
+    Dng,
     Unknown,
 }
 
@@ -54,6 +58,7 @@ impl Format {
             Format::Jxl => "image/jxl",
             Format::Svg => "image/svg+xml",
             Format::Ora => "image/openraster",
+            Format::Dng => "image/x-adobe-dng",
             Format::Unknown => "application/octet-stream",
         }
     }
@@ -82,6 +87,7 @@ impl Format {
             Format::Jxl => "jxl",
             Format::Svg => "svg",
             Format::Ora => "ora",
+            Format::Dng => "dng",
             Format::Unknown => "bin",
         }
     }
@@ -97,6 +103,7 @@ impl Format {
                 | Format::Gif
                 | Format::Tiff
                 | Format::Exr
+                | Format::Dng
         )
     }
 }
@@ -118,7 +125,11 @@ pub fn sniff(b: &[u8]) -> Format {
     } else if starts(b"GIF87a") || starts(b"GIF89a") {
         Format::Gif
     } else if starts(b"II*\0") || starts(b"MM\0*") {
-        Format::Tiff
+        if dng::is_dng(b) {
+            Format::Dng
+        } else {
+            Format::Tiff
+        }
     } else if starts(&[0x76, 0x2F, 0x31, 0x01]) {
         Format::Exr
     } else if starts(b"8BPS") {
@@ -262,6 +273,14 @@ fn orientation_code(o: image::metadata::Orientation) -> u8 {
 /// Decodes a supported raster format.
 pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage> {
     let format = sniff(bytes);
+    if format == Format::Dng {
+        return dng::decode(bytes, limits);
+    }
+    if format == Format::Tiff && dng::is_proprietary_raw(bytes) {
+        return Err(EngineError::Decode(
+            "this is a proprietary camera raw file; convert it to DNG (for example with Adobe DNG Converter) to open it".into(),
+        ));
+    }
     let image_format = match format {
         Format::Png => image::ImageFormat::Png,
         Format::Jpeg => image::ImageFormat::Jpeg,

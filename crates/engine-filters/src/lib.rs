@@ -8,6 +8,7 @@
 
 pub mod adjust;
 pub mod blur;
+pub mod camera_raw;
 pub mod curves;
 pub mod distort;
 pub mod filter;
@@ -18,5 +19,6 @@ pub mod resample;
 pub mod stylize;
 
 pub use adjust::{Adjustment, PreparedAdjustment};
+pub use camera_raw::CameraRaw;
 pub use filter::{Filter, Halo};
 pub use generate::{Gradient, GradientFill, GradientShape};

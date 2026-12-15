@@ -5,6 +5,7 @@ import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, 
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
+import { CameraRawDialog } from "./CameraRawDialog";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -62,6 +63,8 @@ export function DialogHost() {
       return <SaveSelectionDialog key={key} />;
     case "select-and-mask":
       return <SelectAndMaskDialog key={key} />;
+    case "camera-raw":
+      return <CameraRawDialog key={key} />;
     case "load-selection":
       return <LoadSelectionDialog key={key} channel={d.channel} />;
     case "channel-options":

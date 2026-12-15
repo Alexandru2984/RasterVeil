@@ -187,9 +187,58 @@ export type Filter =
   | { type: "wave"; amplitude: number; wavelength: number; horizontal: boolean }
   | { type: "polar-coordinates" }
   | { type: "lens-correction"; k1: number; k2: number; scale: number }
-  | { type: "shadows-highlights"; shadows: number; highlights: number; radius: number };
+  | { type: "shadows-highlights"; shadows: number; highlights: number; radius: number }
+  | ({ type: "camera-raw" } & CameraRawSettings);
 
 export type FilterType = Filter["type"];
+
+/** A Color Grading wheel: hue 0–360, saturation 0–100, luminance −100–100. */
+export interface CameraRawWheel {
+  hue: number;
+  saturation: number;
+  luminance: number;
+}
+
+/**
+ * Camera Raw Filter settings. Sliders are −100–100 unless noted; the
+ * defaults (all zero) leave the image unchanged. The engine supplies the
+ * frame, the color space and Dehaze's atmospheric light.
+ */
+export interface CameraRawSettings {
+  temperature: number;
+  tint: number;
+  /** Stops, −5–5. */
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  texture: number;
+  clarity: number;
+  dehaze: number;
+  vibrance: number;
+  saturation: number;
+  /** [hue, saturation, luminance] for red, orange, yellow, green, aqua, blue, purple and magenta. */
+  hsl: [number, number, number][];
+  grading: {
+    shadows: CameraRawWheel;
+    midtones: CameraRawWheel;
+    highlights: CameraRawWheel;
+    global: CameraRawWheel;
+    /** 0–100. */
+    blending: number;
+    balance: number;
+  };
+  /** Amount 0–150, radius 0.5–3 px, detail and masking 0–100. */
+  sharpening: { amount: number; radius: number; detail: number; masking: number };
+  /** 0–100. */
+  noiseReduction: number;
+  /** 0–100. */
+  colorNoiseReduction: number;
+  /** Amount −100–100; midpoint, feather and highlights 0–100; roundness −100–100. */
+  vignette: { amount: number; midpoint: number; roundness: number; feather: number; highlights: number };
+}
 
 export type StrokePosition = "outside" | "inside" | "center";
 type Rgb = [number, number, number];
@@ -398,7 +447,7 @@ export interface IccProfileInfo {
   error?: string;
 }
 
-export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "unknown";
+export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "dng" | "unknown";
 
 export interface EncodeOptions {
   format: ImageFormat;

@@ -14,7 +14,7 @@ use engine_core::ids::LayerId;
 use engine_core::mask::MaskGrid;
 use engine_document::Document;
 use engine_document::layer::{LayerKind, Locks, RasterContent};
-use engine_filters::{Adjustment, Filter, Halo, PreparedAdjustment};
+use engine_filters::{Adjustment, Filter, Halo, PreparedAdjustment, camera_raw};
 
 pub const CHUNK: i32 = 1024;
 
@@ -284,12 +284,78 @@ pub fn apply_filter(
 ) -> EngineResult<IRect> {
     filter.validate()?;
     let region = default_region(doc, id, target)?;
+    let filter = &with_context(doc, id, target, region, filter)?;
     let halo = filter.halo();
     doc.transact(filter.name(), |d| {
         process_region(d, id, target, region, halo, true, &|input, out| {
             filter.apply(input, out)
         })
     })
+}
+
+/// Camera Raw takes its frame, color space and, for Dehaze, the
+/// atmospheric light of the whole region from the document, so that every
+/// chunk is developed alike.
+fn with_context(
+    doc: &Document,
+    id: LayerId,
+    target: Target,
+    region: IRect,
+    filter: &Filter,
+) -> EngineResult<Filter> {
+    let Filter::CameraRaw(c) = filter else {
+        return Ok(filter.clone());
+    };
+    let mut c = c.clone();
+    c.space = doc.color_space;
+    c.frame = Some(region);
+    c.haze = None;
+    if c.dehaze > 0.0 && !region.is_empty() {
+        c.haze = Some(camera_raw::estimate_haze(
+            &reduced(doc, id, target, region, 1 << 20)?,
+            c.space,
+        ));
+    }
+    Ok(Filter::CameraRaw(c))
+}
+
+/// `region` of a plane box-averaged down to about `max_pixels`.
+fn reduced(
+    doc: &Document,
+    id: LayerId,
+    target: Target,
+    region: IRect,
+    max_pixels: i64,
+) -> EngineResult<ImageBuf> {
+    let (snap, _) = PlaneSnapshot::take(doc, id, target)?;
+    let area = region.w as i64 * region.h as i64;
+    let s = ((area as f64 / max_pixels as f64).sqrt().ceil() as i32).max(1);
+    let (w, h) = ((region.w + s - 1) / s, (region.h + s - 1) / s);
+    let mut out = ImageBuf::new(IRect::new(0, 0, w, h))?;
+    let mut counts = vec![0u32; (w * h) as usize];
+    let band = (CHUNK / s).max(1) * s;
+    let mut y0 = region.y;
+    while y0 < region.bottom() {
+        let rect = IRect::new(region.x, y0, region.w, band.min(region.bottom() - y0));
+        let buf = snap.read(rect)?;
+        for y in 0..rect.h {
+            let ry = ((y0 - region.y + y) / s) as usize;
+            for x in 0..rect.w {
+                let i = ry * w as usize + (x / s) as usize;
+                let src = &buf.data[((y * rect.w + x) * 4) as usize..][..4];
+                for (d, v) in out.data[i * 4..i * 4 + 4].iter_mut().zip(src) {
+                    *d += v;
+                }
+                counts[i] += 1;
+            }
+        }
+        y0 += band;
+    }
+    for (p, n) in out.data.chunks_exact_mut(4).zip(&counts) {
+        let k = 1.0 / (*n).max(1) as f32;
+        p.iter_mut().for_each(|v| *v *= k);
+    }
+    Ok(out)
 }
 
 /// Applies an adjustment destructively (Image ▸ Adjustments) as one undo step.
@@ -384,6 +450,48 @@ mod tests {
         doc.undo();
         let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
         assert!(r.pixels.shares_all_tiles(&snap.pixels));
+    }
+
+    #[test]
+    fn camera_raw_chunks_share_the_frame_and_haze() {
+        let (mut doc, id) = doc_with_content(1300, 1100);
+        let full = IRect::new(0, 0, 1300, 1100);
+        let f = Filter::CameraRaw(Box::new(camera_raw::CameraRaw {
+            dehaze: 40.0,
+            clarity: 30.0,
+            shadows: 20.0,
+            vignette: camera_raw::Vignette {
+                amount: -50.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        let ctx = with_context(&doc, id, Target::Pixels, full, &f).expect("context");
+        let Filter::CameraRaw(c) = &ctx else {
+            panic!("not camera raw")
+        };
+        assert_eq!(c.frame, Some(full));
+        assert!(c.haze.is_some());
+        let snap = doc
+            .layer(id)
+            .and_then(|l| l.raster())
+            .cloned()
+            .expect("raster");
+        let mut input = ImageBuf::new(full).expect("alloc");
+        snap.pixels.read_into(&mut input, (0, 0));
+        let reference = ctx.apply(&input, full).expect("ref");
+        apply_filter(&mut doc, id, Target::Pixels, &f).expect("apply");
+        let r = doc.layer(id).and_then(|l| l.raster()).expect("raster");
+        for (x, y) in [(1023, 500), (1024, 500), (1025, 1023), (0, 0), (1299, 1099)] {
+            let got = r.pixels.pixel(x, y);
+            let want = reference.get(x, y);
+            assert!(
+                (got.r * got.a - want[0]).abs() < 1e-3 && (got.g * got.a - want[1]).abs() < 1e-3,
+                "({x},{y})"
+            );
+        }
+        // The vignette darkened the corner.
+        assert!(reference.get(0, 0)[1] < input.get(0, 0)[1]);
     }
 
     #[test]

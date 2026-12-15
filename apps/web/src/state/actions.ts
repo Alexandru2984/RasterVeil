@@ -59,7 +59,7 @@ function isProject(bytes: ArrayBuffer): boolean {
 }
 
 /** Formats decoded natively by the engine. */
-const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr", "psd", "ora"]);
+const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr", "psd", "ora", "dng"]);
 /** Formats that fall back to the browser's own decoder (8-bit sRGB). */
 const BROWSER: ReadonlySet<ImageFormat> = new Set(["avif", "heif", "jxl", "svg"]);
 
@@ -103,6 +103,7 @@ async function readForEngine(file: File): Promise<{ bytes: ArrayBuffer; warnings
 }
 
 export async function openFiles(files: Iterable<File>): Promise<void> {
+  let raw: number | null = null;
   for (const file of files) {
     try {
       const { bytes, warnings, project } = await readForEngine(file);
@@ -114,10 +115,15 @@ export async function openFiles(files: Iterable<File>): Promise<void> {
         const r = await engine().call("open-image", { bytes, name: file.name, profiles: usePrefs.getState().colorProfiles }, [bytes]);
         addDoc(r.doc, r.info);
         notifyWarnings([...warnings, ...r.warnings]);
+        raw = r.info.sourceFormat === "dng" ? r.doc : null;
       }
     } catch (e) {
       notifyError(e, `Could not open ${file.name}`);
     }
+  }
+  // Like Photoshop, a camera raw file opens into Camera Raw.
+  if (raw !== null && useDocs.getState().active === raw && useUi.getState().dialog === null) {
+    useUi.getState().openDialog({ kind: "camera-raw" });
   }
 }
 

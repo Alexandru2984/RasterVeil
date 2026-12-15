@@ -10,6 +10,7 @@ import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
 import { ColorPicker } from "../ui/ColorPicker";
 import { Button, Check, cx, Dialog, Field, NumberInput, Segmented, Select, Slider } from "../ui/controls";
+import { CAMERA_RAW_DEFAULTS, CameraRawPanels, cameraRawFilter, cameraRawSettings } from "./CameraRawPanels";
 import { AdjustmentEditor, gradientCss, GRADIENT_PRESETS, ParamEditor } from "./editors";
 
 const close = () => useUi.getState().closeDialog();
@@ -495,6 +496,14 @@ export function LayerPropertiesDialog({ layer: id }: { layer: number }) {
 
 // ------------------------------------------------------------------ smart filters
 
+const CAMERA_RAW_TYPE = "camera-raw";
+
+function smartFilterLabel(f: Filter): string {
+  if (f.type === CAMERA_RAW_TYPE) return "Camera Raw Filter";
+  if (f.type === SHADOWS_HIGHLIGHTS.type) return SHADOWS_HIGHLIGHTS.label;
+  return filterDef(f.type)?.label ?? f.type;
+}
+
 export function SmartFiltersDialog({ layer: id }: { layer: number }) {
   const d = activeDoc();
   const layer = d ? layerById(d.info, id) : null;
@@ -528,7 +537,7 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
               <li key={i} className={cx("flex items-center gap-1 rounded px-1.5 py-1", sel === i ? "bg-accent/25" : "hover:bg-hover")}>
                 <input type="checkbox" aria-label="Enabled" className="accent-accent" checked={f.enabled} onChange={(e) => patch(i, { enabled: e.currentTarget.checked })} />
                 <button type="button" className="flex-1 truncate text-left text-xs" onClick={() => setSel(i)}>
-                  {filterDef(f.filter.type)?.label ?? (f.filter.type === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS.label : f.filter.type)}
+                  {smartFilterLabel(f.filter)}
                 </button>
                 <button type="button" aria-label="Move up" className="text-muted hover:text-fg" onClick={() => move(i, -1)}>
                   <ArrowUp size={12} />
@@ -551,14 +560,16 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
             ))}
           </ol>
           <div className="flex gap-1">
-            <Select ariaLabel="Filter to add" value={add} onChange={setAdd} options={[...FILTERS, SHADOWS_HIGHLIGHTS].map((f) => [f.type, f.label] as const)} className="min-w-0 flex-1" />
+            <Select ariaLabel="Filter to add" value={add} onChange={setAdd} options={[[CAMERA_RAW_TYPE, "Camera Raw Filter"] as const, ...[...FILTERS, SHADOWS_HIGHLIGHTS].map((f) => [f.type, f.label] as const)]} className="min-w-0 flex-1" />
             <Button
               aria-label="Add filter"
               onClick={() => {
-                const f = add === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(add);
                 const src = layer.smart;
-                if (!f || !src) return;
-                setFilters([...filters, { filter: f.make(src.sourceWidth, src.sourceHeight), enabled: true, opacity: 1, blend_mode: "normal" }]);
+                if (!src) return;
+                const f = add === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(add);
+                const filter = add === CAMERA_RAW_TYPE ? cameraRawFilter(CAMERA_RAW_DEFAULTS) : f?.make(src.sourceWidth, src.sourceHeight);
+                if (!filter) return;
+                setFilters([...filters, { filter, enabled: true, opacity: 1, blend_mode: "normal" }]);
                 setSel(filters.length);
               }}
             >
@@ -567,10 +578,18 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
           </div>
         </div>
         <div>
-          {current && def && sel !== null ? (
+          {current && (def || current.filter.type === CAMERA_RAW_TYPE) && sel !== null ? (
             <div className="grid gap-3">
-              <div className="text-xs font-medium">{def.label}</div>
-              {def.params.length > 0 ? <ParamEditor params={[...def.params, ...centerParams(def)]} value={current.filter} onChange={(filter) => patch(sel, { filter })} /> : <p className="text-xs text-muted">No settings.</p>}
+              <div className="text-xs font-medium">{smartFilterLabel(current.filter)}</div>
+              {current.filter.type === CAMERA_RAW_TYPE ? (
+                <div className="max-h-[50vh] overflow-y-auto rounded border border-line px-4 py-3">
+                  <CameraRawPanels value={cameraRawSettings(current.filter)} onChange={(v) => patch(sel, { filter: cameraRawFilter(v) })} />
+                </div>
+              ) : def && def.params.length > 0 ? (
+                <ParamEditor params={[...def.params, ...centerParams(def)]} value={current.filter} onChange={(filter) => patch(sel, { filter })} />
+              ) : (
+                <p className="text-xs text-muted">No settings.</p>
+              )}
               <div className="border-t border-line pt-3" />
               <Field label="Blend mode">
                 <Select ariaLabel="Filter blend mode" value={current.blend_mode} onChange={(blend_mode) => patch(sel, { blend_mode })} options={BLEND_OPTIONS} />

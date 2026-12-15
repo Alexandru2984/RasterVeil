@@ -4,7 +4,7 @@ import type { Command, NewMask, Rotation } from "@rasterveil/wasm-bridge";
 import { engine } from "../engine/client";
 import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
 import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
-import { activeDoc, activeLayer, siblingsOf, parentOf, useDocs, type DocEntry } from "../state/docs";
+import { activeDoc, activeLayer, isPlaneTarget, siblingsOf, parentOf, useDocs, type DocEntry } from "../state/docs";
 import { useTools } from "../state/tools";
 import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
@@ -35,6 +35,13 @@ const rasterLayer = () => {
   return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "raster";
 };
 const hasSelection = () => !!activeDoc()?.info.selection.active && idle();
+/** A raster or smart object layer whose pixels (not a mask) are targeted. */
+const photoLayer = () => {
+  const d = activeDoc();
+  if (!d || d.info.session !== "none" || isPlaneTarget(d.target)) return false;
+  const kind = activeLayer(d.info)?.kind;
+  return kind === "raster" || kind === "smart-object";
+};
 
 function doc(): DocEntry {
   const d = activeDoc();
@@ -312,6 +319,7 @@ export const ACTIONS = {
   "select.load-mask": { label: "Load Layer Mask", enabled: () => hasLayer() && !!activeLayer(doc().info)?.mask, run: () => exec({ cmd: "load-selection", id: layerId(), from_mask: true }) },
 
   // ---- filter
+  "filter.camera-raw": { label: "Camera Raw Filter…", shortcut: "Mod+Shift+A", enabled: photoLayer, run: open({ kind: "camera-raw" }) },
   "filter.liquify": { label: "Liquify", shortcut: "Mod+Shift+X", enabled: rasterLayer, run: () => useTools.getState().setTool("liquify") },
   "filter.repair": { label: "Repair Selection (Diffusion)", enabled: () => rasterLayer() && hasSelection(), run: () => exec({ cmd: "repair", id: layerId() }, "Repairing…") },
   "filter.displace": { label: "Displace…", enabled: rasterLayer, run: open({ kind: "displace" }) },

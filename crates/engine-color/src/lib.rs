@@ -6,6 +6,7 @@
 //! mode) explicitly convert with [`srgb_to_linear`] / [`linear_to_srgb`].
 //! See `docs/architecture/color-management.md`.
 
+pub mod adapt;
 pub mod icc;
 pub mod models;
 pub mod spaces;
