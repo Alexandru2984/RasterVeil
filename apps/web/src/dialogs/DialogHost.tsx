@@ -3,6 +3,7 @@ import { AccountDialog } from "./AccountDialog";
 import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog, ColorSpaceDialog } from "./DocumentDialogs";
 import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
+import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -56,5 +57,11 @@ export function DialogHost() {
       return <DisplaceDialog key={key} />;
     case "confirm-close":
       return <ConfirmCloseDialog key={key} doc={d.doc} />;
+    case "save-selection":
+      return <SaveSelectionDialog key={key} />;
+    case "load-selection":
+      return <LoadSelectionDialog key={key} channel={d.channel} />;
+    case "channel-options":
+      return <ChannelOptionsDialog key={key} channel={d.channel} />;
   }
 }

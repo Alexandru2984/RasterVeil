@@ -475,10 +475,11 @@ pub fn selection_from_layer(
     doc: &mut Document,
     id: LayerId,
     from_mask: bool,
+    invert: bool,
     mode: engine_selection::CombineMode,
 ) -> EngineResult<()> {
     let canvas = doc.canvas_rect();
-    let grid = if from_mask {
+    let mut grid = if from_mask {
         let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
         let m = l
             .mask
@@ -491,6 +492,11 @@ pub fn selection_from_layer(
     } else {
         alpha_to_mask(doc, id)?
     };
+    if invert {
+        grid = engine_selection::bounded(&grid, canvas);
+        grid.invert();
+        grid = engine_selection::bounded(&grid, canvas);
+    }
     let current = doc.selection().mask.clone();
     let combined = engine_selection::combine(current.as_ref(), grid, mode);
     doc.transact("Load Selection", |d| {

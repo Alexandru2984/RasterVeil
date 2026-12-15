@@ -15,6 +15,7 @@ import { TOOLS } from "../tools";
 import { dragGuide, finishGuideDrag, guidePreview, startGuideDrag } from "../tools/move";
 import { panBy } from "../tools/navigation";
 import type { ToolContext, ToolEvent } from "../tools/types";
+import { MaskOverlay } from "./maskOverlay";
 import { TextEditor } from "./TextEditor";
 import { Welcome } from "./Welcome";
 
@@ -63,6 +64,7 @@ export function Viewport() {
   const redraw = useCallback(() => {
     dirtyRef.current = true;
   }, []);
+  const [maskOverlay] = useState(() => new MaskOverlay(() => (dirtyRef.current = true)));
 
   const setView = useCallback((v: ViewParams) => {
     const e = entryRef.current;
@@ -216,6 +218,17 @@ export function Viewport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry?.id, selRevision, selActive, entry?.info.width, entry?.info.height]);
 
+  // ------------------------------------------- Quick Mask and channels
+  useEffect(() => {
+    maskOverlay.request(entry, size.w, size.h, size.dpr);
+  }, [maskOverlay, entry, size]);
+  useEffect(() => {
+    // Strokes on the Quick Mask or a channel change it without new info.
+    const refresh = () => maskOverlay.refresh();
+    window.addEventListener("rv-planes-changed", refresh);
+    return () => window.removeEventListener("rv-planes-changed", refresh);
+  }, [maskOverlay]);
+
   // ------------------------------------------------------------ overlay
   useEffect(() => {
     let raf = 0;
@@ -245,8 +258,10 @@ export function Viewport() {
       const ctx = makeCtx();
       if (!ctx) return;
       const ui = useUi.getState();
+      maskOverlay.draw(g, ctx.doc, ctx.view, s.w, s.h, s.dpr);
       drawCanvasBorder(g, ctx);
-      if (ui.showSelection) drawSelection(g, ctx, outlineRef.current, phase);
+      // In Quick Mask mode the tint shows the selection instead of its outline.
+      if (ui.showSelection && entryRef.current?.target !== "selection") drawSelection(g, ctx, outlineRef.current, phase);
       if (ui.showGuides) drawGuides(g, ctx);
       TOOLS[useTools.getState().tool].overlay?.(g, ctx);
       if (ui.showRulers && Math.abs(ctx.view.rotation) < 1e-9) drawRulers(g, ctx);
@@ -256,7 +271,7 @@ export function Viewport() {
       cancelAnimationFrame(raf);
       clearInterval(timer);
     };
-  }, [makeCtx]);
+  }, [makeCtx, maskOverlay]);
 
   useEffect(redraw, [showGuides, showRulers, showSelection, entry?.info, redraw]);
   useEffect(() => {

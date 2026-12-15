@@ -740,6 +740,61 @@ impl EngineHost {
         )
     }
 
+    /// Coverage (0–255) of the selection (`channel` = None) or of an alpha
+    /// channel over document `rect`, sampled at `width` × `height` (nearest
+    /// pixel): the data the editor draws as the Quick Mask and channel
+    /// overlays and as channel thumbnails.
+    pub fn mask_image(
+        &self,
+        doc_id: u32,
+        channel: Option<u32>,
+        rect: IRect,
+        width: u32,
+        height: u32,
+    ) -> EngineResult<Vec<u8>> {
+        let doc = &self.doc(doc_id)?.doc;
+        if rect.is_empty()
+            || width == 0
+            || height == 0
+            || width > rect.w as u32
+            || height > rect.h as u32
+            || width as u64 * height as u64 > 16 << 20
+        {
+            return Err(EngineError::InvalidParameter(
+                "invalid mask image size".into(),
+            ));
+        }
+        let grid = match channel {
+            None => match &doc.selection().mask {
+                Some(m) => m,
+                None => return Ok(vec![255; (width * height) as usize]),
+            },
+            Some(id) => {
+                &doc.channel(id)
+                    .ok_or_else(|| {
+                        EngineError::InvalidParameter(format!("alpha channel {id} not found"))
+                    })?
+                    .mask
+            }
+        };
+        let (w, h) = (width as usize, height as usize);
+        let xs: Vec<usize> = (0..w)
+            .map(|i| ((i as f64 + 0.5) * rect.w as f64 / w as f64) as usize)
+            .collect();
+        let mut row = engine_core::buffer::MaskBuf::new(IRect::new(rect.x, 0, rect.w, 1), 0.0)?;
+        let mut out = Vec::with_capacity(w * h);
+        for j in 0..h {
+            let y = rect.y + ((j as f64 + 0.5) * rect.h as f64 / h as f64) as i32;
+            row.rect.y = y;
+            grid.read_into(&mut row, (0, 0));
+            out.extend(
+                xs.iter()
+                    .map(|&x| engine_core::pixel::f32_to_u8(row.data[x])),
+            );
+        }
+        Ok(out)
+    }
+
     /// Exports the flattened composite (or `layers` only, or `region`).
     pub fn export(
         &mut self,
@@ -756,10 +811,13 @@ impl EngineHost {
                     "layered formats export the whole document at full size".into(),
                 ));
             }
-            let out = match layered {
+            let mut out = match layered {
                 Layered::Psd => engine_interchange::psd::write(&st.doc)?,
                 Layered::Ora => engine_interchange::ora::write(&st.doc)?,
             };
+            if matches!(layered, Layered::Ora) && !st.doc.channels().is_empty() {
+                out.warnings.push(CHANNELS_NOT_SAVED.into());
+            }
             return Ok(engine_codecs::Encoded {
                 bytes: out.bytes,
                 mime: opts.encode.format.mime(),
@@ -828,9 +886,16 @@ impl EngineHost {
         } else {
             None
         };
-        engine_codecs::encode(w, h, &pixels, icc.as_deref(), &opts.encode)
+        let mut out = engine_codecs::encode(w, h, &pixels, icc.as_deref(), &opts.encode)?;
+        if !st.doc.channels().is_empty() {
+            out.warnings.push(CHANNELS_NOT_SAVED.into());
+        }
+        Ok(out)
     }
 }
+
+const CHANNELS_NOT_SAVED: &str =
+    "Alpha channels are not saved in this format; save a project or PSD to keep them.";
 
 #[derive(Serialize)]
 pub struct RenderStats {
@@ -1365,6 +1430,7 @@ fn run(
             anti_alias,
             sample_merged,
             options,
+            target,
             ..
         } => {
             let src = fill_source.ok_or(EngineError::Noop("missing fill source"))?;
@@ -1374,6 +1440,7 @@ fn run(
                 anti_alias,
                 sample_merged,
                 fill: options,
+                target,
             };
             json!(fill::bucket_fill(doc, id, x, y, &src, o)?)
         }
@@ -1474,13 +1541,54 @@ fn run(
         Command::LoadSelection {
             id,
             from_mask,
+            invert,
             mode,
         } => {
-            layers::selection_from_layer(doc, id, from_mask, mode)?;
+            layers::selection_from_layer(doc, id, from_mask, invert, mode)?;
             Value::Null
         }
         Command::TransformSelection { matrix } => {
             transform::transform_selection(doc, &to_h(&matrix))?;
+            Value::Null
+        }
+        Command::SaveSelection {
+            channel,
+            name,
+            mode,
+        } => json!(channels::save_selection(
+            doc,
+            channel,
+            name.as_deref(),
+            mode
+        )?),
+        Command::LoadChannel {
+            channel,
+            invert,
+            mode,
+        } => {
+            channels::load_channel(doc, channel, invert, mode)?;
+            Value::Null
+        }
+        Command::LoadCompositeChannel {
+            channel,
+            invert,
+            mode,
+        } => {
+            channels::load_composite_channel(doc, channel, invert, mode)?;
+            Value::Null
+        }
+        Command::NewChannel { name } => json!(channels::new_channel(doc, name.as_deref())?),
+        Command::DuplicateChannel { channel } => json!(channels::duplicate_channel(doc, channel)?),
+        Command::DeleteChannel { channel } => {
+            channels::delete_channel(doc, channel)?;
+            Value::Null
+        }
+        Command::MoveChannel { channel, index } => {
+            channels::move_channel(doc, channel, index)?;
+            Value::Null
+        }
+        Command::SetChannelProps { channel, props } => {
+            channels::set_channel_props(doc, channel, &props)?;
             Value::Null
         }
         Command::Transform {

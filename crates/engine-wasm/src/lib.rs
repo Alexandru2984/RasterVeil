@@ -302,6 +302,26 @@ impl Engine {
             .map_err(js_err)
     }
 
+    /// Coverage bytes (`width` × `height`) of the selection (no channel)
+    /// or of an alpha channel over a document rectangle.
+    #[wasm_bindgen(js_name = maskImage)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn mask_image(
+        &self,
+        doc: u32,
+        channel: Option<u32>,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, JsError> {
+        self.host
+            .mask_image(doc, channel, IRect::new(x, y, w, h), width, height)
+            .map_err(js_err)
+    }
+
     #[wasm_bindgen(js_name = registerFont)]
     pub fn register_font(&mut self, bytes: Vec<u8>) -> Result<String, JsError> {
         self.host
@@ -340,6 +360,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::host::EngineHost;
+    use engine_core::geom::IRect;
     use serde_json::json;
 
     fn exec(h: &mut EngineHost, doc: u32, v: serde_json::Value) -> serde_json::Value {
@@ -497,6 +518,95 @@ mod tests {
                 .cloned(),
             Some(json!("Content-Aware Fill"))
         );
+    }
+
+    #[test]
+    fn channel_commands_save_load_and_edit_through_targets() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("C", 100, 80, None, None).expect("doc");
+        let layer = h.info(doc).expect("info")["activeLayer"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 10.0, "y": 10.0, "w": 20.0, "h": 20.0}}),
+        );
+        let ch = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "save-selection", "name": "Logo"}),
+        )["value"]
+            .clone();
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["channels"][0]["name"], "Logo");
+        assert_eq!(info["channels"][0]["id"], ch);
+        // The overlay data: inside the square selected, outside not.
+        let img = h
+            .mask_image(
+                doc,
+                ch.as_u64().map(|c| c as u32),
+                IRect::new(0, 0, 100, 80),
+                50,
+                40,
+            )
+            .expect("mask image");
+        assert_eq!((img[10 * 50 + 10], img[30 * 50 + 40]), (255, 0));
+        exec(&mut h, doc, json!({"cmd": "deselect"}));
+        assert!(
+            h.mask_image(doc, None, IRect::new(0, 0, 100, 80), 10, 8)
+                .expect("sel")
+                .iter()
+                .all(|v| *v == 255)
+        );
+        // Paint the channel through a fill with the channel as target.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "target": {"channel": ch}, "source": {"type": "color", "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "load-channel", "channel": ch, "invert": true}),
+        );
+        assert!(
+            h.info(doc).expect("info")["selection"]["active"]
+                .as_bool()
+                .unwrap_or(false)
+        );
+        // Quick Mask edits the selection without being limited by it.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "apply-adjustment", "id": layer, "target": "selection", "adjustment": {"type": "invert"}}),
+        );
+        let img = h
+            .mask_image(doc, None, IRect::new(0, 0, 100, 80), 100, 80)
+            .expect("sel");
+        assert_eq!(img[50 * 100 + 50], 255);
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-channel-props", "channel": ch, "props": {"name": "Logo 2", "opacity": 0.7}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "duplicate-channel", "channel": ch}),
+        );
+        exec(&mut h, doc, json!({"cmd": "delete-channel", "channel": ch}));
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["channels"].as_array().map(Vec::len), Some(1));
+        assert_eq!(info["channels"][0]["name"], "Logo 2 copy");
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "load-composite-channel", "channel": "rgb"}),
+        );
+        // Flat exports warn that channels are dropped.
+        let opts: super::host::ExportOptions =
+            serde_json::from_value(json!({"format": "png"})).expect("opts");
+        let out = h.export(doc, &opts).expect("export");
+        assert!(out.warnings.iter().any(|w| w.contains("Alpha channels")));
     }
 
     #[test]

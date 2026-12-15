@@ -140,6 +140,11 @@ export interface Api {
     result: [number, number, number, number];
   };
   "selection-outline": { args: { doc: number; rect: IRect }; result: Int32Array<ArrayBuffer> | null };
+  /** Coverage bytes of the selection (`channel` null) or an alpha channel, sampled over `rect`. */
+  "mask-image": {
+    args: { doc: number; channel: number | null; rect: IRect; width: number; height: number };
+    result: Uint8Array<ArrayBuffer>;
+  };
   "register-font": { args: { bytes: ArrayBuffer }; result: FaceInfo[] };
   fonts: { args: Record<string, never>; result: FaceInfo[] };
   "register-pattern": { args: { width: number; height: number; rgba: ArrayBuffer }; result: number };

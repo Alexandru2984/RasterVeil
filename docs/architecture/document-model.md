@@ -8,6 +8,7 @@ A `Document` (`crates/engine-document`) holds the following:
 | Metadata | ICC profile, EXIF, source format |
 | Layers | A layer tree. The root is an ordered list; groups contain lists |
 | Selection | An optional selection mask, plus guides |
+| Alpha channels | Saved selections: named 8-bit planes the size of the canvas, with an overlay color and opacity (`channels.rs`) |
 | History | The undo history |
 
 ## Layers
@@ -47,6 +48,7 @@ All mutations happen inside `doc.begin(label)` … `doc.commit()`. A transaction
 - layer records;
 - ordering;
 - selection;
+- alpha channels;
 - canvas properties.
 
 Layer clones are shallow because their tiles are `Arc`-shared, so an undo step retains only the tiles that the operation modified. Undo and redo swap these records, and the dirty regions of the affected layers are invalidated in the composite cache.
@@ -54,3 +56,16 @@ Layer clones are shallow because their tiles are `Arc`-shared, so an undo step r
 Sessions (stroke, liquify, preview) keep an open transaction. `commit` closes it as one step; `cancel` restores the before-state without leaving any history entry.
 
 `jump-history` moves to any step in the history panel.
+
+## Edit targets
+
+Region operations (filters, adjustments, fills, gradients, the paint bucket) and brush strokes take a `Target` (`crates/engine-tools/src/region.rs`):
+
+| Target | Plane edited |
+|---|---|
+| `pixels` | The layer's pixels |
+| `mask` | The layer's mask |
+| `selection` | The selection itself (Quick Mask). The selection does not limit these edits |
+| `{ "channel": id }` | An alpha channel |
+
+The grayscale targets read as opaque gray and are written back as the luminance of the result, so every pixel operation works on them. Canvas operations (crop, resize, rotate, flip, reveal all) transform alpha channels with the image.

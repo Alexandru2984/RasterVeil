@@ -1,7 +1,7 @@
 import * as Menubar from "@radix-ui/react-menubar";
 import { Check, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { activeDoc, activeLayer, useDocs } from "../state/docs";
+import { activeDoc, activeLayer, isPlaneTarget, useDocs } from "../state/docs";
 import { useUi } from "../state/ui";
 import { ACTIONS, isEnabled, runAction, shortcutLabel, type Action, type ActionId } from "./actions";
 import { ADJUSTMENTS, FILTER_GROUPS, FILTERS, SHADOWS_HIGHLIGHTS } from "./catalog";
@@ -19,6 +19,7 @@ const contentClass = "z-50 min-w-[14rem] rounded-md border border-line bg-panel 
 const pixelLayer = () => {
   const d = activeDoc();
   if (!d || d.info.session !== "none") return false;
+  if (isPlaneTarget(d.target)) return true;
   const l = activeLayer(d.info);
   return !!l && (l.kind === "raster" || l.kind === "smart-object");
 };
@@ -134,6 +135,10 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "select.color-range",
       { label: "Modify", items: ["select.border", "select.smooth", "select.expand", "select.contract", "select.feather"] },
       "-",
+      "select.quick-mask",
+      "-",
+      "select.load",
+      "select.save",
       "select.load-transparency",
       "select.load-mask",
     ],
@@ -143,7 +148,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
     label: "View",
     items: ["view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
   },
-  { label: "Window", items: ["window.layers", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
+  { label: "Window", items: ["window.layers", "window.channels", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },
 ];
 

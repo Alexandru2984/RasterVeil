@@ -16,8 +16,13 @@ export interface DocEntry {
   autosavedAt: number | null;
   /** The recovery snapshot was created in this session for unsaved work. */
   ownsAutosave: boolean;
-  /** Whether painting edits the active layer's pixels or its mask. */
+  /**
+   * What painting, fills and filters edit: the active layer's pixels or
+   * mask, the selection (Quick Mask) or an alpha channel.
+   */
   target: Target;
+  /** Channels panel view: composite shown, and alpha channels shown over it. */
+  channelView: { composite: boolean; shown: number[] };
   /** Linked cloud project and the version this document is based on. */
   cloud: { id: string; version: number } | null;
 }
@@ -36,7 +41,7 @@ interface DocsState {
   renderer: RendererState | null;
   /** Incremented when the viewport needs a new canvas element. */
   canvasEpoch: number;
-  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "cloud"> & Partial<DocEntry>) => void;
+  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "cloud"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
@@ -58,7 +63,7 @@ export const useDocs = create<DocsState>((set) => ({
   canvasEpoch: 0,
   add: (entry) =>
     set((s) => ({
-      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", cloud: null, ...entry } },
+      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, cloud: null, ...entry } },
       order: [...s.order, entry.id],
       active: entry.id,
     })),
@@ -76,9 +81,17 @@ export const useDocs = create<DocsState>((set) => ({
     set((s) => {
       const d = s.docs[id];
       if (!d) return {};
-      // Mask editing ends when the active layer has no mask any more.
-      const target = d.target === "mask" && !activeLayer(info)?.mask ? "pixels" : d.target;
-      return { docs: { ...s.docs, [id]: { ...d, info, target } } };
+      // Mask editing ends when the active layer has no mask any more, and
+      // channel editing when the channel is gone (deleted, or undone).
+      const exists = (c: number) => info.channels.some((x) => x.id === c);
+      const t = d.target;
+      const target = (t === "mask" && !activeLayer(info)?.mask) || (typeof t === "object" && !exists(t.channel)) ? "pixels" : t;
+      let channelView = d.channelView;
+      if (channelView.shown.some((c) => !exists(c))) {
+        const shown = channelView.shown.filter(exists);
+        channelView = { composite: channelView.composite || shown.length === 0, shown };
+      }
+      return { docs: { ...s.docs, [id]: { ...d, info, target, channelView } } };
     }),
   patch: (id, patch) =>
     set((s) => {
@@ -92,6 +105,20 @@ export const useDocs = create<DocsState>((set) => ({
     }),
   set: (patch) => set(patch),
 }));
+
+/** Quick Mask or an alpha channel: a document plane rather than a layer's. */
+export function isPlaneTarget(t: Target): boolean {
+  return t === "selection" || typeof t === "object";
+}
+
+/** What edits apply to, when not the layer's pixels (for dialog titles). */
+export function targetLabel(d: DocEntry): string | null {
+  const t = d.target;
+  if (t === "mask") return "mask";
+  if (t === "selection") return "Quick Mask";
+  if (typeof t === "object") return d.info.channels.find((c) => c.id === t.channel)?.name ?? "channel";
+  return null;
+}
 
 export function activeDoc(): DocEntry | null {
   const s = useDocs.getState();

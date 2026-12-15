@@ -20,7 +20,18 @@ import type {
   TextStyle,
 } from "./types";
 
-export type Target = "pixels" | "mask";
+/**
+ * The plane an edit applies to: the layer's pixels or mask, the selection
+ * itself (Quick Mask) or an alpha channel.
+ */
+export type Target = "pixels" | "mask" | "selection" | { channel: number };
+/** A channel of the visible composite, for luminosity and color selections. */
+export type CompositeChannel = "rgb" | "red" | "green" | "blue";
+export interface ChannelProps {
+  name?: string;
+  color?: [number, number, number];
+  opacity?: number;
+}
 export type Resample = "nearest" | "bilinear" | "bicubic" | "lanczos3";
 export type CombineMode = "replace" | "add" | "subtract" | "intersect";
 export type StrokeLocation = "inside" | "center" | "outside";
@@ -223,6 +234,7 @@ export type Command =
       anti_alias: boolean;
       sample_merged: boolean;
       options?: FillOptions;
+      target?: Target;
     }
   | { cmd: "gradient"; id: LayerId; target?: Target; gradient: GradientFill; options?: FillOptions }
   // brush strokes
@@ -249,7 +261,15 @@ export type Command =
       mode?: CombineMode;
     }
   | { cmd: "color-range"; color: [number, number, number]; fuzziness: number; mode?: CombineMode }
-  | { cmd: "load-selection"; id: LayerId; from_mask: boolean; mode?: CombineMode }
+  | { cmd: "load-selection"; id: LayerId; from_mask: boolean; invert?: boolean; mode?: CombineMode }
+  | { cmd: "save-selection"; channel?: number | null; name?: string | null; mode?: CombineMode }
+  | { cmd: "load-channel"; channel: number; invert?: boolean; mode?: CombineMode }
+  | { cmd: "load-composite-channel"; channel: CompositeChannel; invert?: boolean; mode?: CombineMode }
+  | { cmd: "new-channel"; name?: string | null }
+  | { cmd: "duplicate-channel"; channel: number }
+  | { cmd: "delete-channel"; channel: number }
+  | { cmd: "move-channel"; channel: number; index: number }
+  | { cmd: "set-channel-props"; channel: number; props: ChannelProps }
   | { cmd: "transform-selection"; matrix: Matrix3 }
   // transforms
   | { cmd: "transform"; ids: LayerId[]; matrix: Matrix3; filter?: Resample }

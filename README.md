@@ -59,6 +59,8 @@ Every filter has a live preview.
 
 ### Selection
 - Feather, grow, shrink, border, smooth and color range.
+- Alpha channels: Select ▸ Save Selection and Load Selection (new, add, subtract, intersect, invert), selections from the image's luminosity or its red, green or blue channel, and a Channels panel to show, edit, rename, recolor, reorder, duplicate and delete channels. Channels are saved in projects and PSD files.
+- Quick Mask (Q): brushes, fills, gradients, filters and adjustments edit the selection itself, shown as a red overlay; alpha channels are edited the same way.
 - Content-aware fill (patch-based texture synthesis, optionally to a new layer), repair fill (diffusion inpainting from the selection border) and stroke.
 
 ### Color

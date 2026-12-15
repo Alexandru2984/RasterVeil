@@ -6,12 +6,15 @@
 //! fill opacity, clipping, visibility and locks. Documents without layers
 //! are read from the flattened image data. Text, smart objects and layer
 //! styles arrive as their rendered pixels; adjustment and fill layers
-//! without pixels are skipped. Each case is reported as a warning.
+//! without pixels are skipped. Each case is reported as a warning. Alpha
+//! channels (the named extra channels of the image data) become document
+//! alpha channels, with their names and display color.
 //!
 //! Export: layered PSD (8 or 16 bits per channel) with groups, masks
 //! (density and feather applied), blend modes, opacity, fill opacity,
 //! clipping, visibility, locks and Unicode names, plus the flattened
-//! composite (with alpha) that other readers display.
+//! composite (with alpha) that other readers display, followed by the
+//! document's alpha channels.
 
 use crate::common::{
     self, Canvas, Exported, Imported, Limits, Node, NodeKind, OutKind, OutLayer, Props, Warnings,
@@ -22,8 +25,8 @@ use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::mask::MaskGrid;
 use engine_core::pixel::{BitDepth, f32_to_u8, f32_to_u16};
-use engine_document::Document;
 use engine_document::layer::{Layer, LayerKind, LayerMask, Locks};
+use engine_document::{AlphaChannel, Document};
 use engine_render::composite::{CompositeOptions, composite_region};
 
 fn err(msg: impl std::fmt::Display) -> EngineError {
@@ -219,6 +222,7 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     let n = c.u32()? as usize;
     let mut res = Cur::new(c.take(n)?);
     let (mut dpi, mut icc) = (None, None);
+    let (mut pascal_names, mut unicode_names, mut display) = (None, None, None);
     while res.left() >= 12 {
         res.skip(4)?;
         let id = res.u16()?;
@@ -237,6 +241,9 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
                 dpi = Some(if unit == 2 { v * 2.54 } else { v });
             }
             1039 if !data.is_empty() => icc = Some(data.to_vec()),
+            1006 => pascal_names = Some(read_pascal_names(data)),
+            1045 => unicode_names = read_unicode_names(data),
+            1077 => display = Some(read_display_info(data)),
             _ => {}
         }
     }
@@ -279,15 +286,38 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             }
         }
     }
-    if nodes.is_empty() {
-        if channels > if gray { 1 } else { 3 } {
+    // Extra channels of the image data: alpha and spot channels, after the
+    // transparency of the composite in layered files. Their names come
+    // last-to-last from the name resources; unnamed extras are not alpha
+    // channels Photoshop would show.
+    let color = if gray { 1 } else { 3 };
+    let names = unicode_names.or(pascal_names).unwrap_or_default();
+    let alpha = names.len().min(channels - color);
+    let layered = !nodes.is_empty();
+    let unnamed = channels - color - alpha;
+    let alpha_range = channels - alpha..channels;
+    let mut alpha_planes = Vec::new();
+    if layered {
+        if alpha > 0 {
+            match read_planes(&mut c, width, height, channels, alpha_range, &ctx) {
+                Ok(p) => alpha_planes = p,
+                Err(_) => ctx
+                    .warnings
+                    .note("The alpha channels could not be read and were dropped."),
+            }
+        }
+    } else {
+        if unnamed > 0 {
             ctx.warnings.note(
-                "Extra channels (alpha or spot channels) of the flattened image were ignored.",
+                "Unnamed extra channels (transparency or spot channels) of the flattened image were ignored.",
             );
         }
-        nodes.push(read_merged(&mut c, width, height, channels, &ctx)?);
+        let wanted: Vec<usize> = (0..color).chain(alpha_range).collect();
+        let mut planes = read_planes(&mut c, width, height, channels, wanted, &ctx)?;
+        alpha_planes = planes.split_off(color);
+        nodes.push(merged_node(width, height, planes, &ctx)?);
     }
-    let document = common::build_document(
+    let mut document = common::build_document(
         Canvas {
             name,
             width,
@@ -298,10 +328,109 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         },
         nodes,
     )?;
+    let display = display.unwrap_or_default();
+    let mut list = Vec::with_capacity(alpha_planes.len());
+    for (i, plane) in alpha_planes.iter().enumerate() {
+        let name = names
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| format!("Alpha {}", i + 1));
+        let mask = plane_to_mask(plane, width, height, ctx.bpc)?;
+        let mut ch = AlphaChannel::new(i as u32 + 1, name, mask);
+        if let Some(d) = display.get(i) {
+            if let Some(c) = d.color {
+                ch.color = c;
+            }
+            ch.opacity = d.opacity;
+            if d.kind == 2 {
+                ctx.warnings.note(format!(
+                    "Spot channel \"{}\" was imported as an alpha channel.",
+                    ch.name
+                ));
+            }
+        }
+        list.push(ch);
+    }
+    document.load_channels(list);
     Ok(Imported {
         document,
         warnings: ctx.warnings.finish(),
     })
+}
+
+/// Resource 1006: Pascal strings (Mac Roman; non-ASCII bytes are kept as
+/// Latin-1, the closest Unicode reading).
+fn read_pascal_names(data: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < data.len() {
+        let n = data[i] as usize;
+        let end = (i + 1 + n).min(data.len());
+        out.push(data[i + 1..end].iter().map(|&b| b as char).collect());
+        i = end;
+    }
+    out
+}
+
+/// Resource 1045: Unicode strings (u32 length in UTF-16 units, then the
+/// units, usually including a trailing NUL).
+fn read_unicode_names(data: &[u8]) -> Option<Vec<String>> {
+    let mut c = Cur::new(data);
+    let mut out = Vec::new();
+    while c.left() >= 4 {
+        let n = c.u32().ok()? as usize;
+        let units: Vec<u16> = c
+            .take(n.checked_mul(2)?)
+            .ok()?
+            .chunks_exact(2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+            .collect();
+        let s = String::from_utf16_lossy(&units);
+        out.push(s.trim_end_matches('\0').to_string());
+    }
+    Some(out)
+}
+
+struct DisplayInfo {
+    color: Option<[u8; 3]>,
+    opacity: f32,
+    /// 0: alpha channel (the color shows masked areas), 1: inverted alpha
+    /// (selected areas), 2: spot channel.
+    kind: u8,
+}
+
+/// Resource 1077: version (u32), then per alpha or spot channel a color
+/// space, four color components, opacity (0–100) and kind.
+fn read_display_info(data: &[u8]) -> Vec<DisplayInfo> {
+    let mut out = Vec::new();
+    let Some(body) = data.get(4..) else {
+        return out;
+    };
+    for e in body.chunks_exact(13) {
+        let space = u16::from_be_bytes([e[0], e[1]]);
+        let comp = |k: usize| (u16::from_be_bytes([e[2 + 2 * k], e[3 + 2 * k]]) >> 8) as u8;
+        out.push(DisplayInfo {
+            color: (space == 0).then(|| [comp(0), comp(1), comp(2)]),
+            opacity: u16::from_be_bytes([e[10], e[11]]).min(100) as f32 / 100.0,
+            kind: e[12],
+        });
+    }
+    out
+}
+
+fn plane_to_mask(plane: &[u8], width: u32, height: u32, bpc: usize) -> EngineResult<MaskGrid> {
+    let rect = IRect::new(0, 0, width as i32, height as i32);
+    let mut grid = MaskGrid::new(0);
+    let w = width as usize;
+    for band in common::bands(rect) {
+        let mut b = engine_core::buffer::MaskBuf::new(band, 0.0)?;
+        let first = band.y as usize * w;
+        for (k, v) in b.data.iter_mut().enumerate() {
+            *v = sample(plane, first + k, bpc).clamp(0.0, 1.0);
+        }
+        grid.write_from(&b, band, (0, 0));
+    }
+    Ok(grid)
 }
 
 struct MaskInfo {
@@ -789,26 +918,35 @@ fn build_tree(flat: Vec<Flat>, warnings: &mut Warnings) -> Vec<Node> {
     stack.pop().unwrap_or_default()
 }
 
-fn read_merged(
+/// Decodes the planes `wanted` (ascending channel indices) of the image
+/// data section.
+fn read_planes(
     c: &mut Cur,
     width: u32,
     height: u32,
     channels: usize,
+    wanted: impl IntoIterator<Item = usize>,
     ctx: &Ctx,
-) -> EngineResult<Node> {
+) -> EngineResult<Vec<Vec<u8>>> {
+    let wanted: Vec<usize> = wanted.into_iter().collect();
     let (w, h) = (width as usize, height as usize);
-    let used = if ctx.gray { 1 } else { 3 };
     let row = w * ctx.bpc;
     let plane = row * h;
     if plane > ctx.limits.max_entry_bytes {
         return Err(err("image is too large"));
     }
+    if wanted.iter().any(|&i| i >= channels) || !wanted.is_sorted() {
+        return Err(err("invalid channel index"));
+    }
     let compression = c.u16()?;
-    let mut planes: Vec<Vec<u8>> = Vec::with_capacity(used);
+    let mut planes: Vec<Vec<u8>> = Vec::with_capacity(wanted.len());
     match compression {
         0 => {
-            for _ in 0..used {
+            let mut next = 0;
+            for &i in &wanted {
+                c.skip((i - next) * plane)?;
                 planes.push(c.take(plane)?.to_vec());
+                next = i + 1;
             }
         }
         1 => {
@@ -820,7 +958,10 @@ fn read_merged(
                     c.u16()? as usize
                 });
             }
-            for ch in 0..used {
+            let mut next = 0;
+            for &ch in &wanted {
+                let skip: usize = counts[next * h..ch * h].iter().sum();
+                c.skip(skip)?;
                 let mut out = Vec::with_capacity(plane);
                 for n in &counts[ch * h..(ch + 1) * h] {
                     let packed = c.take(*n)?;
@@ -829,18 +970,20 @@ fn read_merged(
                     );
                 }
                 planes.push(out);
+                next = ch + 1;
             }
         }
         2 | 3 => {
+            let last = wanted.last().map_or(0, |i| i + 1);
             let all = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
                 &c.d[c.p..],
                 plane * channels,
             )
             .map_err(|_| err("corrupt ZIP image data"))?;
-            if all.len() < plane * used {
+            if all.len() < plane * last {
                 return Err(err("ZIP image data is truncated"));
             }
-            for ch in 0..used {
+            for &ch in &wanted {
                 let mut p = all[ch * plane..(ch + 1) * plane].to_vec();
                 if compression == 3 {
                     unpredict(&mut p, w, ctx.bpc);
@@ -850,6 +993,11 @@ fn read_merged(
         }
         n => return Err(err(format!("unknown image compression {n}"))),
     }
+    Ok(planes)
+}
+
+/// The flattened image as an opaque "Background" layer.
+fn merged_node(width: u32, height: u32, planes: Vec<Vec<u8>>, ctx: &Ctx) -> EngineResult<Node> {
     let bpc = ctx.bpc;
     let rect = IRect::new(0, 0, width as i32, height as i32);
     let rc = common::raster_from_straight(rect, ctx.depth, |i| {
@@ -965,6 +1113,55 @@ fn encode_mask(layer: &Layer, rect: IRect, bpc: usize) -> EngineResult<Vec<u8>> 
         }
     }
     Ok(enc.finish())
+}
+
+/// Encodes a document-space mask over `rect`, row by row.
+fn encode_grid(grid: &MaskGrid, rect: IRect, bpc: usize) -> EngineResult<ChannelEnc> {
+    let mut enc = ChannelEnc::new(bpc == 1);
+    let mut row = Vec::with_capacity(rect.w as usize * bpc);
+    for band in common::bands(rect) {
+        let mut b = engine_core::buffer::MaskBuf::new(band, 0.0)?;
+        grid.read_into(&mut b, (0, 0));
+        for r in b.data.chunks_exact(rect.w as usize) {
+            row.clear();
+            for v in r {
+                put_sample(&mut row, *v, bpc);
+            }
+            enc.push_row(&row);
+        }
+    }
+    Ok(enc)
+}
+
+/// Name (1006 and 1045) and display (1077) resources of the alpha channels.
+fn channel_resources(alphas: &[AlphaChannel]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut pascal = Vec::new();
+    let mut unicode = Vec::new();
+    let mut display = 1u32.to_be_bytes().to_vec();
+    for a in alphas {
+        let bytes: Vec<u8> = a
+            .name
+            .chars()
+            .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
+            .take(255)
+            .collect();
+        pascal.push(bytes.len() as u8);
+        pascal.extend_from_slice(&bytes);
+        let units: Vec<u16> = a.name.encode_utf16().chain([0]).collect();
+        unicode.extend_from_slice(&(units.len() as u32).to_be_bytes());
+        for u in units {
+            unicode.extend_from_slice(&u.to_be_bytes());
+        }
+        display.extend_from_slice(&0u16.to_be_bytes()); // RGB
+        for c in a.color {
+            display.extend_from_slice(&(c as u16 * 257).to_be_bytes());
+        }
+        display.extend_from_slice(&0u16.to_be_bytes());
+        display
+            .extend_from_slice(&((a.opacity.clamp(0.0, 1.0) * 100.0).round() as u16).to_be_bytes());
+        display.push(0); // a plain alpha channel: the color shows masked areas
+    }
+    (pascal, unicode, display)
 }
 
 struct Rec {
@@ -1190,12 +1387,18 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     if recs.len() > i16::MAX as usize {
         return Err(EngineError::Encode("too many layers for PSD".into()));
     }
+    // PSD holds at most 56 channels: R, G, B, the composite's transparency
+    // and 52 alpha channels.
+    let alphas = &doc.channels()[..doc.channels().len().min(52)];
+    if alphas.len() < doc.channels().len() {
+        warnings.note("PSD holds at most 52 alpha channels; the others were not saved.");
+    }
 
     let mut out = Vec::new();
     out.extend_from_slice(b"8BPS");
     out.extend_from_slice(&1u16.to_be_bytes());
     out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&4u16.to_be_bytes());
+    out.extend_from_slice(&(4 + alphas.len() as u16).to_be_bytes());
     out.extend_from_slice(&h.to_be_bytes());
     out.extend_from_slice(&w.to_be_bytes());
     out.extend_from_slice(&(bpc as u16 * 8).to_be_bytes());
@@ -1227,6 +1430,12 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         resource(1039, icc);
     } else if let Ok(icc) = engine_color::icc::profile_bytes(doc.color_space) {
         resource(1039, &icc);
+    }
+    if !alphas.is_empty() {
+        let (pascal, unicode, display) = channel_resources(alphas);
+        resource(1006, &pascal);
+        resource(1045, &unicode);
+        resource(1077, &display);
     }
     out.extend_from_slice(&(res.len() as u32).to_be_bytes());
     out.extend_from_slice(&res);
@@ -1264,7 +1473,7 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     // stores its color matted against white (c·a + 1 − a); readers remove
     // the white background using the alpha channel.
     let canvas = doc.canvas_rect();
-    let channels = encode_rgba(canvas, bpc, |band| {
+    let mut channels: Vec<ChannelEnc> = encode_rgba(canvas, bpc, |band| {
         let mut b = composite_region(doc, band, &CompositeOptions::default())?;
         for p in b.data.chunks_exact_mut(4) {
             let k = 1.0 - p[3];
@@ -1273,7 +1482,11 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
             p[2] += k;
         }
         Ok(b)
-    })?;
+    })?
+    .into();
+    for a in alphas {
+        channels.push(encode_grid(&a.mask, canvas, bpc)?);
+    }
     out.extend_from_slice(&((bpc == 1) as u16).to_be_bytes());
     if bpc == 1 {
         for ch in &channels {

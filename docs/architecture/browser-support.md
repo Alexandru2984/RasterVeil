@@ -44,7 +44,7 @@ Every one of these supports everything the editor requires:
   - that without the parameter the software adapter is declined;
   - device loss: recovery first, then the CPU fallback on a new canvas. Headless Chromium needs the flags in `apps/web/playwright.config.ts`; without them it loses the device on the first canvas present.
 - `e2e/threads.spec.ts` checks that the production build runs multithreaded when cross-origin isolated (4 threads), and that its exported pixels equal the single-threaded engine's after a blur and an unsharp mask.
-- Firefox and WebKit projects run the editor, ICC, threads and deployment tests with Playwright's builds (Firefox 159 and WebKit 27.2 with Playwright 1.65). Their headless builds have no WebGPU adapter, so they use the CPU renderer. CI installs all three browsers. On a host without the Firefox and WebKit system libraries, run them in the Playwright image:
+- Firefox and WebKit projects run the editor, ICC, retouching, channels, threads and deployment tests with Playwright's builds (Firefox 159 and WebKit 27.2 with Playwright 1.65). Their headless builds have no WebGPU adapter, so they use the CPU renderer. CI installs all three browsers. On a host without the Firefox and WebKit system libraries, run them in the Playwright image:
 
   ```sh
   docker run --rm --network none --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \

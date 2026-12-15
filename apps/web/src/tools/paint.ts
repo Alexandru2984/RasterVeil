@@ -2,7 +2,7 @@ import type { Gradient, Rgba, StrokeKind, StrokeParams, StrokePoint, Target } fr
 import { engine } from "../engine/client";
 import { constrainAngle, type Vec } from "../lib/geometry";
 import { run, runOn } from "../state/actions";
-import { activeLayer, useDocs } from "../state/docs";
+import { activeLayer, isPlaneTarget, useDocs } from "../state/docs";
 import { useTools, type BrushOptions, type ToolId } from "../state/tools";
 import { notifyError, useUi } from "../state/ui";
 import { circle, contrastPath, crosshair, polyPath } from "./draw";
@@ -19,12 +19,15 @@ class StrokeSession {
   private readonly points: StrokePoint[] = [];
   private readonly started: Promise<boolean>;
   private raf = 0;
+  /** Quick Mask and channel strokes: the overlay must follow each batch. */
+  private readonly plane: boolean;
 
   constructor(
     private readonly doc: number,
     layer: number,
     params: StrokeParams,
   ) {
+    this.plane = isPlaneTarget(params.target ?? "pixels");
     this.started = runOn(doc, { cmd: "stroke-begin", layer, params }, { quiet: true }).then((r) => r !== null);
   }
 
@@ -38,7 +41,9 @@ class StrokeSession {
     if (this.points.length === 0) return;
     const pts = this.points.splice(0);
     void this.started.then(async (ok) => {
-      if (ok) await runOn(this.doc, { cmd: "stroke-add", points: pts }, { quiet: true, silent: true });
+      if (!ok) return;
+      await runOn(this.doc, { cmd: "stroke-add", points: pts }, { quiet: true, silent: true });
+      if (this.plane) window.dispatchEvent(new Event("rv-planes-changed"));
     });
   }
 
@@ -174,19 +179,12 @@ function makeStrokeTool(id: StrokeToolId): Tool {
         ctx.redraw();
         return;
       }
-      const layer = activeLayer(ctx.info);
-      if (!layer) {
-        useUi.getState().notify("warning", "Select a layer to paint on.");
-        return;
-      }
-      if (layer.kind !== "raster") {
-        useUi.getState().notify("warning", `“${layer.name}” is a ${layer.kind} layer. Rasterize it (Layer ▸ Rasterize) to paint on its pixels.`);
-        return;
-      }
-      const t = useTools.getState();
-      const o = optionsFor(id);
       const docEntry = useDocs.getState().docs[ctx.doc];
       const target: Target = docEntry?.target ?? "pixels";
+      const layerId = requireRaster(ctx);
+      if (layerId === null) return;
+      const t = useTools.getState();
+      const o = optionsFor(id);
       // Shift-click draws a straight line from the last point.
       const from = e.shift && lastPoint ? lastPoint : null;
       const kind = kindFor(id, from ?? e.doc);
@@ -204,7 +202,7 @@ function makeStrokeTool(id: StrokeToolId): Tool {
         smoothing: o.smoothing,
         seed: Math.floor(Math.random() * 2 ** 31),
       };
-      stroke = new StrokeSession(ctx.doc, layer.id, params);
+      stroke = new StrokeSession(ctx.doc, layerId, params);
       strokeStart = e.doc;
       if (from) stroke.add({ x: from.x, y: from.y, pressure: 1 });
       stroke.add(point(e));
@@ -277,7 +275,9 @@ export const spongeTool = makeStrokeTool("sponge");
 
 // ------------------------------------------------------------------ bucket
 
+/** The layer a pixel tool edits. The Quick Mask and alpha channels are document planes: any layer (or none) may be active while editing them. */
 function requireRaster(ctx: ToolContext): number | null {
+  if (isPlaneTarget(useDocs.getState().docs[ctx.doc]?.target ?? "pixels")) return ctx.info.activeLayer ?? 0;
   const layer = activeLayer(ctx.info);
   if (!layer) {
     useUi.getState().notify("warning", "Select a layer first.");
@@ -301,13 +301,15 @@ export const bucketTool: Tool = {
     if (x < 0 || y < 0 || x >= ctx.info.width || y >= ctx.info.height) return;
     const t = useTools.getState();
     const o = t.options.bucket;
+    const target = useDocs.getState().docs[ctx.doc]?.target ?? "pixels";
     void run(
       {
         cmd: "bucket-fill",
         id,
         x,
         y,
-        source: { type: "color", color: t.foreground },
+        target,
+        source: { type: "color", color: paintColor(target, t.foreground) },
         tolerance: Math.round(o.tolerance),
         contiguous: o.contiguous,
         anti_alias: o.antiAlias,

@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { formatBytes, formatZoom } from "../lib/format";
 import { closeDocument } from "../state/actions";
 import { useAccount } from "../state/account";
@@ -7,6 +7,7 @@ import { useActiveDoc, useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi, type PanelId } from "../state/ui";
 import { toolLabel } from "../tools";
+import { ChannelsPanel } from "../panels/ChannelsPanel";
 import { LayersPanel } from "../panels/LayersPanel";
 import { ColorPanel, HistogramPanel, HistoryPanel, InfoPanel, NavigatorPanel } from "../panels/Panels";
 import { PropertiesPanel } from "../panels/PropertiesPanel";
@@ -120,15 +121,26 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "properties", render: () => <PropertiesPanel /> },
   { id: "info", render: () => <InfoPanel /> },
   { id: "history", render: () => <HistoryPanel /> },
+  // Next to Layers, as Photoshop groups them.
+  { id: "channels", render: () => <ChannelsPanel /> },
 ];
 
 export function RightDock() {
   const panels = useUi((s) => s.panels);
+  const shown = useRef(panels);
+  useEffect(() => {
+    // Bring a panel opened from the Window menu into view.
+    const opened = PANELS.find((p) => panels[p.id] && !shown.current[p.id]);
+    shown.current = panels;
+    if (opened) document.querySelector(`[data-panel="${opened.id}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [panels]);
   return (
     <aside className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-line bg-panel" aria-label="Panels">
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         {PANELS.filter((p) => panels[p.id]).map((p) => (
-          <div key={p.id}>{p.render()}</div>
+          <div key={p.id} data-panel={p.id}>
+            {p.render()}
+          </div>
         ))}
       </div>
       {panels.layers && (

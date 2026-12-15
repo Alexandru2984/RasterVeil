@@ -163,6 +163,65 @@ fn psd_round_trip_preserves_structure_and_pixels() {
     }
 }
 
+/// Adds two alpha channels: a hard square and a horizontal ramp.
+fn add_channels(doc: &mut Document) {
+    doc.transact("channels", |d| {
+        let mut sq = MaskGrid::new(0);
+        sq.fill_rect(IRect::new(20, 30, 40, 50), 255);
+        let a = d.add_channel("Sky ✓", sq)?;
+        let c = d.channel_mut(a)?;
+        c.color = [0, 128, 255];
+        c.opacity = 0.3;
+        let mut ramp = engine_core::buffer::MaskBuf::new(IRect::new(0, 0, 300, 200), 0.0)?;
+        for (i, v) in ramp.data.iter_mut().enumerate() {
+            *v = (i % 300) as f32 / 299.0;
+        }
+        let mut g = MaskGrid::new(0);
+        g.write_from(&ramp, ramp.rect, (0, 0));
+        d.add_channel("Ramp", g)?;
+        Ok(())
+    })
+    .expect("channels");
+}
+
+fn check_channels(back: &Document) {
+    let ch = back.channels();
+    assert_eq!(ch.len(), 2);
+    assert_eq!(ch[0].name, "Sky ✓");
+    assert_eq!((ch[0].color, ch[0].opacity), ([0, 128, 255], 0.3));
+    assert_eq!((ch[0].mask.get(25, 35), ch[0].mask.get(10, 10)), (255, 0));
+    assert_eq!(ch[1].name, "Ramp");
+    for x in [0, 150, 299] {
+        let want = (x as f32 / 299.0 * 255.0).round() as i32;
+        assert!((ch[1].mask.get(x, 7) as i32 - want).abs() <= 1, "x={x}");
+    }
+}
+
+#[test]
+fn psd_round_trip_keeps_alpha_channels() {
+    for depth in [BitDepth::U8, BitDepth::U16] {
+        // Layered file: channels follow the composite's transparency.
+        let mut doc = sample(depth);
+        add_channels(&mut doc);
+        let out = psd::write(&doc).expect("write");
+        let back = psd::read(&out.bytes, "back", &Limits::default()).expect("read");
+        check_channels(&back.document);
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        // Flattened file: the transparency channel is unnamed and skipped.
+        let mut flat = Document::new("flat", 300, 200, depth).expect("doc");
+        add_channels(&mut flat);
+        let out = psd::write(&flat).expect("write");
+        let back = psd::read(&out.bytes, "back", &Limits::default()).expect("read");
+        check_channels(&back.document);
+        // Ids continue after the imported channels.
+        let mut d = back.document;
+        let id = d
+            .transact("n", |d| d.add_channel("New", MaskGrid::new(0)))
+            .expect("add");
+        assert_eq!(id, 3);
+    }
+}
+
 #[test]
 fn ora_round_trip_preserves_structure_and_pixels() {
     for depth in [BitDepth::U8, BitDepth::U16] {

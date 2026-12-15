@@ -9,17 +9,20 @@
 //! makes a whole stroke a single undo step. Build-up tools (dodge, burn,
 //! sponge, blur, sharpen, smudge) modify the current pixels per dab.
 
-use crate::region::{Target, editable_raster, read_pixels, selection_values};
+use crate::region::{
+    Target, editable_raster, read_mask_plane, read_pixels, selection_values, write_mask_plane,
+};
 use engine_core::blend::{BlendMode, composite_px};
 use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
+use engine_core::mask::MaskGrid;
 use engine_core::pixel::{Rgba, luminosity};
 use engine_core::rng::SplitMix64;
 use engine_core::tile::{TILE_PIXELS, TILE_SIZE, TileCoord, tiles_in_rect};
 use engine_document::Document;
-use engine_document::layer::{LayerMask, Locks, RasterContent};
+use engine_document::layer::{Locks, RasterContent};
 use engine_filters::blur::gaussian_blur;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -244,7 +247,8 @@ pub struct Stroke {
     params: StrokeParams,
     layer: LayerId,
     base: Option<RasterContent>,
-    base_mask: Option<LayerMask>,
+    /// Mask-like targets: the plane before the stroke and its offset.
+    base_mask: Option<(MaskGrid, (i32, i32))>,
     locks: Locks,
     /// Per-stroke coverage, f32 tiles (accumulating tools).
     accum: FxHashMap<TileCoord, Box<[f32]>>,
@@ -263,19 +267,10 @@ pub struct Stroke {
 impl Stroke {
     pub fn begin(doc: &mut Document, layer: LayerId, params: StrokeParams) -> EngineResult<Stroke> {
         params.validate()?;
-        let l = doc
-            .layer(layer)
-            .ok_or(EngineError::LayerNotFound(layer.0))?;
-        let locks = l.locks;
+        let locks = doc.layer(layer).map(|l| l.locks).unwrap_or_default();
         let (base, base_mask) = match params.target {
             Target::Pixels => (Some(editable_raster(doc, layer)?.clone()), None),
-            Target::Mask => {
-                let m = l
-                    .mask
-                    .clone()
-                    .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
-                (None, Some(m))
-            }
+            target => (None, Some(read_mask_plane(doc, layer, target)?)),
         };
         doc.begin(params.kind.label());
         let seed = params.seed;
@@ -548,17 +543,21 @@ impl Stroke {
 
     /// Recomputes `region` of the layer as `f(base, accum)`.
     fn recompute(&mut self, doc: &mut Document, region: IRect) -> EngineResult<()> {
-        let sel = selection_values(doc.selection(), region)?;
+        let sel = if self.params.target.limited_by_selection() {
+            selection_values(doc.selection(), region)?
+        } else {
+            None
+        };
         let opacity = self.params.opacity;
         let w = region.w as usize;
         match self.params.target {
-            Target::Mask => {
-                let base = self
+            Target::Mask | Target::Selection | Target::Channel(_) => {
+                let (grid, offset) = self
                     .base_mask
                     .as_ref()
                     .ok_or(EngineError::Noop("no mask"))?;
                 let mut mb = MaskBuf::new(region, 0.0)?;
-                base.grid.read_into(&mut mb, base.offset);
+                grid.read_into(&mut mb, *offset);
                 let paint = match self.params.kind {
                     StrokeKind::Erase => luminosity(
                         self.params.background.r,
@@ -576,12 +575,7 @@ impl Stroke {
                     let cov = self.accum_get(x, y) * opacity * sel.as_ref().map_or(1.0, |s| s[i]);
                     *v += (paint - *v) * cov;
                 }
-                let l = doc.layer_mut(self.layer)?;
-                if let Some(m) = l.mask.as_mut() {
-                    let off = m.offset;
-                    m.grid.write_from(&mb, region, off);
-                }
-                doc.mark_dirty(region);
+                write_mask_plane(doc, self.layer, self.params.target, &mb)?;
             }
             Target::Pixels => {
                 let base = self.base.as_ref().ok_or(EngineError::Noop("no base"))?;
@@ -721,7 +715,7 @@ impl Stroke {
     }
 
     fn buildup_dab(&mut self, doc: &mut Document, dab: &Dab, rect: IRect) -> EngineResult<()> {
-        if self.params.target == Target::Mask {
+        if self.params.target != Target::Pixels {
             return Err(EngineError::UnsupportedLayerKind(
                 "this tool edits pixels only",
             ));

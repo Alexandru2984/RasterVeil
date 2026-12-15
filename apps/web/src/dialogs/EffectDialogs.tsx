@@ -5,7 +5,7 @@ import { rgb3, toCss } from "../lib/color";
 import { adjustmentDef, filterDef, FILTERS, SHADOWS_HIGHLIGHTS, type FilterDef, type Param } from "../menus/catalog";
 import { BLEND_OPTIONS } from "../panels/OptionsBar";
 import { Preview } from "../state/actions";
-import { activeDoc, layerById, useActiveDoc } from "../state/docs";
+import { activeDoc, isPlaneTarget, layerById, targetLabel, useActiveDoc } from "../state/docs";
 import { useTools } from "../state/tools";
 import { useUi } from "../state/ui";
 import { ColorPicker } from "../ui/ColorPicker";
@@ -18,7 +18,7 @@ const close = () => useUi.getState().closeDialog();
  * Runs a dialog's command as a live preview while the dialog is open.
  * Returns `apply` (commit) and `cancel`; unmounting without either cancels.
  */
-function useDialogPreview(label: string, command: Command | null, enabled: boolean) {
+export function useDialogPreview(label: string, command: Command | null, enabled: boolean) {
   const preview = useRef<Preview | null>(null);
   const done = useRef(false);
   const [ready, setReady] = useState(false);
@@ -63,7 +63,7 @@ function useDialogPreview(label: string, command: Command | null, enabled: boole
   };
 }
 
-function PreviewFooter({ onCancel, onApply, disabled, preview, setPreview }: { onCancel: () => void; onApply: () => void; disabled?: boolean; preview?: boolean; setPreview?: (v: boolean) => void }) {
+export function PreviewFooter({ onCancel, onApply, disabled, preview, setPreview }: { onCancel: () => void; onApply: () => void; disabled?: boolean; preview?: boolean; setPreview?: (v: boolean) => void }) {
   return (
     <>
       {setPreview && (
@@ -96,20 +96,22 @@ export function FilterDialog({ filter }: { filter: string }) {
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const [value, setValue] = useState<Filter | null>(() => (def && d ? def.make(d.info.width, d.info.height) : null));
   const [preview, setPreview] = useState(true);
-  const smart = layer?.kind === "smart-object";
+  const plane = !!d && isPlaneTarget(d.target);
+  const smart = layer?.kind === "smart-object" && !plane;
   const command: Command | null =
-    value && layer && d
-      ? smart
+    value && d && (layer || plane)
+      ? smart && layer
         ? { cmd: "set-smart-filters", id: layer.id, filters: [...(layer.smart?.filters ?? []), { filter: value, enabled: true, opacity: 1, blend_mode: "normal" }] }
-        : { cmd: "apply-filter", id: layer.id, target: d.target, filter: value }
+        : { cmd: "apply-filter", id: layer?.id ?? 0, target: d.target, filter: value }
       : null;
   const p = useDialogPreview(def?.label ?? "Filter", command, preview);
-  if (!def || !value || !d || !layer) return null;
+  if (!def || !value || !d || !(layer || plane)) return null;
+  const on = targetLabel(d);
   const params = [...def.params, ...centerParams(def).map((x) => (x.kind === "number" ? { ...x, max: x.path.endsWith(".0") ? d.info.width : d.info.height } : x))];
   return (
-    <Dialog open modal={false} onClose={() => void p.cancel()} title={`${def.label}${smart ? " (smart filter)" : d.target === "mask" ? " (mask)" : ""}`} footer={<PreviewFooter preview={preview} setPreview={setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready} />}>
+    <Dialog open modal={false} onClose={() => void p.cancel()} title={`${def.label}${smart ? " (smart filter)" : on ? ` (${on})` : ""}`} footer={<PreviewFooter preview={preview} setPreview={setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready} />}>
       {params.length ? <ParamEditor params={params} value={value} onChange={(v) => setValue(v)} /> : <p className="text-xs text-muted">This filter has no settings.</p>}
-      {d.info.selection.active && <p className="mt-3 text-[11px] text-muted">Applied inside the selection.</p>}
+      {d.info.selection.active && d.target !== "selection" && <p className="mt-3 text-[11px] text-muted">Applied inside the selection.</p>}
     </Dialog>
   );
 }
@@ -122,7 +124,8 @@ export function AdjustmentDialog({ adjustment, asLayer }: { adjustment: string; 
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const [value, setValue] = useState<Adjustment | null>(() => def?.make() ?? null);
   const [preview, setPreview] = useState(true);
-  const command: Command | null = value && d ? (asLayer ? { cmd: "add-adjustment-layer", adjustment: value, above: d.info.activeLayer } : layer ? { cmd: "apply-adjustment", id: layer.id, target: d.target, adjustment: value } : null) : null;
+  const plane = !!d && isPlaneTarget(d.target);
+  const command: Command | null = value && d ? (asLayer ? { cmd: "add-adjustment-layer", adjustment: value, above: d.info.activeLayer } : layer || plane ? { cmd: "apply-adjustment", id: layer?.id ?? 0, target: d.target, adjustment: value } : null) : null;
   const p = useDialogPreview(asLayer ? `New ${def?.label ?? "Adjustment"} Layer` : (def?.label ?? "Adjustment"), command, preview || asLayer);
   if (!def || !value || !d) return null;
   return (
@@ -130,8 +133,8 @@ export function AdjustmentDialog({ adjustment, asLayer }: { adjustment: string; 
       open
       modal={false}
       onClose={() => void p.cancel()}
-      title={asLayer ? `New Adjustment Layer: ${def.label}` : def.label}
-      footer={<PreviewFooter preview={preview} setPreview={asLayer ? undefined : setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (!asLayer && !layer)} />}
+      title={asLayer ? `New Adjustment Layer: ${def.label}` : `${def.label}${targetLabel(d) ? ` (${targetLabel(d)})` : ""}`}
+      footer={<PreviewFooter preview={preview} setPreview={asLayer ? undefined : setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (!asLayer && !layer && !plane)} />}
     >
       <AdjustmentEditor value={value} params={def.params} custom={def.custom} onChange={(v) => setValue(v)} />
       {asLayer && <p className="mt-3 text-[11px] text-muted">Adjustment layers stay editable in the Properties panel.</p>}
@@ -307,20 +310,22 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
   const [mode, setMode] = useState<BlendMode>("normal");
   const [preserve, setPreserve] = useState(false);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
+  const plane = !!d && isPlaneTarget(d.target);
   const color = source === "foreground" ? t.foreground : source === "background" ? t.background : source === "white" ? { r: 1, g: 1, b: 1, a: 1 } : source === "black" ? { r: 0, g: 0, b: 0, a: 1 } : source === "50-gray" ? { r: 0.5, g: 0.5, b: 0.5, a: 1 } : custom;
   const command: Command | null =
-    !layer || !d
+    !d || !(layer || plane)
       ? null
-      : source === "repair"
+      : layer && !plane && source === "repair"
         ? { cmd: "repair", id: layer.id }
-        : source === "content-aware"
+        : layer && !plane && source === "content-aware"
           ? { cmd: "content-aware-fill", id: layer.id, options: caf }
-          : { cmd: "fill", id: layer.id, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
+          : { cmd: "fill", id: layer?.id ?? 0, target: d.target, source: { type: "color", color }, options: { opacity: op, blend_mode: mode, preserve_transparency: preserve } };
   const needsSelection = source === "repair" || source === "content-aware";
   const p = useDialogPreview(source === "repair" ? "Repair Fill" : source === "content-aware" ? "Content-Aware Fill" : "Fill", needsSelection && !d?.info.selection.active ? null : command, true);
-  if (!d || !layer) return null;
+  if (!d || !(layer || plane)) return null;
+  const on = targetLabel(d);
   return (
-    <Dialog open modal={false} onClose={() => void p.cancel()} title={source === "content-aware" ? "Content-Aware Fill" : "Fill"} footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (needsSelection && !d.info.selection.active)} />}>
+    <Dialog open modal={false} onClose={() => void p.cancel()} title={source === "content-aware" ? "Content-Aware Fill" : `Fill${on ? ` (${on})` : ""}`} footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (needsSelection && !d.info.selection.active)} />}>
       <div className="grid gap-3">
         <Field label="Contents">
           <Select
@@ -334,8 +339,13 @@ export function FillDialog({ initial }: { initial?: "content-aware" }) {
               ["white", "White"],
               ["black", "Black"],
               ["50-gray", "50% gray"],
-              ["content-aware", "Content-Aware"],
-              ["repair", "Repair (smooth inpainting from the edges)"],
+              // Content-aware and repair fills synthesize layer pixels.
+              ...(plane
+                ? []
+                : ([
+                    ["content-aware", "Content-Aware"],
+                    ["repair", "Repair (smooth inpainting from the edges)"],
+                  ] as const)),
             ]}
           />
         </Field>

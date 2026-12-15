@@ -7,6 +7,7 @@
 //! (see ADR-0004). Memory retained exclusively by history is measured and
 //! bounded by a configurable budget.
 
+use crate::channels::AlphaChannel;
 use crate::dirty::DirtyRegion;
 use crate::layer::{Layer, LayerKind};
 use crate::selection::Selection;
@@ -30,6 +31,7 @@ pub struct Snapshot {
     pub root: Option<Vec<LayerId>>,
     pub selection: Option<Selection>,
     pub canvas: Option<CanvasProps>,
+    pub channels: Option<Vec<AlphaChannel>>,
 }
 
 impl Snapshot {
@@ -41,6 +43,11 @@ impl Snapshot {
         }
         if let Some(Selection { mask: Some(m) }) = &self.selection {
             for (p, b) in m.tile_ptrs() {
+                f(p, b);
+            }
+        }
+        for c in self.channels.iter().flatten() {
+            for (p, b) in c.mask.tile_ptrs() {
                 f(p, b);
             }
         }

@@ -20,7 +20,9 @@ pub enum SelectShape {
     Polygon { points: Vec<[f64; 2]> },
 }
 
-fn apply(
+/// Combines `new` with the selection (feathered first if asked) as one
+/// undo step labelled `label`.
+pub(crate) fn apply_selection(
     doc: &mut Document,
     label: &str,
     new: MaskGrid,
@@ -88,7 +90,7 @@ pub fn select_shape(
             )
         }
     };
-    apply(doc, label, mask, mode, feather)
+    apply_selection(doc, label, mask, mode, feather)
 }
 
 pub fn select_all(doc: &mut Document) -> EngineResult<()> {
@@ -203,7 +205,7 @@ pub fn magic_wand_select(
             magic_wand(&mut src, x, y, opts)
         }
     };
-    apply(doc, "Magic Wand", mask, mode, 0.0)
+    apply_selection(doc, "Magic Wand", mask, mode, 0.0)
 }
 
 pub fn color_range_select(
@@ -217,7 +219,7 @@ pub fn color_range_select(
     }
     let mut src = CompositeSource::new(doc);
     let mask = color_range(&mut src, color, fuzziness);
-    apply(doc, "Color Range", mask, mode, 0.0)
+    apply_selection(doc, "Color Range", mask, mode, 0.0)
 }
 
 #[cfg(test)]

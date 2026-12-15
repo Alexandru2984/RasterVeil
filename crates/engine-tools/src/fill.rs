@@ -144,9 +144,9 @@ fn paint_over(
     }
 }
 
-fn fill_target_region(doc: &Document) -> IRect {
+fn fill_target_region(doc: &Document, target: Target) -> IRect {
     let canvas = doc.canvas_rect();
-    if doc.selection().is_active() {
+    if doc.selection().is_active() && target.limited_by_selection() {
         doc.selection().bounds(canvas)
     } else {
         canvas
@@ -162,7 +162,7 @@ pub fn fill(
     opts: FillOptions,
 ) -> EngineResult<IRect> {
     validate_opacity(opts.opacity)?;
-    let region = fill_target_region(doc);
+    let region = fill_target_region(doc, target);
     doc.transact("Fill", |d| {
         process_region(
             d,
@@ -196,7 +196,7 @@ pub fn clear(
     background: Rgba,
 ) -> EngineResult<IRect> {
     let locked = doc.layer(id).is_some_and(|l| l.locks.transparency_locked());
-    let region = fill_target_region(doc);
+    let region = fill_target_region(doc, target);
     doc.transact("Clear", |d| {
         process_region(
             d,
@@ -207,7 +207,7 @@ pub fn clear(
             true,
             &|input, out| {
                 let mut b = input.crop(out)?;
-                if locked || target == Target::Mask {
+                if locked || target != Target::Pixels {
                     let c = background.premultiplied();
                     b.fill(c);
                 } else {
@@ -272,6 +272,7 @@ pub fn stroke_selection(
     fill_with_mask(
         doc,
         id,
+        Target::Pixels,
         "Stroke",
         &ring,
         &FillSource::Color(color),
@@ -285,6 +286,7 @@ pub fn stroke_selection(
 pub fn fill_with_mask(
     doc: &mut Document,
     id: LayerId,
+    target: Target,
     label: &str,
     mask: &MaskGrid,
     source: &FillSource,
@@ -296,7 +298,7 @@ pub fn fill_with_mask(
         process_region(
             d,
             id,
-            Target::Pixels,
+            target,
             region,
             Halo::Pixels(0),
             false,
@@ -327,7 +329,7 @@ pub fn gradient(
     opts: FillOptions,
 ) -> EngineResult<IRect> {
     validate_opacity(opts.opacity)?;
-    let region = fill_target_region(doc);
+    let region = fill_target_region(doc, target);
     let src = FillSource::Gradient(g.clone());
     doc.transact("Gradient", |d| {
         process_region(
@@ -361,6 +363,10 @@ pub struct BucketOptions {
     pub sample_merged: bool,
     #[serde(flatten)]
     pub fill: FillOptions,
+    /// The plane filled; its own content decides the area unless
+    /// `sample_merged` is set.
+    #[serde(default)]
+    pub target: Target,
 }
 
 /// Paint bucket at `(x, y)`.
@@ -386,11 +392,16 @@ pub fn bucket_fill(
         let mut src = CompositeSource::new(doc);
         magic_wand(&mut src, x, y, wand)
     } else {
-        let (snap, _) = PlaneSnapshot::take(doc, id, Target::Pixels)?;
+        let (snap, _) = PlaneSnapshot::take(doc, id, opts.target)?;
         let mut src = SnapshotSource::new(&snap, canvas);
         magic_wand(&mut src, x, y, wand)
     };
-    if let Some(sel) = &doc.selection().mask {
+    if let Some(sel) = doc
+        .selection()
+        .mask
+        .as_ref()
+        .filter(|_| opts.target.limited_by_selection())
+    {
         region_mask = region_mask.combine(sel, |a, b| ((a as u32 * b as u32 + 127) / 255) as u8);
     }
     let Some(region) = region_mask.nonzero_bounds() else {
@@ -399,6 +410,7 @@ pub fn bucket_fill(
     fill_with_mask(
         doc,
         id,
+        opts.target,
         "Paint Bucket",
         &region_mask,
         source,
@@ -576,6 +588,7 @@ mod tests {
             anti_alias: false,
             sample_merged: false,
             fill: FillOptions::default(),
+            target: Target::Pixels,
         };
         bucket_fill(
             &mut doc,

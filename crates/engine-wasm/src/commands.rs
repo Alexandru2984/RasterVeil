@@ -15,6 +15,7 @@ use engine_filters::{Adjustment, Filter, GradientFill};
 use engine_selection::CombineMode;
 use engine_tools::brush::{StrokeParams, StrokePoint};
 use engine_tools::canvas::{Anchor, Rotation};
+use engine_tools::channels::{ChannelProps, CompositeChannel};
 use engine_tools::fill::{FillOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
@@ -227,6 +228,8 @@ pub enum Command {
         sample_merged: bool,
         #[serde(default)]
         options: FillOptions,
+        #[serde(default)]
+        target: Target,
     },
     Gradient {
         id: LayerId,
@@ -286,10 +289,57 @@ pub enum Command {
         id: LayerId,
         from_mask: bool,
         #[serde(default)]
+        invert: bool,
+        #[serde(default)]
         mode: CombineMode,
     },
     TransformSelection {
         matrix: [f64; 9],
+    },
+
+    // ---- alpha channels
+    /// Select ▸ Save Selection: to a new channel, or combined into one.
+    SaveSelection {
+        #[serde(default)]
+        channel: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    /// Select ▸ Load Selection from an alpha channel.
+    LoadChannel {
+        channel: u32,
+        #[serde(default)]
+        invert: bool,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    /// Selection from a channel of the composite (luminosity, R, G or B).
+    LoadCompositeChannel {
+        channel: CompositeChannel,
+        #[serde(default)]
+        invert: bool,
+        #[serde(default)]
+        mode: CombineMode,
+    },
+    NewChannel {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    DuplicateChannel {
+        channel: u32,
+    },
+    DeleteChannel {
+        channel: u32,
+    },
+    MoveChannel {
+        channel: u32,
+        index: usize,
+    },
+    SetChannelProps {
+        channel: u32,
+        props: ChannelProps,
     },
 
     // ---- transforms
@@ -531,6 +581,7 @@ impl Command {
                 | Command::EditText { .. }
                 | Command::EditShape { .. }
                 | Command::ModifySelection { .. }
+                | Command::SetChannelProps { .. }
                 | Command::Patch { .. }
                 | Command::Repair { .. }
                 | Command::ContentAwareFill { .. }
@@ -545,6 +596,9 @@ impl Command {
                 | Command::AddAdjustmentLayer { .. }
                 | Command::AddFillLayer { .. }
                 | Command::ColorRange { .. }
+                | Command::LoadSelection { .. }
+                | Command::LoadChannel { .. }
+                | Command::LoadCompositeChannel { .. }
         )
     }
 }

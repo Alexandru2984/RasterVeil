@@ -41,6 +41,20 @@ fn transform_document(doc: &mut Document, h: &Homography, filter: Filter) -> Eng
         let warped = warp_mask(&sel, (0, 0), h, limit, Filter::Bilinear)?;
         doc.set_selection(Selection { mask: Some(warped) })?;
     }
+    // Alpha channels follow the image.
+    let canvas = doc.canvas_rect();
+    let limit = canvas.inflate(canvas.w.max(canvas.h) * 2);
+    let ids: Vec<u32> = doc.channels().iter().map(|c| c.id).collect();
+    for id in ids {
+        let Some(mask) = doc
+            .channel(id)
+            .map(|c| engine_selection::bounded(&c.mask, canvas))
+        else {
+            continue;
+        };
+        let warped = warp_mask(&mask, (0, 0), h, limit, Filter::Bilinear)?;
+        doc.channel_mut(id)?.mask = warped;
+    }
     if let Some(a) = crate::transform::as_affine(h) {
         for g in doc.guides.iter_mut() {
             let p = if g.horizontal {
@@ -568,6 +582,27 @@ mod tests {
         assert_eq!((d.width(), d.height()), (20, 10));
         assert!(a(&d, id, 2, 1) > 250);
         assert!(a(&d, id, 8, 1) < 5);
+    }
+
+    #[test]
+    fn alpha_channels_follow_canvas_transforms() {
+        let (mut d, _) = doc();
+        let mut m = engine_core::mask::MaskGrid::new(0);
+        m.fill_rect(IRect::new(0, 0, 4, 2), 255);
+        let ch = d
+            .transact("save", |d| d.add_channel("Alpha 1", m))
+            .expect("channel");
+        rotate_canvas(&mut d, Rotation::Cw90, Filter::Nearest).expect("rotate");
+        assert_eq!((d.width(), d.height()), (20, 40));
+        let c = d.channel(ch).expect("channel");
+        // The top-left corner moved to the top-right.
+        assert_eq!(c.mask.get(19, 0), 255);
+        assert_eq!(c.mask.get(0, 0), 0);
+        crop(&mut d, IRect::new(10, 0, 10, 10), true).expect("crop");
+        assert_eq!(d.channel(ch).expect("channel").mask.get(9, 0), 255);
+        d.undo();
+        d.undo();
+        assert_eq!(d.channel(ch).expect("channel").mask.get(0, 0), 255);
     }
 
     #[test]

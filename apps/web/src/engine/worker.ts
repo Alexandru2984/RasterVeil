@@ -413,6 +413,9 @@ const handlers: Handlers = {
     const r = need().selectionOutline(doc, rect.x, rect.y, rect.w, rect.h) as Int32Array<ArrayBuffer> | undefined;
     return r ? keep(r) : null;
   },
+  "mask-image"({ doc, channel, rect, width, height }) {
+    return keep(need().maskImage(doc, channel ?? undefined, rect.x, rect.y, rect.w, rect.h, width, height) as Uint8Array<ArrayBuffer>);
+  },
   "register-font"({ bytes }) {
     const faces = JSON.parse(need().registerFont(new Uint8Array(bytes))) as Result<"register-font">;
     if (viewDoc !== null) scheduleRender();

@@ -22,13 +22,14 @@ use engine_core::ids::LayerId;
 use engine_core::mask::{MaskGrid, MaskTile};
 use engine_core::pixel::{BitDepth, Rgba};
 use engine_core::tile::{TILE_PIXELS, Tile, TileCoord, TileData, TileGrid};
+use engine_document::document::MAX_ALPHA_CHANNELS;
 use engine_document::effects::LayerEffect;
 use engine_document::layer::{
     FillContent, FillRule, Interpolation, Layer, LayerKind, LayerMask, Locks, PathCmd,
     RasterContent, ShapeContent, SmartFilter, SmartObjectContent, SmartSource, StrokeStyle,
     TextContent, TextStyle,
 };
-use engine_document::{Document, Guide, Selection};
+use engine_document::{AlphaChannel, Document, Guide, Selection};
 use engine_filters::Adjustment;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -179,8 +180,20 @@ pub struct Manifest {
     pub smart_sources: Vec<SmartSourceManifest>,
     #[serde(default)]
     pub selection: Option<MaskRef>,
+    /// Alpha channels (format 1.1).
+    #[serde(default)]
+    pub channels: Vec<ChannelManifest>,
     #[serde(default)]
     pub thumbnail: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelManifest {
+    pub id: u32,
+    pub name: String,
+    pub mask: MaskRef,
+    pub color: [u8; 3],
+    pub opacity: f32,
 }
 
 const FORMAT_NAME: &str = "rasterveil-project";
@@ -351,6 +364,17 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
     }
     layers.sort_by_key(|l| l.id);
     let selection = doc.selection().mask.as_ref().map(|m| s.mask(m));
+    let channels = doc
+        .channels()
+        .iter()
+        .map(|c| ChannelManifest {
+            id: c.id,
+            name: c.name.clone(),
+            mask: s.mask(&c.mask),
+            color: c.color,
+            opacity: c.opacity,
+        })
+        .collect();
     let thumbnail = thumbnail.map(|t| s.w.add("thumbnail-png", t, false));
     let icc_profile = doc
         .metadata
@@ -380,6 +404,7 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
         layers,
         smart_sources,
         selection,
+        channels,
         thumbnail,
     };
     let json = serde_json::to_vec(&manifest).map_err(|e| err(e.to_string()))?;
@@ -699,6 +724,28 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
             mask: Some(load_mask(&r, sel)?),
         });
     }
+    if m.channels.len() > MAX_ALPHA_CHANNELS {
+        return Err(err("too many alpha channels"));
+    }
+    let mut channels: Vec<AlphaChannel> = Vec::with_capacity(m.channels.len());
+    for c in &m.channels {
+        if channels.iter().any(|x| x.id == c.id) {
+            return Err(err("duplicate alpha channel id"));
+        }
+        let mut ch = AlphaChannel::new(
+            c.id,
+            c.name.chars().take(255).collect::<String>(),
+            load_mask(&r, &c.mask)?,
+        );
+        ch.color = c.color;
+        ch.opacity = if c.opacity.is_finite() {
+            c.opacity.clamp(0.0, 1.0)
+        } else {
+            AlphaChannel::DEFAULT_OPACITY
+        };
+        channels.push(ch);
+    }
+    doc.load_channels(channels);
     doc.active_layer = d
         .active_layer
         .map(LayerId)
@@ -754,6 +801,12 @@ mod tests {
             let mut m = MaskGrid::new(0);
             m.fill_rect(IRect::new(5, 5, 50, 50), 200);
             d.set_selection(Selection { mask: Some(m) })?;
+            let mut c = MaskGrid::new(0);
+            c.fill_rect(IRect::new(100, 20, 30, 30), 255);
+            let ch = d.add_channel("Sky", c)?;
+            let ch = d.channel_mut(ch)?;
+            ch.color = [0, 128, 255];
+            ch.opacity = 0.25;
             Ok(())
         })
         .expect("setup");
@@ -804,6 +857,18 @@ mod tests {
                 d2.selection().mask.as_ref().map(|m| m.get(10, 10)),
                 Some(200)
             );
+            let ch = &d2.channels()[0];
+            assert_eq!(
+                (ch.name.as_str(), ch.color, ch.opacity),
+                ("Sky", [0, 128, 255], 0.25)
+            );
+            assert_eq!((ch.mask.get(110, 30), ch.mask.get(10, 10)), (255, 0));
+            // New channels never reuse a loaded id.
+            let mut d3 = load(&bytes).expect("load").document;
+            let next = d3
+                .transact("n", |d| d.add_channel("N", MaskGrid::new(0)))
+                .expect("add");
+            assert!(next > ch.id);
             assert!(!d2.is_modified());
             assert_eq!(
                 read_thumbnail(&bytes).expect("thumb").as_deref(),

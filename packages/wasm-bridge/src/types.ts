@@ -332,9 +332,20 @@ export interface DocInfo {
   selection: { active: boolean; bounds: IRect | null; revision: number; canReselect: boolean };
   history: { labels: string[]; cursor: number; canUndo: boolean; canRedo: boolean; bytes: number };
   guides: { horizontal: boolean; position: number }[];
+  /** Alpha channels, in panel order. */
+  channels: ChannelInfo[];
+  channelsRevision: number;
   session: "none" | "stroke" | "liquify" | "preview";
   memory: MemoryStats;
   derivedWarnings: { layer: LayerId; message: string }[];
+}
+
+export interface ChannelInfo {
+  id: number;
+  name: string;
+  /** Overlay tint of masked areas, 0–255 RGB. */
+  color: [number, number, number];
+  opacity: number;
 }
 
 /** Engine view state (device pixels). Mirrors `engine_render::ViewState`. */

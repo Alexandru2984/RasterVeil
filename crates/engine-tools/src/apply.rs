@@ -6,7 +6,7 @@
 //! layer taken before the operation starts, so results are independent of
 //! chunk order and identical to processing the whole region at once.
 
-use crate::region::{Target, finish, selection_values};
+use crate::region::{Target, finish, read_mask_plane, selection_values, write_mask_plane};
 use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
@@ -31,9 +31,9 @@ impl PlaneSnapshot {
         id: LayerId,
         target: Target,
     ) -> EngineResult<(PlaneSnapshot, Locks)> {
-        let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
         match target {
             Target::Pixels => {
+                let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
                 if l.locks.pixels_locked() {
                     return Err(EngineError::LayerLocked);
                 }
@@ -47,18 +47,9 @@ impl PlaneSnapshot {
                     _ => Err(EngineError::UnsupportedLayerKind("layer has no pixels")),
                 }
             }
-            Target::Mask => {
-                let m = l
-                    .mask
-                    .as_ref()
-                    .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
-                Ok((
-                    PlaneSnapshot::Mask {
-                        grid: m.grid.clone(),
-                        offset: m.offset,
-                    },
-                    Locks::default(),
-                ))
+            _ => {
+                let (grid, offset) = read_mask_plane(doc, id, target)?;
+                Ok((PlaneSnapshot::Mask { grid, offset }, Locks::default()))
             }
         }
     }
@@ -97,20 +88,18 @@ fn write_plane(
     buf: &ImageBuf,
 ) -> EngineResult<()> {
     let rect = buf.rect;
-    let l = doc.layer_mut(id)?;
     match target {
         Target::Pixels => {
-            let r = l
+            let r = doc
+                .layer_mut(id)?
                 .raster_mut()
                 .ok_or(EngineError::UnsupportedLayerKind("layer has no pixels"))?;
             let off = r.offset;
             r.pixels.write_from(buf, rect, off);
+            doc.mark_dirty(rect);
+            Ok(())
         }
-        Target::Mask => {
-            let m = l
-                .mask
-                .as_mut()
-                .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
+        _ => {
             // Gray value (un-premultiplied luminance of the result).
             let data = buf
                 .data
@@ -123,12 +112,9 @@ fn write_plane(
                     }
                 })
                 .collect();
-            let off = m.offset;
-            m.grid.write_from(&MaskBuf { rect, data }, rect, off);
+            write_mask_plane(doc, id, target, &MaskBuf { rect, data })
         }
     }
-    doc.mark_dirty(rect);
-    Ok(())
 }
 
 /// A region operation split into chunks: the snapshot, chunk list and the
@@ -231,7 +217,7 @@ impl RegionJob {
             Some(o) => o,
             None => self.snap.read(chunk)?,
         };
-        let sel = if self.use_selection {
+        let sel = if self.use_selection && self.target.limited_by_selection() {
             selection_values(doc.selection(), chunk)?
         } else {
             None
@@ -280,11 +266,13 @@ pub fn default_region(doc: &Document, id: LayerId, target: Target) -> EngineResu
     let canvas = doc.canvas_rect();
     let (snap, _) = PlaneSnapshot::take(doc, id, target)?;
     let content = snap.content_bounds(canvas).intersect(&canvas);
-    Ok(if doc.selection().is_active() {
-        doc.selection().bounds(canvas).intersect(&content)
-    } else {
-        content
-    })
+    Ok(
+        if doc.selection().is_active() && target.limited_by_selection() {
+            doc.selection().bounds(canvas).intersect(&content)
+        } else {
+            content
+        },
+    )
 }
 
 /// Applies a filter as one undo step.

@@ -46,6 +46,12 @@ function exec(command: Command, busy?: string): Promise<unknown> {
   return runOn(doc().id, command, { busy });
 }
 
+/** Quick Mask: the selection becomes the plane painting and filters edit. */
+export function toggleQuickMask(): void {
+  const d = doc();
+  useDocs.getState().patch(d.id, { target: d.target === "selection" ? "pixels" : "selection" });
+}
+
 function layerId(): number {
   const id = doc().info.activeLayer;
   if (id === null) throw new Error("no active layer");
@@ -293,6 +299,15 @@ export const ACTIONS = {
   "select.border": { label: "Border…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "border" }) },
   "select.smooth": { label: "Smooth…", enabled: hasSelection, run: open({ kind: "modify-selection", op: "smooth" }) },
   "select.load-transparency": { label: "Load Layer Transparency", enabled: hasLayer, run: () => exec({ cmd: "load-selection", id: layerId(), from_mask: false }) },
+  "select.save": { label: "Save Selection…", enabled: hasSelection, run: open({ kind: "save-selection" }) },
+  "select.load": { label: "Load Selection…", enabled: idle, run: open({ kind: "load-selection" }) },
+  "select.quick-mask": {
+    label: "Edit in Quick Mask Mode",
+    shortcut: "Q",
+    enabled: idle,
+    checked: () => activeDoc()?.target === "selection",
+    run: () => toggleQuickMask(),
+  },
   "select.load-mask": { label: "Load Layer Mask", enabled: () => hasLayer() && !!activeLayer(doc().info)?.mask, run: () => exec({ cmd: "load-selection", id: layerId(), from_mask: true }) },
 
   // ---- filter
@@ -321,6 +336,7 @@ export const ACTIONS = {
   "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
   "window.histogram": { label: "Histogram", checked: () => useUi.getState().panels.histogram, run: () => useUi.getState().togglePanel("histogram") },
   "window.navigator": { label: "Navigator", checked: () => useUi.getState().panels.navigator, run: () => useUi.getState().togglePanel("navigator") },
+  "window.channels": { label: "Channels", checked: () => useUi.getState().panels.channels, run: () => useUi.getState().togglePanel("channels") },
   "window.info": { label: "Info", shortcut: "F8", checked: () => useUi.getState().panels.info, run: () => useUi.getState().togglePanel("info") },
   "help.shortcuts": { label: "Keyboard Shortcuts", shortcut: "Mod+/", run: open({ kind: "shortcuts" }) },
   "help.about": { label: "About RasterVeil", run: open({ kind: "about" }) },

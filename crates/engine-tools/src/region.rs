@@ -5,16 +5,94 @@ use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
+use engine_core::mask::MaskGrid;
 use engine_document::layer::{Layer, LayerKind, Locks, RasterContent};
 use engine_document::{Document, Selection};
 
-/// Which plane of a layer an operation edits.
+/// Which plane an operation edits: the layer's pixels or mask, or a
+/// document-level grayscale plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Target {
     #[default]
     Pixels,
     Mask,
+    /// The selection itself, edited as a mask (Quick Mask).
+    Selection,
+    /// An alpha channel, by id.
+    Channel(u32),
+}
+
+impl Target {
+    /// Whether the current selection limits edits: everywhere except when
+    /// the selection itself is edited.
+    pub fn limited_by_selection(self) -> bool {
+        self != Target::Selection
+    }
+}
+
+/// The grayscale plane edited by a mask-like target, with its offset.
+pub fn read_mask_plane(
+    doc: &Document,
+    layer: LayerId,
+    target: Target,
+) -> EngineResult<(MaskGrid, (i32, i32))> {
+    match target {
+        Target::Pixels => Err(EngineError::InvalidParameter(
+            "pixels are not a mask plane".into(),
+        )),
+        Target::Mask => {
+            let l = doc
+                .layer(layer)
+                .ok_or(EngineError::LayerNotFound(layer.0))?;
+            let m = l
+                .mask
+                .as_ref()
+                .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
+            Ok((m.grid.clone(), m.offset))
+        }
+        Target::Selection => Ok((
+            doc.selection()
+                .mask
+                .clone()
+                .unwrap_or_else(|| MaskGrid::new(255)),
+            (0, 0),
+        )),
+        Target::Channel(id) => doc
+            .channel(id)
+            .map(|c| (c.mask.clone(), (0, 0)))
+            .ok_or_else(|| EngineError::InvalidParameter(format!("alpha channel {id} not found"))),
+    }
+}
+
+/// Writes `buf` (document space) into the plane of a mask-like target.
+pub fn write_mask_plane(
+    doc: &mut Document,
+    layer: LayerId,
+    target: Target,
+    buf: &MaskBuf,
+) -> EngineResult<()> {
+    let rect = buf.rect;
+    match target {
+        Target::Pixels => {
+            return Err(EngineError::InvalidParameter(
+                "pixels are not a mask plane".into(),
+            ));
+        }
+        Target::Mask => {
+            let m = doc
+                .layer_mut(layer)?
+                .mask
+                .as_mut()
+                .ok_or(EngineError::InvalidParameter("layer has no mask".into()))?;
+            let off = m.offset;
+            m.grid.write_from(buf, rect, off);
+            doc.mark_dirty(rect);
+        }
+        Target::Selection => doc.selection_mask_mut()?.write_from(buf, rect, (0, 0)),
+        Target::Channel(id) => doc.channel_mut(id)?.mask.write_from(buf, rect, (0, 0)),
+    }
+    Ok(())
 }
 
 /// Returns the raster content of an editable raster layer.

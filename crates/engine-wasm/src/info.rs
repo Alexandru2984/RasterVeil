@@ -116,5 +116,12 @@ pub fn document_info(doc: &Document) -> Value {
             "bytes": doc.history_bytes(),
         },
         "guides": doc.guides,
+        "channels": doc.channels().iter().map(|c| json!({
+            "id": c.id,
+            "name": c.name,
+            "color": c.color,
+            "opacity": c.opacity,
+        })).collect::<Vec<_>>(),
+        "channelsRevision": doc.channels_revision(),
     })
 }

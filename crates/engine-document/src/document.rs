@@ -1,5 +1,6 @@
 //! The document: canvas properties, layer tree, selection, transactions.
 
+use crate::channels::AlphaChannel;
 use crate::dirty::DirtyRegion;
 use crate::history::{CanvasProps, History, HistoryEntry, Snapshot, visit_layer_tiles};
 use crate::layer::{Layer, LayerKind, RasterContent};
@@ -9,6 +10,7 @@ use engine_core::MAX_DIMENSION;
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
+use engine_core::mask::MaskGrid;
 use engine_core::pixel::BitDepth;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,13 @@ pub struct DocMetadata {
     pub source_format: Option<String>,
 }
 
+/// Photoshop allows 56 channels including the color channels.
+pub const MAX_ALPHA_CHANNELS: usize = 53;
+
+fn channel_not_found(id: u32) -> EngineError {
+    EngineError::InvalidParameter(format!("alpha channel {id} not found"))
+}
+
 struct Transaction {
     label: String,
     depth: u32,
@@ -36,6 +45,7 @@ struct Transaction {
     root_before: Option<Vec<LayerId>>,
     selection_before: Option<Selection>,
     canvas_before: Option<CanvasProps>,
+    channels_before: Option<Vec<AlphaChannel>>,
     dirty: DirtyRegion,
 }
 
@@ -55,6 +65,9 @@ pub struct Document {
     /// Last non-empty selection, for "Reselect".
     pub last_selection: Option<Selection>,
     selection_revision: u64,
+    channels: Vec<AlphaChannel>,
+    next_channel_id: u32,
+    channels_revision: u64,
     pub guides: Vec<Guide>,
     pub active_layer: Option<LayerId>,
     pub selected_layers: Vec<LayerId>,
@@ -98,6 +111,9 @@ impl Document {
             selection: Selection::none(),
             last_selection: None,
             selection_revision: 0,
+            channels: Vec::new(),
+            next_channel_id: 1,
+            channels_revision: 0,
             guides: Vec::new(),
             active_layer: None,
             selected_layers: Vec::new(),
@@ -251,6 +267,7 @@ impl Document {
                     root_before: None,
                     selection_before: None,
                     canvas_before: None,
+                    channels_before: None,
                     dirty: DirtyRegion::default(),
                 })
             }
@@ -270,7 +287,8 @@ impl Document {
         let has_changes = !tx.layers_before.is_empty()
             || tx.root_before.is_some()
             || tx.selection_before.is_some()
-            || tx.canvas_before.is_some();
+            || tx.canvas_before.is_some()
+            || tx.channels_before.is_some();
         if !has_changes {
             return false;
         }
@@ -283,12 +301,14 @@ impl Document {
             root: tx.root_before.as_ref().map(|_| self.root.clone()),
             selection: tx.selection_before.as_ref().map(|_| self.selection.clone()),
             canvas: tx.canvas_before.as_ref().map(|_| self.canvas_props()),
+            channels: tx.channels_before.as_ref().map(|_| self.channels.clone()),
         };
         let before = Snapshot {
             layers: tx.layers_before,
             root: tx.root_before,
             selection: tx.selection_before,
             canvas: tx.canvas_before,
+            channels: tx.channels_before,
         };
         self.history.push(HistoryEntry {
             label: tx.label,
@@ -309,6 +329,7 @@ impl Document {
             root: tx.root_before,
             selection: tx.selection_before,
             canvas: tx.canvas_before,
+            channels: tx.channels_before,
         };
         self.apply_snapshot(&snap);
         self.dirty.merge(&tx.dirty);
@@ -373,6 +394,15 @@ impl Document {
             && tx.selection_before.is_none()
         {
             tx.selection_before = Some(self.selection.clone());
+        }
+    }
+
+    fn touch_channels(&mut self) {
+        self.channels_revision += 1;
+        if let Some(tx) = &mut self.tx
+            && tx.channels_before.is_none()
+        {
+            tx.channels_before = Some(self.channels.clone());
         }
     }
 
@@ -728,6 +758,92 @@ impl Document {
         Ok(())
     }
 
+    /// The selection as an editable mask (Quick Mask editing). With nothing
+    /// selected the mask starts fully selected. Unlike
+    /// [`Document::set_selection`] it leaves "Reselect" unchanged.
+    pub fn selection_mask_mut(&mut self) -> EngineResult<&mut MaskGrid> {
+        self.require_tx()?;
+        self.touch_selection();
+        Ok(self
+            .selection
+            .mask
+            .get_or_insert_with(|| MaskGrid::new(255)))
+    }
+
+    // ---------------------------------------------------------------- channels
+
+    pub fn channels(&self) -> &[AlphaChannel] {
+        &self.channels
+    }
+
+    pub fn channel(&self, id: u32) -> Option<&AlphaChannel> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+
+    pub fn channels_revision(&self) -> u64 {
+        self.channels_revision
+    }
+
+    /// Appends an alpha channel and returns its id.
+    pub fn add_channel(&mut self, name: &str, mask: MaskGrid) -> EngineResult<u32> {
+        self.require_tx()?;
+        if self.channels.len() >= MAX_ALPHA_CHANNELS {
+            return Err(EngineError::InvalidParameter(format!(
+                "a document holds at most {MAX_ALPHA_CHANNELS} alpha channels"
+            )));
+        }
+        self.touch_channels();
+        let id = self.next_channel_id;
+        self.next_channel_id += 1;
+        self.channels.push(AlphaChannel::new(id, name, mask));
+        Ok(id)
+    }
+
+    pub fn channel_mut(&mut self, id: u32) -> EngineResult<&mut AlphaChannel> {
+        self.require_tx()?;
+        if self.channel(id).is_none() {
+            return Err(channel_not_found(id));
+        }
+        self.touch_channels();
+        self.channels
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(|| channel_not_found(id))
+    }
+
+    pub fn remove_channel(&mut self, id: u32) -> EngineResult<AlphaChannel> {
+        self.require_tx()?;
+        let i = self
+            .channels
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| channel_not_found(id))?;
+        self.touch_channels();
+        Ok(self.channels.remove(i))
+    }
+
+    /// Moves a channel to `index` in the channel list.
+    pub fn move_channel(&mut self, id: u32, index: usize) -> EngineResult<()> {
+        self.require_tx()?;
+        let i = self
+            .channels
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| channel_not_found(id))?;
+        self.touch_channels();
+        let c = self.channels.remove(i);
+        let index = index.min(self.channels.len());
+        self.channels.insert(index, c);
+        Ok(())
+    }
+
+    /// Internal: replaces the channels without history (project loading).
+    pub fn load_channels(&mut self, channels: Vec<AlphaChannel>) {
+        self.next_channel_id = channels.iter().map(|c| c.id + 1).max().unwrap_or(1);
+        self.channels = channels;
+        self.channels_revision += 1;
+    }
+
     /// Changes canvas size (layers keep their document positions).
     pub fn set_canvas_size(&mut self, width: u32, height: u32) -> EngineResult<()> {
         self.require_tx()?;
@@ -975,6 +1091,10 @@ impl Document {
             self.selection = sel.clone();
             self.selection_revision += 1;
         }
+        if let Some(ch) = &snap.channels {
+            self.channels = ch.clone();
+            self.channels_revision += 1;
+        }
         if let Some(c) = &snap.canvas {
             self.width = c.width;
             self.height = c.height;
@@ -1059,6 +1179,11 @@ impl Document {
         }
         if let Some(m) = &self.selection.mask {
             for (p, _) in m.tile_ptrs() {
+                live.insert(p);
+            }
+        }
+        for c in &self.channels {
+            for (p, _) in c.mask.tile_ptrs() {
                 live.insert(p);
             }
         }

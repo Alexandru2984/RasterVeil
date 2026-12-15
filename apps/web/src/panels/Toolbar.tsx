@@ -22,6 +22,7 @@ import {
   RectangleHorizontal,
   RotateCcw,
   ArrowLeftRight,
+  CircleDotDashed,
   Scaling,
   Slash,
   Sparkles,
@@ -41,6 +42,7 @@ import { useDocs } from "../state/docs";
 import { useTools, type ToolId } from "../state/tools";
 import { useUi } from "../state/ui";
 import { TOOL_GROUPS } from "../tools";
+import { toggleQuickMask } from "../menus/actions";
 import { cx, Tip } from "../ui/controls";
 
 export const TOOL_ICONS: Record<ToolId, LucideIcon> = {
@@ -150,6 +152,25 @@ function ToolSlot({ group }: { group: (typeof TOOL_GROUPS)[number] }) {
   );
 }
 
+function QuickMaskButton() {
+  const on = useDocs((s) => (s.active === null ? false : s.docs[s.active]?.target === "selection"));
+  const hasDoc = useDocs((s) => s.active !== null);
+  return (
+    <Tip side="right" label={on ? "Exit Quick Mask Mode (Q)" : "Edit in Quick Mask Mode (Q)"}>
+      <button
+        type="button"
+        aria-label="Quick Mask"
+        aria-pressed={on}
+        disabled={!hasDoc}
+        onClick={toggleQuickMask}
+        className={cx("mt-2 flex h-7 w-7 items-center justify-center rounded", on ? "bg-accent text-white" : "text-muted hover:bg-hover hover:text-fg disabled:opacity-40")}
+      >
+        <CircleDotDashed size={15} />
+      </button>
+    </Tip>
+  );
+}
+
 function ColorWells() {
   const fg = useTools((s) => s.foreground);
   const bg = useTools((s) => s.background);
@@ -181,6 +202,7 @@ export function Toolbar() {
         <ToolSlot key={i} group={g} />
       ))}
       <ColorWells />
+      <QuickMaskButton />
     </nav>
   );
 }

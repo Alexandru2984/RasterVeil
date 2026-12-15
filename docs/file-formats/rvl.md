@@ -1,10 +1,10 @@
-# The `.rvl` project format (version 1.0)
+# The `.rvl` project format (version 1.1)
 
 `.rvl` is RasterVeil's native, lossless project format. It stores the whole document:
 - the layer tree, every layer type and its properties;
 - masks, layer styles, smart-object sources and smart filters;
 - adjustment parameters, text and vector data;
-- the active selection, metadata, the ICC profile and an embedded thumbnail.
+- the active selection, alpha channels, metadata, the ICC profile and an embedded thumbnail.
 
 Implementation: `crates/engine-project` (`container.rs` for the binary container, `lib.rs` for the manifest and its mapping).
 
@@ -14,7 +14,7 @@ Implementation: `crates/engine-project` (`container.rs` for the binary container
 offset  size  field
 0       8     magic "RVLPROJ\0"
 8       2     major version (u16 LE)      = 1
-10      2     minor version (u16 LE)      = 0
+10      2     minor version (u16 LE)      = 1
 12      4     flags (reserved, 0)
 16      8     index offset (u64 LE)
 24      8     index length, compressed (u64 LE)
@@ -57,16 +57,19 @@ Resource 0 is JSON with the following structure:
 ```json
 {
   "format": "rasterveil-project",
-  "version": [1, 0],
+  "version": [1, 1],
   "generator": "RasterVeil 0.1.0",
   "document": { "name": "...", "width": 4000, "height": 3000, "depth": "u8", "...": "..." },
   "root": [12, 7, 3],
   "layers": [ { "id": 3, "name": "Background", "kind": { "type": "raster", "...": "..." }, "...": "..." } ],
   "smart_sources": [ ],
   "selection": null,
+  "channels": [ { "id": 1, "name": "Alpha 1", "mask": { "default": 0, "tiles": [ ] }, "color": [255, 0, 0], "opacity": 0.5 } ],
   "thumbnail": 41
 }
 ```
+
+`channels` (added in 1.1) lists the alpha channels in panel order. Each holds an 8-bit mask like the selection, plus the overlay color and opacity used when the channel is shown. Readers of 1.0 ignore it; 1.0 files load with no channels.
 
 ### Pixel data
 

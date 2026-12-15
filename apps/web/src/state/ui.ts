@@ -33,9 +33,12 @@ export type DialogState =
   | { kind: "layer-properties"; layer: number }
   | { kind: "smart-filters"; layer: number }
   | { kind: "displace" }
-  | { kind: "confirm-close"; doc: number };
+  | { kind: "confirm-close"; doc: number }
+  | { kind: "save-selection" }
+  | { kind: "load-selection"; channel?: number }
+  | { kind: "channel-options"; channel: number };
 
-export type PanelId = "layers" | "history" | "properties" | "color" | "histogram" | "navigator" | "info";
+export type PanelId = "layers" | "channels" | "history" | "properties" | "color" | "histogram" | "navigator" | "info";
 
 interface UiState {
   dialog: DialogState | null;
@@ -58,7 +61,7 @@ let toastSeq = 0;
 export const useUi = create<UiState>((set, get) => ({
   dialog: null,
   toasts: [],
-  panels: { layers: true, history: true, properties: true, color: true, histogram: false, navigator: true, info: true },
+  panels: { layers: true, channels: false, history: true, properties: true, color: true, histogram: false, navigator: true, info: true },
   showGuides: true,
   showSelection: true,
   showRulers: true,
