@@ -592,6 +592,19 @@ impl PreparedAdjustment {
         PreparedAdjustment { op }
     }
 
+    /// One tone table of [`LUT_SIZE`] entries for every channel (Equalize).
+    pub fn from_table(table: Vec<f32>) -> Self {
+        let op = if table.len() == LUT_SIZE {
+            Op::Luts {
+                master: Some(table),
+                rgb: None,
+            }
+        } else {
+            Op::Identity
+        };
+        PreparedAdjustment { op }
+    }
+
     /// The prepared tables and parameters, for executors other than [`Self::apply_rgb`].
     pub fn view(&self) -> PreparedView<'_> {
         match &self.op {

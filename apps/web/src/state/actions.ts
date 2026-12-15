@@ -289,6 +289,11 @@ export class Preview {
     this.inflight = false;
   }
 
+  /** Resolves when no update is being applied. */
+  async idle(): Promise<void> {
+    while (this.inflight) await new Promise((r) => setTimeout(r, 10));
+  }
+
   async commit(): Promise<void> {
     if (!this.open) return;
     while (this.inflight) await new Promise((r) => setTimeout(r, 10));

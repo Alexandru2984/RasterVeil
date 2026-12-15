@@ -1,8 +1,9 @@
 import { BLEND_MODES, type Adjustment, type BlendMode, type Command, type CombineMode, type ContentAwareFillOptions, type Filter, type LayerEffect, type Resample, type Rgba, type SmartFilter, type StrokeLocation } from "@rasterveil/wasm-bridge";
 import { ArrowDown, ArrowUp, Plus, Trash } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { rgb3, toCss } from "../lib/color";
+import { rgb3, sampledColors, toCss } from "../lib/color";
 import { setCanvasPick } from "../canvas/pick";
+import { engine } from "../engine/client";
 import { adjustmentDef, filterDef, FILTERS, SHADOWS_HIGHLIGHTS, type FilterColors, type FilterDef, type Param } from "../menus/catalog";
 import { BLEND_OPTIONS } from "../panels/OptionsBar";
 import { Preview } from "../state/actions";
@@ -24,6 +25,8 @@ export function useDialogPreview(label: string, command: Command | null, enabled
   const preview = useRef<Preview | null>(null);
   const done = useRef(false);
   const [ready, setReady] = useState(false);
+  // Bumped to apply the current command again after `withoutPreview`.
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let p: Preview;
     try {
@@ -46,9 +49,22 @@ export function useDialogPreview(label: string, command: Command | null, enabled
     if (enabled && command) p.update(command);
     else p.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, ready]);
+  }, [key, enabled, ready, again]);
   return {
     ready,
+    /** Runs `f` on the document as it was before the preview (to sample it). */
+    withoutPreview: async (f: () => Promise<void>) => {
+      const p = preview.current;
+      if (p) {
+        p.reset();
+        await p.idle();
+      }
+      try {
+        await f();
+      } finally {
+        setAgain((n) => n + 1);
+      }
+    },
     apply: async () => {
       const p = preview.current;
       if (!p || !command) return;
@@ -99,17 +115,35 @@ export function filterColors(): FilterColors {
 }
 
 const MAX_PINS = 32;
+type Rgb = [number, number, number];
 
 /**
  * Lets a filter dialog place its center (or Field Blur's pins) by clicking
- * and dragging on the canvas.
+ * and dragging on the canvas, or sample Replace Color's colors.
  */
-function useFilterPoints(def: FilterDef | undefined, value: Filter | null, setValue: (f: (v: Filter | null) => Filter | null) => void) {
+function useFilterPoints(def: FilterDef | undefined, value: Filter | null, setValue: (f: (v: Filter | null) => Filter | null) => void, withoutPreview: (f: () => Promise<void>) => Promise<void>) {
   const pins = value?.type === "field-blur" ? value.pins : null;
   const center = value && "center" in value && def?.centered ? value.center : null;
-  const key = JSON.stringify(pins ?? center);
+  const sampling = value?.type === "replace-color";
+  const key = JSON.stringify(pins ?? center ?? sampling);
   useEffect(() => {
-    if (pins) {
+    if (sampling) {
+      setCanvasPick({
+        marks: [],
+        place: (p, keys) => {
+          const d = activeDoc();
+          if (!d) return null;
+          // Sample the layer as it is without the preview.
+          void withoutPreview(async () => {
+            const [r, g, b, a] = await engine().call("sample-color", { doc: d.id, x: Math.floor(p.x), y: Math.floor(p.y), radius: 0, merged: false, layer: d.info.activeLayer });
+            if (a <= 0) return;
+            setValue((v) => (v?.type === "replace-color" ? { ...v, colors: sampledColors(v.colors, [r, g, b], keys) } : v));
+          });
+          return null;
+        },
+        move: () => undefined,
+      });
+    } else if (pins) {
       setCanvasPick({
         marks: pins.map((p) => ({ x: p.x, y: p.y })),
         place: () => (pins.length < MAX_PINS ? pins.length : null),
@@ -138,10 +172,9 @@ function useFilterPoints(def: FilterDef | undefined, value: Filter | null, setVa
 
 export function FilterDialog({ filter, initial }: { filter: string; initial?: Filter }) {
   const d = activeDoc();
-  const def = filter === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(filter);
+  const def = filterDef(filter);
   const layer = d ? layerById(d.info, d.info.activeLayer) : null;
   const [value, setValue] = useState<Filter | null>(() => (def && d ? (initial?.type === def.type ? structuredClone(initial) : def.make(d.info.width, d.info.height, filterColors())) : null));
-  useFilterPoints(def, value, setValue);
   const [preview, setPreview] = useState(true);
   const plane = !!d && isPlaneTarget(d.target);
   const smart = layer?.kind === "smart-object" && !plane;
@@ -152,6 +185,7 @@ export function FilterDialog({ filter, initial }: { filter: string; initial?: Fi
         : { cmd: "apply-filter", id: layer?.id ?? 0, target: d.target, filter: value }
       : null;
   const p = useDialogPreview(def?.label ?? "Filter", command, preview);
+  useFilterPoints(def, value, setValue, p.withoutPreview);
   if (!def || !value || !d || !(layer || plane)) return null;
   const on = targetLabel(d);
   const params = [...(def.dynamic ? def.dynamic(d.info, value, def.params) : def.params), ...centerParams(def).map((x) => (x.kind === "number" ? { ...x, max: x.path.endsWith(".0") ? d.info.width : d.info.height } : x))];
@@ -184,7 +218,7 @@ export function AdjustmentDialog({ adjustment, asLayer, initial }: { adjustment:
       title={asLayer ? `New Adjustment Layer: ${def.label}` : `${def.label}${targetLabel(d) ? ` (${targetLabel(d)})` : ""}`}
       footer={<PreviewFooter preview={preview} setPreview={asLayer ? undefined : setPreview} onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready || (!asLayer && !layer && !plane)} />}
     >
-      <AdjustmentEditor value={value} params={def.params} custom={def.custom} onChange={(v) => setValue(v)} />
+      <AdjustmentEditor value={value} params={def.params} custom={def.custom} onChange={(v) => setValue(v)} auto={!asLayer && (plane || layer?.kind === "raster") ? { doc: d.id, layer: layer?.id ?? 0, target: d.target, withoutPreview: p.withoutPreview } : undefined} />
       {asLayer && <p className="mt-3 text-[11px] text-muted">Adjustment layers stay editable in the Properties panel.</p>}
     </Dialog>
   );
@@ -329,7 +363,8 @@ export function ColorRangeDialog() {
   const [c, setC] = useState<Rgba>(fg);
   const [fuzz, setFuzz] = useState(0.2);
   const [mode, setMode] = useState<CombineMode>("replace");
-  const p = useDialogPreview("Color Range", { cmd: "color-range", color: rgb3(c), fuzziness: fuzz, mode }, true);
+  // The engine takes the color in 0–255 and fuzziness in 8-bit levels.
+  const p = useDialogPreview("Color Range", { cmd: "color-range", color: rgb3(c).map((v) => Math.round(v * 255)) as Rgb, fuzziness: fuzz * 200, mode }, true);
   return (
     <Dialog open modal={false} onClose={() => void p.cancel()} title="Color Range" footer={<PreviewFooter onCancel={() => void p.cancel()} onApply={() => void p.apply()} disabled={!p.ready} />}>
       <div className="grid gap-3">
@@ -547,7 +582,6 @@ const CAMERA_RAW_TYPE = "camera-raw";
 
 function smartFilterLabel(f: Filter): string {
   if (f.type === CAMERA_RAW_TYPE) return "Camera Raw Filter";
-  if (f.type === SHADOWS_HIGHLIGHTS.type) return SHADOWS_HIGHLIGHTS.label;
   return filterDef(f.type)?.label ?? f.type;
 }
 
@@ -560,7 +594,7 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
   const p = useDialogPreview("Smart Filters", layer ? { cmd: "set-smart-filters", id: layer.id, filters } : null, true);
   if (!layer || !d) return null;
   const current = sel !== null ? filters[sel] : undefined;
-  const def = current ? (current.filter.type === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(current.filter.type)) : undefined;
+  const def = current ? filterDef(current.filter.type) : undefined;
   const patch = (i: number, f: Partial<SmartFilter>) => setFilters(filters.map((x, j) => (j === i ? { ...x, ...f } : x)));
   const move = (i: number, dir: -1 | 1) => {
     const j = i + dir;
@@ -613,7 +647,7 @@ export function SmartFiltersDialog({ layer: id }: { layer: number }) {
               onClick={() => {
                 const src = layer.smart;
                 if (!src) return;
-                const f = add === SHADOWS_HIGHLIGHTS.type ? SHADOWS_HIGHLIGHTS : filterDef(add);
+                const f = filterDef(add);
                 const filter = add === CAMERA_RAW_TYPE ? cameraRawFilter(CAMERA_RAW_DEFAULTS) : f?.make(src.sourceWidth, src.sourceHeight, filterColors());
                 if (!filter) return;
                 setFilters([...filters, { filter, enabled: true, opacity: 1, blend_mode: "normal" }]);

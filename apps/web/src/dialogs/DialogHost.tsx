@@ -5,6 +5,7 @@ import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, 
 import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
+import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
 
@@ -27,7 +28,7 @@ export function DialogHost() {
     case "export":
       return <ExportDialog key={key} />;
     case "filter":
-      return <FilterDialog key={key} filter={d.filter} initial={d.initial} />;
+      return d.filter === "match-color" ? <MatchColorDialog key={key} initial={d.initial} /> : <FilterDialog key={key} filter={d.filter} initial={d.initial} />;
     case "adjustment":
       return <AdjustmentDialog key={key} adjustment={d.adjustment} asLayer={d.asLayer} initial={d.initial} />;
     case "layer-style":
@@ -36,6 +37,8 @@ export function DialogHost() {
       return <ModifySelectionDialog key={key} op={d.op} />;
     case "color-range":
       return <ColorRangeDialog key={key} />;
+    case "equalize":
+      return <EqualizeDialog key={key} />;
     case "fill":
       return <FillDialog key={key} initial={d.contents} />;
     case "stroke":

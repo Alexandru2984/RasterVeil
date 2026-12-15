@@ -37,7 +37,7 @@ export function modalDialog(step: CommandStep): { kind: "filter"; filter: Filter
   const c = step.commands[0];
   if (c?.cmd === "apply-filter") {
     const f = c.filter as Filter;
-    return filterDef(f.type) ? { kind: "filter", filter: f } : null;
+    return filterDef(f.type) || f.type === "match-color" ? { kind: "filter", filter: f } : null;
   }
   if (c?.cmd === "apply-adjustment" || c?.cmd === "add-adjustment-layer") {
     const a = c.adjustment as Adjustment;

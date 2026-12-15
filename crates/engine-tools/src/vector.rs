@@ -441,6 +441,11 @@ pub fn set_smart_filters(
 ) -> EngineResult<()> {
     for f in &filters {
         f.filter.validate()?;
+        if matches!(f.filter, engine_filters::Filter::MatchColor(_)) {
+            return Err(EngineError::InvalidParameter(
+                "Match Color cannot be a smart filter".into(),
+            ));
+        }
         if let engine_filters::Filter::LensBlur(l) = &f.filter
             && matches!(
                 l.depth_source,

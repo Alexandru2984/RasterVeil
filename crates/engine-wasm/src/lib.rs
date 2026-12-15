@@ -286,6 +286,38 @@ impl Engine {
         Ok(to_json(&c))
     }
 
+    /// The Levels adjustment (JSON) that Auto Tone, Auto Contrast or Auto
+    /// Color would apply to a layer; `target` and `options` are JSON.
+    #[wasm_bindgen(js_name = autoLevels)]
+    pub fn auto_levels(
+        &self,
+        doc: u32,
+        layer: f64,
+        target: &str,
+        options: &str,
+    ) -> Result<String, JsError> {
+        let (target, options) = (parse(target)?, parse(options)?);
+        self.host
+            .auto_levels(doc, LayerId(layer as u64), target, &options)
+            .map(|a| to_json(&a))
+            .map_err(js_err)
+    }
+
+    /// Lab statistics (JSON) of a layer, or of the merged image when
+    /// `layer` is undefined, for Match Color.
+    #[wasm_bindgen(js_name = colorStats)]
+    pub fn color_stats(
+        &self,
+        doc: u32,
+        layer: Option<f64>,
+        use_selection: bool,
+    ) -> Result<String, JsError> {
+        self.host
+            .color_stats(doc, layer.map(|l| LayerId(l as u64)), use_selection)
+            .map(|s| to_json(&s))
+            .map_err(js_err)
+    }
+
     /// Flat list of segments `[x0, y0, x1, y1, …]`, or `undefined` when the
     /// outline is too complex to draw (callers then show bounds only).
     #[wasm_bindgen(js_name = selectionOutline)]

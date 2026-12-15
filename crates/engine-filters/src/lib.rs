@@ -16,12 +16,14 @@ pub mod distort;
 pub mod filter;
 pub mod freq;
 pub mod generate;
+pub mod hdr_toning;
 pub mod morph;
 pub mod render;
 pub mod resample;
 pub mod sharpen;
 pub mod stylize;
 pub mod stylize_extra;
+pub mod tonal;
 
 pub use adjust::{Adjustment, PreparedAdjustment};
 pub use camera_raw::CameraRaw;

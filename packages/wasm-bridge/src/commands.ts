@@ -3,6 +3,7 @@
 
 import type {
   Adjustment,
+  AutoOptions,
   BitDepth,
   BlendMode,
   ColorSpace,
@@ -252,6 +253,9 @@ export type Command =
   // pixel operations
   | { cmd: "apply-filter"; id: LayerId; target?: Target; filter: Filter }
   | { cmd: "apply-adjustment"; id: LayerId; target?: Target; adjustment: Adjustment }
+  | { cmd: "auto-adjust"; id: LayerId; target?: Target; options: AutoOptions }
+  | { cmd: "equalize"; id: LayerId; target?: Target; selection_only?: boolean }
+  | { cmd: "desaturate"; id: LayerId; target?: Target }
   | { cmd: "fill"; id: LayerId; target?: Target; source: FillSourceSpec; options?: FillOptions }
   | { cmd: "clear"; id: LayerId; target?: Target; background: Rgba }
   | { cmd: "stroke-selection"; id: LayerId; width: number; color: Rgba; location: StrokeLocation; options?: FillOptions }
@@ -292,6 +296,7 @@ export type Command =
       sample_merged: boolean;
       mode?: CombineMode;
     }
+  /** `color` in 0–255; `fuzziness` in 8-bit levels of RGB distance. */
   | { cmd: "color-range"; color: [number, number, number]; fuzziness: number; mode?: CombineMode }
   | { cmd: "quick-select-begin"; layer: LayerId | null; options: QuickSelectOptions }
   | { cmd: "quick-select-add"; points: { x: number; y: number }[] }

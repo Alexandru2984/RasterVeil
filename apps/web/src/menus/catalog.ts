@@ -15,7 +15,11 @@ export type Param =
   /** A square matrix of numbers (row by row). */
   | { kind: "matrix"; path: string; label: string; size: number; min: number; max: number }
   /** Field Blur pins, added and moved on the canvas. */
-  | { kind: "pins"; path: string; label: string };
+  | { kind: "pins"; path: string; label: string }
+  /** A tone curve (`{ points }`). */
+  | { kind: "curve"; path: string; label: string }
+  /** Colors sampled from the canvas (Replace Color). */
+  | { kind: "colors"; path: string; label: string };
 
 /** Current colors, for filters that render with them. */
 export interface FilterColors {
@@ -541,7 +545,7 @@ export const FILTERS: FilterDef[] = [
 export const FILTER_GROUPS = ["Blur", "Blur Gallery", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Other"];
 
 export function filterDef(type: string): FilterDef | undefined {
-  return FILTERS.find((f) => f.type === type);
+  return FILTERS.find((f) => f.type === type) ?? ADJUSTMENT_FILTERS.find((f) => f.type === type);
 }
 
 // ------------------------------------------------------------ adjustments
@@ -693,6 +697,81 @@ export const SHADOWS_HIGHLIGHTS: FilterDef = {
   params: [pct("shadows", "Shadows", 0, 1), pct("highlights", "Highlights", 0, 1), px("radius", "Radius", 1, 500)],
   make: () => ({ type: "shadows-highlights", shadows: 0.35, highlights: 0, radius: 30 }),
 };
+
+const HDR_METHODS = [
+  ["local-adaptation", "Local Adaptation"],
+  ["equalize-histogram", "Equalize Histogram"],
+  ["exposure-gamma", "Exposure and Gamma"],
+  ["highlight-compression", "Highlight Compression"],
+] as const;
+const HDR_GAMMA: Param = { kind: "number", path: "gamma", label: "Gamma", min: 0.1, max: 2, step: 0.01, decimals: 2 };
+const HDR_EXPOSURE: Param = { kind: "number", path: "exposure", label: "Exposure", min: -5, max: 5, step: 0.01, decimals: 2, unit: "EV" };
+
+/** HDR Toning: a filter in the engine, listed with adjustments in menus. */
+export const HDR_TONING: FilterDef = {
+  type: "hdr-toning",
+  label: "HDR Toning",
+  group: "Adjustments",
+  params: [
+    sel("method", "Method", HDR_METHODS),
+    { kind: "heading", label: "Edge Glow" },
+    px("radius", "Radius", 1, 500, 0),
+    { kind: "number", path: "strength", label: "Strength", min: 0.1, max: 4, step: 0.01, decimals: 2 },
+    { kind: "heading", label: "Tone and Detail" },
+    HDR_GAMMA,
+    HDR_EXPOSURE,
+    pct("detail", "Detail", -1, 3),
+    { kind: "heading", label: "Advanced" },
+    pct("shadow", "Shadow", -1, 1),
+    pct("highlight", "Highlight", -1, 1),
+    pct("vibrance", "Vibrance", -1, 1),
+    pct("saturation", "Saturation", -1, 1),
+    { kind: "curve", path: "curve", label: "Toning curve" },
+  ],
+  // Only Local Adaptation has settings besides Exposure and Gamma.
+  dynamic: (_info, value, params) => {
+    if (value.type !== "hdr-toning" || value.method === "local-adaptation") return params;
+    return value.method === "exposure-gamma" ? [params[0] as Param, HDR_EXPOSURE, HDR_GAMMA] : [params[0] as Param];
+  },
+  make: () => ({
+    type: "hdr-toning",
+    method: "local-adaptation",
+    radius: 16,
+    strength: 0.52,
+    gamma: 1,
+    exposure: 0,
+    detail: 0.3,
+    shadow: 0,
+    highlight: 0,
+    vibrance: 0,
+    saturation: 0.2,
+    curve: {
+      points: [
+        [0, 0],
+        [1, 1],
+      ],
+    },
+  }),
+};
+
+/** Replace Color: a filter in the engine, listed with adjustments in menus. */
+export const REPLACE_COLOR: FilterDef = {
+  type: "replace-color",
+  label: "Replace Color",
+  group: "Adjustments",
+  params: [
+    { kind: "colors", path: "colors", label: "Selected colors" },
+    { kind: "number", path: "fuzziness", label: "Fuzziness", min: 0, max: 200, step: 1 },
+    { kind: "heading", label: "Replacement" },
+    deg("hue", "Hue", -180, 180),
+    pct("saturation", "Saturation", -1, 1),
+    pct("lightness", "Lightness", -1, 1),
+  ],
+  make: (_w, _h, colors = DEFAULT_COLORS) => ({ type: "replace-color", colors: [colors.foreground], fuzziness: 40, hue: 0, saturation: 0, lightness: 0 }),
+};
+
+/** Filters opened from Image ▸ Adjustments. */
+export const ADJUSTMENT_FILTERS: FilterDef[] = [SHADOWS_HIGHLIGHTS, HDR_TONING, REPLACE_COLOR];
 
 export function adjustmentDef(type: string): AdjustmentDef | undefined {
   return ADJUSTMENTS.find((a) => a.type === type);

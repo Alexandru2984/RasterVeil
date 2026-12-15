@@ -357,7 +357,7 @@ export function Viewport() {
     if (pick) {
       // A dialog is placing points: drag the one under the pointer, or
       // place a new one.
-      const i = pickAt(ctx, te.screen) ?? pick.place(te.doc);
+      const i = pickAt(ctx, te.screen) ?? pick.place(te.doc, { shift: te.shift, alt: te.alt });
       pressed.current.pick = i;
       if (i !== null) pick.move(i, te.doc, false);
       return;

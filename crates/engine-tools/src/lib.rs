@@ -17,5 +17,6 @@ pub mod refine;
 pub mod region;
 pub mod retouch;
 pub mod select;
+pub mod tonal;
 pub mod transform;
 pub mod vector;

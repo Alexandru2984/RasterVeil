@@ -344,6 +344,16 @@ fn with_context(
                 DepthSource::None | DepthSource::Transparency => DepthMap::default(),
             };
         }
+        Filter::MatchColor(m) => {
+            let samples = crate::tonal::plane_samples(doc, id, target, m.use_target_selection)?;
+            m.target = Some(
+                engine_filters::tonal::color_stats(&samples, doc.color_space).ok_or_else(|| {
+                    EngineError::InvalidParameter(
+                        "Match Color: there are no pixels to measure".into(),
+                    )
+                })?,
+            );
+        }
         _ => {}
     }
     Ok(filter)

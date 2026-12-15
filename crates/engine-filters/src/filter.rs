@@ -6,11 +6,13 @@ use crate::camera_raw::CameraRaw;
 use crate::denoise::{self, ReduceNoise};
 use crate::distort::{self, EdgeMode, RippleSize, SpherizeMode, ZigZagStyle};
 use crate::freq;
+use crate::hdr_toning::HdrToning;
 use crate::morph::{self, MorphOp};
 use crate::render::{self, LensFlare, LightingEffects};
 use crate::sharpen::SmartSharpen;
 use crate::stylize::{self, DitherMethod, EdgeOperator, NoiseDistribution};
 use crate::stylize_extra::{self, DiffuseMode, Extrude, TileFill, WindDirection, WindMethod};
+use crate::tonal::{MatchColor, ReplaceColor};
 use engine_color::spaces::ColorSpace;
 use engine_core::buffer::ImageBuf;
 use engine_core::error::{EngineError, EngineResult};
@@ -167,6 +169,9 @@ pub enum Filter {
     },
     LensFlare(LensFlare),
     LightingEffects(Box<LightingEffects>),
+    MatchColor(Box<MatchColor>),
+    ReplaceColor(Box<ReplaceColor>),
+    HdrToning(Box<HdrToning>),
     Ripple {
         /// −9.99…9.99 (±999 %).
         amount: f32,
@@ -269,6 +274,9 @@ impl Filter {
             Filter::DifferenceClouds { .. } => "Difference Clouds",
             Filter::LensFlare(_) => "Lens Flare",
             Filter::LightingEffects(_) => "Lighting Effects",
+            Filter::MatchColor(_) => "Match Color",
+            Filter::ReplaceColor(_) => "Replace Color",
+            Filter::HdrToning(_) => "HDR Toning",
             Filter::Ripple { .. } => "Ripple",
             Filter::Shear { .. } => "Shear",
             Filter::Spherize { .. } => "Spherize",
@@ -293,6 +301,8 @@ impl Filter {
             Filter::TiltShift(f) => f.space = space,
             Filter::LensFlare(f) => f.space = space,
             Filter::LightingEffects(f) => f.space = space,
+            Filter::MatchColor(f) => f.space = space,
+            Filter::HdrToning(f) => f.space = space,
             _ => {}
         }
     }
@@ -354,6 +364,9 @@ impl Filter {
             Filter::TiltShift(f) => f.validate().map_err(EngineError::InvalidParameter),
             Filter::LensFlare(f) => f.validate().map_err(EngineError::InvalidParameter),
             Filter::LightingEffects(f) => f.validate().map_err(EngineError::InvalidParameter),
+            Filter::MatchColor(f) => f.validate().map_err(EngineError::InvalidParameter),
+            Filter::ReplaceColor(f) => f.validate().map_err(EngineError::InvalidParameter),
+            Filter::HdrToning(f) => f.validate().map_err(EngineError::InvalidParameter),
             Filter::Extrude(f) => f.validate().map_err(EngineError::InvalidParameter),
             Filter::DustAndScratches { radius, threshold }
                 if !((1..=100).contains(radius)
@@ -499,6 +512,8 @@ impl Filter {
             Filter::TiltShift(f) => Halo::Pixels(f.halo()),
             Filter::Clouds { .. } | Filter::DifferenceClouds { .. } => Halo::Pixels(0),
             Filter::LightingEffects(f) => Halo::Pixels(f.halo()),
+            Filter::MatchColor(_) | Filter::ReplaceColor(_) => Halo::Pixels(0),
+            Filter::HdrToning(f) => f.halo().map_or(Halo::Global, Halo::Pixels),
             Filter::Ripple { amount, size } => {
                 Halo::Pixels(distort::ripple_reach(*amount, *size).ceil() as i32 + 2)
             }
@@ -641,6 +656,9 @@ impl Filter {
             } => render::clouds(input, *foreground, *background, *seed, true, out)?,
             Filter::LensFlare(f) => f.apply(input, out)?,
             Filter::LightingEffects(f) => f.apply(input, out)?,
+            Filter::MatchColor(f) => f.apply(input, out)?,
+            Filter::ReplaceColor(f) => f.apply(input, out)?,
+            Filter::HdrToning(f) => f.apply(input, out)?,
             Filter::Ripple { amount, size } => distort::ripple(input, *amount, *size, out)?,
             Filter::Shear { offsets, mode } => distort::shear(input, offsets, *mode, out)?,
             Filter::Spherize { amount, mode } => distort::spherize(input, *amount, *mode, out)?,
@@ -789,6 +807,48 @@ pub(crate) fn new_filters(c: [f32; 2]) -> Vec<Filter> {
             center: c,
             texture: TextureChannel::Luminosity,
             ..LightingEffects::default()
+        })),
+        Filter::MatchColor(Box::new(crate::tonal::MatchColor {
+            source: Some(crate::tonal::ColorStats {
+                mean: [60.0, 10.0, -5.0],
+                deviation: [20.0, 8.0, 12.0],
+            }),
+            target: Some(crate::tonal::ColorStats {
+                mean: [50.0, 0.0, 5.0],
+                deviation: [25.0, 5.0, 10.0],
+            }),
+            luminance: 1.2,
+            intensity: 0.8,
+            fade: 0.2,
+            ..crate::tonal::MatchColor::default()
+        })),
+        Filter::ReplaceColor(Box::new(ReplaceColor {
+            colors: vec![[0.8, 0.56, 0.2], [0.3, 0.21, 0.7]],
+            fuzziness: 80.0,
+            hue: 60.0,
+            saturation: 0.3,
+            lightness: -0.2,
+        })),
+        Filter::HdrToning(Box::new(HdrToning {
+            radius: 12.0,
+            detail: 1.0,
+            gamma: 0.7,
+            shadow: 0.5,
+            highlight: -0.4,
+            curve: crate::curves::Curve {
+                points: vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]],
+            },
+            ..HdrToning::default()
+        })),
+        Filter::HdrToning(Box::new(HdrToning {
+            radius: 100.0,
+            ..HdrToning::default()
+        })),
+        Filter::HdrToning(Box::new(HdrToning {
+            method: crate::hdr_toning::HdrMethod::ExposureGamma,
+            exposure: -1.0,
+            gamma: 1.5,
+            ..HdrToning::default()
         })),
         Filter::Ripple {
             amount: 1.0,

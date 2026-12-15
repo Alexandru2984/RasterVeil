@@ -3,9 +3,12 @@
 // Requests carry an id and receive exactly one response. The worker also
 // posts unsolicited events (rendered frames, fatal errors).
 
-import type { Command } from "./commands";
+import type { Command, Target } from "./commands";
 import type {
+  Adjustment,
+  AutoOptions,
   BitDepth,
+  ColorStats,
   CommandResult,
   DocInfo,
   EngineErrorPayload,
@@ -139,6 +142,10 @@ export interface Api {
     args: { doc: number; x: number; y: number; radius: number; merged: boolean; layer: LayerId | null };
     result: [number, number, number, number];
   };
+  /** The Levels that Auto Tone, Auto Contrast or Auto Color would apply to a layer. */
+  "auto-levels": { args: { doc: number; layer: LayerId; target: Target; options: AutoOptions }; result: Adjustment };
+  /** Lab statistics of a layer, or of the merged image when `layer` is null (Match Color). */
+  "color-stats": { args: { doc: number; layer: LayerId | null; useSelection: boolean }; result: ColorStats };
   "selection-outline": { args: { doc: number; rect: IRect }; result: Int32Array<ArrayBuffer> | null };
   /** Coverage bytes of the selection (`channel` null) or an alpha channel, sampled over `rect`. */
   "mask-image": {

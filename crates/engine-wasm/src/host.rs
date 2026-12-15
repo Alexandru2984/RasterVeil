@@ -733,6 +733,27 @@ impl EngineHost {
         engine_render::analysis::sample_color(&st.doc, x, y, radius, merged, layer)
     }
 
+    /// The Levels that Auto Tone, Auto Contrast or Auto Color would apply.
+    pub fn auto_levels(
+        &self,
+        doc_id: u32,
+        id: LayerId,
+        target: engine_tools::region::Target,
+        options: &engine_filters::tonal::AutoOptions,
+    ) -> EngineResult<engine_filters::Adjustment> {
+        engine_tools::tonal::auto_levels(&self.doc(doc_id)?.doc, id, target, options)
+    }
+
+    /// Lab statistics of a layer, or of the merged image, for Match Color.
+    pub fn color_stats(
+        &self,
+        doc_id: u32,
+        layer: Option<LayerId>,
+        use_selection: bool,
+    ) -> EngineResult<engine_filters::tonal::ColorStats> {
+        engine_tools::tonal::color_stats(&self.doc(doc_id)?.doc, layer, use_selection)
+    }
+
     pub fn selection_outline(&self, doc_id: u32, region: IRect) -> EngineResult<Option<Vec<i32>>> {
         let st = self.doc(doc_id)?;
         let Some(m) = &st.doc.selection().mask else {
@@ -1402,6 +1423,24 @@ fn run(
             target,
             adjustment,
         } => json!(apply::apply_adjustment(doc, id, target, &adjustment)?),
+        Command::AutoAdjust {
+            id,
+            target,
+            options,
+        } => json!(engine_tools::tonal::auto_adjust(doc, id, target, &options)?),
+        Command::Equalize {
+            id,
+            target,
+            selection_only,
+        } => json!(engine_tools::tonal::equalize(
+            doc,
+            id,
+            target,
+            selection_only
+        )?),
+        Command::Desaturate { id, target } => {
+            json!(engine_tools::tonal::desaturate(doc, id, target)?)
+        }
         Command::Fill {
             id,
             target,

@@ -87,3 +87,26 @@ export function fromRgb3(v: readonly [number, number, number], a = 1): Rgba {
 export function equalColor(a: Rgba, b: Rgba): boolean {
   return Math.abs(a.r - b.r) < 1e-4 && Math.abs(a.g - b.g) < 1e-4 && Math.abs(a.b - b.b) < 1e-4 && Math.abs(a.a - b.a) < 1e-4;
 }
+
+type Rgb3 = [number, number, number];
+
+/** Replace Color takes at most this many colors (as the engine). */
+export const MAX_SAMPLED_COLORS = 16;
+
+/**
+ * Replace Color's colors after a click on `c`: it replaces them, Shift adds
+ * it, Alt removes the closest one (never the last).
+ */
+export function sampledColors(colors: Rgb3[], c: Rgb3, keys: { shift: boolean; alt: boolean }): Rgb3[] {
+  if (keys.alt) {
+    if (colors.length <= 1) return colors;
+    const d = (a: Rgb3) => Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]);
+    let best = 0;
+    colors.forEach((x, i) => {
+      if (d(x) < d(colors[best] ?? x)) best = i;
+    });
+    return colors.filter((_, i) => i !== best);
+  }
+  if (keys.shift) return colors.length < MAX_SAMPLED_COLORS ? [...colors, c] : colors;
+  return [c];
+}

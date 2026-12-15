@@ -409,6 +409,12 @@ const handlers: Handlers = {
   "sample-color"({ doc, x, y, radius, merged, layer }) {
     return JSON.parse(need().sampleColor(doc, x, y, radius, merged, layer ?? undefined)) as Result<"sample-color">;
   },
+  "auto-levels"({ doc, layer, target, options }) {
+    return JSON.parse(need().autoLevels(doc, layer, JSON.stringify(target), JSON.stringify(options))) as Result<"auto-levels">;
+  },
+  "color-stats"({ doc, layer, useSelection }) {
+    return JSON.parse(need().colorStats(doc, layer ?? undefined, useSelection)) as Result<"color-stats">;
+  },
   "selection-outline"({ doc, rect }) {
     const r = need().selectionOutline(doc, rect.x, rect.y, rect.w, rect.h) as Int32Array<ArrayBuffer> | undefined;
     return r ? keep(r) : null;

@@ -37,6 +37,12 @@ const adjustmentItems = (asLayer: boolean): Entry[] => [
     : [
         "-" as const,
         { label: `${SHADOWS_HIGHLIGHTS.label}…`, enabled: pixelLayer, run: () => useUi.getState().openDialog({ kind: "filter", filter: SHADOWS_HIGHLIGHTS.type }) },
+        "image.hdr-toning" as const,
+        "-" as const,
+        "image.desaturate" as const,
+        "image.match-color" as const,
+        "image.replace-color" as const,
+        "image.equalize" as const,
       ]),
 ];
 
@@ -91,6 +97,10 @@ const MENUS: { label: string; items: Entry[] }[] = [
       { label: "Mode", items: ["image.depth-8", "image.depth-16", "image.depth-32"] },
       "image.color-space",
       { label: "Adjustments", items: adjustmentItems(false) },
+      "-",
+      "image.auto-tone",
+      "image.auto-contrast",
+      "image.auto-color",
       "-",
       "image.size",
       "image.canvas-size",

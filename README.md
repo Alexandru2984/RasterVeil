@@ -33,9 +33,15 @@ Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradie
 - **Other:** liquify, hand, zoom.
 
 ### Adjustments
-Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color balance, white balance, black & white, photo filter, channel mixer, selective color, invert, threshold, posterize, gradient map, shadows/highlights, and 3D LUTs (`.cube`).
+Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color balance, white balance, black & white, photo filter, channel mixer, selective color, invert, threshold, posterize, gradient map, and 3D LUTs (`.cube`).
 
 All of them are available destructively or as adjustment layers.
+
+Applied to a layer's pixels only:
+- **Auto commands:** Auto Tone, Auto Contrast, Auto Color, and the Auto button of Levels.
+- **Image adjustments:** Shadows/Highlights, HDR Toning, Desaturate, Equalize, Match Color, Replace Color.
+
+See [docs/algorithms/tonal.md](docs/algorithms/tonal.md).
 
 ### Filters
 - **Blur:** Gaussian, box, motion, spin, zoom, surface, bilateral, Lens Blur (aperture shape, specular highlights, depth map).

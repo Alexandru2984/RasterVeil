@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADJUSTMENTS, FILTERS, getPath, parseCube, setPath, SHADOWS_HIGHLIGHTS } from "./catalog";
+import { ADJUSTMENT_FILTERS, ADJUSTMENTS, FILTERS, getPath, parseCube, setPath } from "./catalog";
 
 function identityCube(n: number): string {
   const lines = ["TITLE \"identity\"", `LUT_3D_SIZE ${n}`];
@@ -38,7 +38,7 @@ describe("path helpers", () => {
 
 describe("catalog schemas", () => {
   it("every filter parameter path exists in its default value", () => {
-    for (const f of [...FILTERS, SHADOWS_HIGHLIGHTS]) {
+    for (const f of [...FILTERS, ...ADJUSTMENT_FILTERS]) {
       const v = f.make(1000, 800);
       expect(v.type).toBe(f.type);
       for (const p of f.params) if (p.kind !== "heading") expect(getPath(v, p.path), `${f.type}.${p.path}`).not.toBeUndefined();

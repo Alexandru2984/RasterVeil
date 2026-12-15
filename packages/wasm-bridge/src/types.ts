@@ -263,9 +263,50 @@ export type Filter =
   | { type: "extrude"; kind: "blocks" | "pyramids"; size: number; depth: number; random: boolean; solid_front: boolean; mask_incomplete: boolean; seed: number }
   | { type: "diffuse"; mode: "normal" | "darken-only" | "lighten-only" | "anisotropic"; seed: number }
   | { type: "glowing-edges"; width: number; brightness: number; smoothness: number }
-  | { type: "custom"; kernel: number[]; scale: number; offset: number };
+  | { type: "custom"; kernel: number[]; scale: number; offset: number }
+  | {
+      type: "match-color";
+      source: ColorStats | null;
+      use_target_selection: boolean;
+      luminance: number;
+      intensity: number;
+      fade: number;
+      neutralize: boolean;
+    }
+  | { type: "replace-color"; colors: [number, number, number][]; fuzziness: number; hue: number; saturation: number; lightness: number }
+  | {
+      type: "hdr-toning";
+      method: HdrMethod;
+      radius: number;
+      strength: number;
+      gamma: number;
+      exposure: number;
+      detail: number;
+      shadow: number;
+      highlight: number;
+      vibrance: number;
+      saturation: number;
+      curve: Curve;
+    };
 
 export type FilterType = Filter["type"];
+
+export type HdrMethod = "local-adaptation" | "equalize-histogram" | "exposure-gamma" | "highlight-compression";
+
+/** Mean and standard deviation of L*, a* and b* (D65), from `color-stats`. */
+export interface ColorStats {
+  mean: [number, number, number];
+  deviation: [number, number, number];
+}
+
+/** Auto Tone ("tone"), Auto Contrast ("contrast") or Auto Color ("color"). */
+export interface AutoOptions {
+  method: "tone" | "contrast" | "color";
+  snap_neutral: boolean;
+  /** Fractions of samples clipped to black and to white, 0–0.1. */
+  clip_shadows: number;
+  clip_highlights: number;
+}
 
 /** How Shear and Offset fill what moves out of the region. */
 export type EdgeMode = "wrap" | "repeat" | "transparent";

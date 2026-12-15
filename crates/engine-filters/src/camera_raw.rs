@@ -218,15 +218,15 @@ const BANDS: [f32; 8] = [29.2, 55.0, 109.8, 142.5, 194.8, 264.1, 295.0, 328.4];
 /// offset anchors reduced grids to the frame, so that a piece of an image
 /// is developed exactly as the same pixels of the whole.
 #[derive(Clone, Copy)]
-struct Grid {
-    w: usize,
-    h: usize,
-    ox: usize,
-    oy: usize,
+pub(crate) struct Grid {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) ox: usize,
+    pub(crate) oy: usize,
 }
 
 impl Grid {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.w * self.h
     }
 }
@@ -237,7 +237,7 @@ fn cell(r: usize) -> usize {
 }
 
 /// Pixels a guided filter of radius `r` reads around an output pixel.
-fn guided_halo(r: usize) -> i32 {
+pub(crate) fn guided_halo(r: usize) -> i32 {
     let s = cell(r);
     ((2 * r.div_ceil(s) + 2) * s) as i32
 }
@@ -991,7 +991,7 @@ pub(crate) fn guided_coefficients(
 /// Guided filter (He, Sun and Tang) of `p` by `guide`. Large radii run on
 /// cells of `cell(r)`² pixels aligned to the frame, with the coefficients
 /// interpolated back to full resolution (He and Sun's fast guided filter).
-fn guided(guide: &[f32], p: &[f32], g: Grid, r: usize, eps: f32) -> Vec<f32> {
+pub(crate) fn guided(guide: &[f32], p: &[f32], g: Grid, r: usize, eps: f32) -> Vec<f32> {
     let s = cell(r);
     let n = g.len();
     if s == 1 {

@@ -11,6 +11,7 @@ use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::effects::LayerEffect;
 use engine_document::layer::{FillContent, Locks, PathCmd, SmartFilter, StrokeStyle, TextStyle};
 use engine_filters::resample::Filter as Resample;
+use engine_filters::tonal::AutoOptions;
 use engine_filters::{Adjustment, Filter, GradientFill};
 use engine_selection::CombineMode;
 use engine_tools::brush::{StrokeParams, StrokePoint};
@@ -195,6 +196,28 @@ pub enum Command {
         #[serde(default)]
         target: Target,
         adjustment: Adjustment,
+    },
+    /// Auto Tone, Auto Contrast or Auto Color.
+    AutoAdjust {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        #[serde(default)]
+        options: AutoOptions,
+    },
+    Equalize {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        /// With a selection: change only the selection (otherwise the
+        /// whole plane, mapped by the selection's histogram).
+        #[serde(default = "yes")]
+        selection_only: bool,
+    },
+    Desaturate {
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
     },
     Fill {
         id: LayerId,
@@ -585,6 +608,9 @@ impl Command {
             self,
             Command::ApplyFilter { .. }
                 | Command::ApplyAdjustment { .. }
+                | Command::AutoAdjust { .. }
+                | Command::Equalize { .. }
+                | Command::Desaturate { .. }
                 | Command::Fill { .. }
                 | Command::Clear { .. }
                 | Command::Gradient { .. }

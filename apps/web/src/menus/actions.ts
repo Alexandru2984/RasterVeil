@@ -1,6 +1,6 @@
 // Every user-invokable action, shared by menus, shortcuts and buttons.
 
-import type { Command, NewMask, Rotation } from "@rasterveil/wasm-bridge";
+import type { AutoOptions, Command, NewMask, Rotation } from "@rasterveil/wasm-bridge";
 import { engine } from "../engine/client";
 import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
 import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
@@ -159,6 +159,14 @@ async function duplicateDocument(): Promise<void> {
 
 const open = (d: Parameters<ReturnType<typeof useUi.getState>["openDialog"]>[0]) => () => useUi.getState().openDialog(d);
 
+/** A raster layer's pixels, or a mask or channel being edited. */
+const pixelPlane = () => {
+  const d = activeDoc();
+  if (!d || d.info.session !== "none") return false;
+  return isPlaneTarget(d.target) || activeLayer(d.info)?.kind === "raster";
+};
+const target = () => ({ id: doc().info.activeLayer ?? 0, target: doc().target });
+
 export const ACTIONS = {
   // ---- file
   "file.new": { label: "New…", shortcut: "Mod+N", alt: ["Alt+N"], run: open({ kind: "new-document" }) },
@@ -213,6 +221,19 @@ export const ACTIONS = {
   "image.color-space": { label: "Color Space…", enabled: idle, run: open({ kind: "color-space" }) },
   "image.flip-h": { label: "Flip Canvas Horizontal", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: true }) },
   "image.flip-v": { label: "Flip Canvas Vertical", enabled: idle, run: () => exec({ cmd: "flip-canvas", horizontal: false }) },
+  "image.auto-tone": { label: "Auto Tone", shortcut: "Mod+Shift+L", enabled: pixelPlane, run: () => exec({ cmd: "auto-adjust", ...target(), options: autoOptions("tone") }) },
+  "image.auto-contrast": { label: "Auto Contrast", shortcut: "Mod+Alt+Shift+L", enabled: pixelPlane, run: () => exec({ cmd: "auto-adjust", ...target(), options: autoOptions("contrast") }) },
+  "image.auto-color": { label: "Auto Color", shortcut: "Mod+Shift+B", enabled: pixelPlane, run: () => exec({ cmd: "auto-adjust", ...target(), options: autoOptions("color") }) },
+  "image.desaturate": { label: "Desaturate", shortcut: "Mod+Shift+U", enabled: pixelPlane, run: () => exec({ cmd: "desaturate", ...target() }) },
+  "image.equalize": {
+    label: "Equalize",
+    enabled: pixelPlane,
+    // With a selection, ask whether to change only the selection.
+    run: () => (doc().info.selection.active && doc().target !== "selection" ? useUi.getState().openDialog({ kind: "equalize" }) : exec({ cmd: "equalize", ...target() })),
+  },
+  "image.match-color": { label: "Match Color…", enabled: pixelPlane, run: open({ kind: "filter", filter: "match-color" }) },
+  "image.replace-color": { label: "Replace Color…", enabled: pixelPlane, run: open({ kind: "filter", filter: "replace-color" }) },
+  "image.hdr-toning": { label: "HDR Toning…", enabled: pixelPlane, run: open({ kind: "filter", filter: "hdr-toning" }) },
   "image.crop-selection": {
     label: "Crop to Selection",
     enabled: hasSelection,
@@ -361,6 +382,11 @@ export const ACTIONS = {
 } satisfies Record<string, Action>;
 
 export type ActionId = keyof typeof ACTIONS;
+
+/** Image ▸ Auto Tone, Auto Contrast and Auto Color settings (Photoshop's defaults). */
+function autoOptions(method: AutoOptions["method"]): AutoOptions {
+  return { method, snap_neutral: method === "color", clip_shadows: 0.001, clip_highlights: 0.001 };
+}
 
 export function action(id: ActionId): Action {
   return ACTIONS[id];

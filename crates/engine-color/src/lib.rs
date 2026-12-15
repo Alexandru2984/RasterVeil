@@ -8,10 +8,12 @@
 
 pub mod adapt;
 pub mod icc;
+pub mod lab;
 pub mod models;
 pub mod spaces;
 pub mod transfer;
 
+pub use lab::LabConverter;
 pub use models::{hsl_to_rgb, hsv_to_rgb, rgb_to_hsl, rgb_to_hsv};
 pub use spaces::{ColorSpace, Primaries};
 pub use transfer::{linear_to_srgb, srgb_to_linear};

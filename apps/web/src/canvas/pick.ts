@@ -1,5 +1,6 @@
 // Points that an open dialog places on the canvas: the center of Lens Flare,
-// Lighting Effects, Iris Blur or Tilt-Shift, and the pins of Field Blur.
+// Lighting Effects, Iris Blur or Tilt-Shift, the pins of Field Blur, and the
+// colors Replace Color samples.
 // While a pick is registered, the viewport sends presses on the canvas here
 // instead of to the current tool, and draws the points on its overlay.
 
@@ -10,7 +11,7 @@ export interface CanvasPick {
   /** Points in document coordinates. */
   marks: Vec[];
   /** A press away from every point: returns the point to drag, if any. */
-  place: (p: Vec) => number | null;
+  place: (p: Vec, keys: { shift: boolean; alt: boolean }) => number | null;
   /** Point `i` dragged to `p`. */
   move: (i: number, p: Vec, final: boolean) => void;
 }

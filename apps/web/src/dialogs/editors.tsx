@@ -1,6 +1,6 @@
 // Parameter editors shared by filter/adjustment dialogs and the Properties panel.
 
-import type { Adjustment, Curve, Gradient, Histogram, LevelsChannel } from "@rasterveil/wasm-bridge";
+import type { Adjustment, AutoOptions, Curve, Gradient, Histogram, LevelsChannel, Target } from "@rasterveil/wasm-bridge";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { engine } from "../engine/client";
 import { useDocs } from "../state/docs";
@@ -75,6 +75,20 @@ export function ParamEditor<T extends object>({ params, value, onChange }: { par
             return <MatrixEditor key={p.path} param={p} value={Array.isArray(v) ? (v as number[]) : []} onChange={(m) => onChange(setPath(value, p.path, m), true)} />;
           case "pins":
             return <PinsEditor key={p.path} label={p.label} value={Array.isArray(v) ? (v as Pin[]) : []} onChange={(pins, final) => onChange(setPath(value, p.path, pins), final)} />;
+          case "curve": {
+            const pts = (v as Curve | undefined)?.points ?? [
+              [0, 0],
+              [1, 1],
+            ];
+            return (
+              <fieldset key={p.path} className="grid gap-1">
+                <legend className="mb-1 text-[11px] text-muted">{p.label}</legend>
+                <CurveCanvas points={pts} label={p.label} onChange={(points, final) => onChange(setPath(value, p.path, { points }), final)} />
+              </fieldset>
+            );
+          }
+          case "colors":
+            return <ColorsEditor key={p.path} label={p.label} value={Array.isArray(v) ? (v as [number, number, number][]) : []} onChange={(c) => onChange(setPath(value, p.path, c), true)} />;
         }
         return null;
       })}
@@ -149,6 +163,26 @@ function PinsEditor({ label, value, onChange }: { label: string; value: Pin[]; o
   );
 }
 
+/** Replace Color's sampled colors; they are sampled by clicking the canvas. */
+function ColorsEditor({ label, value, onChange }: { label: string; value: [number, number, number][]; onChange: (c: [number, number, number][]) => void }) {
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-[11px] text-muted">{label}</legend>
+      <p className="text-[11px] text-muted">Click the image to sample a color. Shift-click adds a color; Alt-click removes the closest one.</p>
+      <ul className="flex flex-wrap gap-1.5" aria-label={label}>
+        {value.map((c, i) => (
+          <li key={i} className="flex items-center gap-1 rounded border border-line py-0.5 pl-0.5 pr-1 text-[11px] text-muted">
+            <span className="h-4 w-4 rounded-sm border border-line" style={{ background: toCss(fromRgb3(c)) }} title={`R ${Math.round(c[0] * 255)} G ${Math.round(c[1] * 255)} B ${Math.round(c[2] * 255)}`} />
+            <button type="button" aria-label={`Remove color ${i + 1}`} disabled={value.length <= 1} className="px-0.5 text-fg disabled:text-muted/50" onClick={() => onChange(value.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+}
+
 // ------------------------------------------------------------ histogram
 
 export function HistogramChart({ hist, channel, className, markers }: { hist: Histogram | null; channel: "luminance" | "red" | "green" | "blue"; className?: string; markers?: number[] }) {
@@ -188,7 +222,57 @@ export function HistogramChart({ hist, channel, className, markers }: { hist: Hi
 
 type Channel = "master" | "red" | "green" | "blue";
 
-export function LevelsEditor({ value, onChange, hist }: { value: Extract<Adjustment, { type: "levels" }>; onChange: Change<Adjustment>; hist: Histogram | null }) {
+/** Where the Auto button of Levels measures, and how to read it without the preview. */
+export interface AutoSource {
+  doc: number;
+  layer: number;
+  target: Target;
+  withoutPreview: (f: () => Promise<void>) => Promise<void>;
+}
+
+const AUTO_METHODS = [
+  ["tone", "Enhance per channel contrast"],
+  ["contrast", "Enhance monochromatic contrast"],
+  ["color", "Find dark & light colors"],
+] as const;
+
+/** Levels' Auto button and its algorithm (Photoshop's Auto Color Correction Options). */
+function AutoLevels({ source, onChange }: { source: AutoSource; onChange: (a: Adjustment) => void }) {
+  const [method, setMethod] = useState<AutoOptions["method"]>("tone");
+  const [snap, setSnap] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const run = () => {
+    setBusy(true);
+    const options: AutoOptions = { method, snap_neutral: snap, clip_shadows: 0.001, clip_highlights: 0.001 };
+    void source
+      .withoutPreview(async () => {
+        try {
+          onChange(await engine().call("auto-levels", { doc: source.doc, layer: source.layer, target: source.target, options }));
+        } catch (e) {
+          notifyError(e, "Auto failed");
+        }
+      })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <fieldset className="grid gap-2 rounded border border-line p-2">
+      <legend className="px-1 text-[11px] text-muted">Auto</legend>
+      <label className="flex items-center justify-between gap-3 text-[11px] text-muted">
+        Algorithm
+        <Select ariaLabel="Auto algorithm" value={method} onChange={setMethod} options={AUTO_METHODS} />
+      </label>
+      <div className="flex items-center justify-between gap-2">
+        <Check label="Snap neutral midtones" checked={snap} onChange={setSnap} />
+        <Button onClick={run} disabled={busy}>
+          Auto
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted">Clips 0.1 % of the pixels at each end.</p>
+    </fieldset>
+  );
+}
+
+export function LevelsEditor({ value, onChange, hist, auto }: { value: Extract<Adjustment, { type: "levels" }>; onChange: Change<Adjustment>; hist: Histogram | null; auto?: AutoSource }) {
   const [ch, setCh] = useState<Channel>("master");
   const c: LevelsChannel = value[ch];
   const set = (p: Partial<LevelsChannel>, final: boolean) => onChange({ ...value, [ch]: { ...c, ...p } }, final);
@@ -213,6 +297,7 @@ export function LevelsEditor({ value, onChange, hist }: { value: Extract<Adjustm
       <Slider label="Output black" value={c.out_black} min={0} max={1} step={1 / 255} display={byte} onChange={(v) => set({ out_black: v }, false)} onCommit={(v) => set({ out_black: v }, true)} />
       <Slider label="Output white" value={c.out_white} min={0} max={1} step={1 / 255} display={byte} onChange={(v) => set({ out_white: v }, false)} onCommit={(v) => set({ out_white: v }, true)} />
       <Button onClick={() => set({ in_black: 0, in_white: 1, gamma: 1, out_black: 0, out_white: 1 }, true)}>Reset channel</Button>
+      {auto && <AutoLevels source={auto} onChange={(a) => onChange(a, true)} />}
     </div>
   );
 }
@@ -279,12 +364,13 @@ function sampleCurve(points: [number, number][], n = 128): [number, number][] {
   return out;
 }
 
-export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustment, { type: "curves" }>; onChange: Change<Adjustment>; hist: Histogram | null }) {
-  const [ch, setCh] = useState<Channel>("master");
+/**
+ * An editable tone curve: click to add a point, drag to move it, drag it out
+ * or press Delete to remove it.
+ */
+export function CurveCanvas({ points: pts, onChange: setPts, hist, color = "#e8eaed", label = "Curve editor" }: { points: [number, number][]; onChange: (p: [number, number][], final: boolean) => void; hist?: number[] | null; color?: string; label?: string }) {
   const [sel, setSel] = useState<number | null>(null);
   const ref = useRef<HTMLCanvasElement>(null);
-  const curve: Curve = value[ch];
-  const pts = curve.points;
   const S = 240;
 
   useEffect(() => {
@@ -296,11 +382,10 @@ export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustm
     g.fillStyle = "#1b1c1f";
     g.fillRect(0, 0, S, S);
     if (hist) {
-      const data = hist[ch === "master" ? "luminance" : ch];
-      const max = Math.sqrt(Math.max(1, ...data));
+      const max = Math.sqrt(Math.max(1, ...hist));
       g.fillStyle = "rgba(255,255,255,0.08)";
       for (let i = 0; i < 256; i++) {
-        const v = (Math.sqrt(data[i] ?? 0) / max) * S;
+        const v = (Math.sqrt(hist[i] ?? 0) / max) * S;
         g.fillRect((i / 255) * S, S - v, S / 256 + 0.5, v);
       }
     }
@@ -318,7 +403,7 @@ export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustm
     g.moveTo(0, S);
     g.lineTo(S, 0);
     g.stroke();
-    g.strokeStyle = ch === "red" ? "#e06c6c" : ch === "green" ? "#6cc070" : ch === "blue" ? "#6c9be0" : "#e8eaed";
+    g.strokeStyle = color;
     g.lineWidth = 1.5;
     g.beginPath();
     sampleCurve(pts).forEach(([x, y], i) => (i ? g.lineTo(x * S, (1 - y) * S) : g.moveTo(x * S, (1 - y) * S)));
@@ -327,9 +412,7 @@ export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustm
       g.fillStyle = i === sel ? "#5b9cf6" : "#fff";
       g.fillRect(x * S - 3.5, (1 - y) * S - 3.5, 7, 7);
     });
-  }, [pts, ch, hist, sel]);
-
-  const setPts = (p: [number, number][], final: boolean) => onChange({ ...value, [ch]: { points: p } }, final);
+  }, [pts, hist, sel, color]);
 
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const el = e.currentTarget;
@@ -375,20 +458,6 @@ export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustm
 
   return (
     <div className="grid gap-2">
-      <Segmented<Channel>
-        ariaLabel="Channel"
-        value={ch}
-        onChange={(c) => {
-          setCh(c);
-          setSel(null);
-        }}
-        options={[
-          { value: "master", label: "RGB" },
-          { value: "red", label: "Red" },
-          { value: "green", label: "Green" },
-          { value: "blue", label: "Blue" },
-        ]}
-      />
       <canvas
         ref={ref}
         className="aspect-square w-full max-w-[260px] cursor-crosshair touch-none rounded-sm border border-line"
@@ -404,24 +473,48 @@ export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustm
           }
         }}
         tabIndex={0}
-        aria-label="Curve editor: click to add points, drag to adjust, drag out or press Delete to remove"
+        aria-label={`${label}: click to add points, drag to adjust, drag out or press Delete to remove`}
       />
       <div className="flex items-center justify-between text-[11px] text-muted">
         <span>{sel !== null && pts[sel] ? `Input ${Math.round((pts[sel]?.[0] ?? 0) * 255)} → Output ${Math.round((pts[sel]?.[1] ?? 0) * 255)}` : "Click to add a point"}</span>
         <Button
-          onClick={() =>
+          onClick={() => {
+            setSel(null);
             setPts(
               [
                 [0, 0],
                 [1, 1],
               ],
               true,
-            )
-          }
+            );
+          }}
         >
           Reset
         </Button>
       </div>
+    </div>
+  );
+}
+
+const CHANNEL_COLORS: Record<Channel, string> = { master: "#e8eaed", red: "#e06c6c", green: "#6cc070", blue: "#6c9be0" };
+
+export function CurvesEditor({ value, onChange, hist }: { value: Extract<Adjustment, { type: "curves" }>; onChange: Change<Adjustment>; hist: Histogram | null }) {
+  const [ch, setCh] = useState<Channel>("master");
+  const curve: Curve = value[ch];
+  return (
+    <div className="grid gap-2">
+      <Segmented<Channel>
+        ariaLabel="Channel"
+        value={ch}
+        onChange={setCh}
+        options={[
+          { value: "master", label: "RGB" },
+          { value: "red", label: "Red" },
+          { value: "green", label: "Green" },
+          { value: "blue", label: "Blue" },
+        ]}
+      />
+      <CurveCanvas key={ch} points={curve.points} onChange={(p, final) => onChange({ ...value, [ch]: { points: p } }, final)} hist={hist ? hist[ch === "master" ? "luminance" : ch] : null} color={CHANNEL_COLORS[ch]} />
     </div>
   );
 }
@@ -519,7 +612,7 @@ export function LutEditor({ value, onChange }: { value: Extract<Adjustment, { ty
 }
 
 /** Editor for any adjustment value (dispatches to custom editors). */
-export function AdjustmentEditor({ value, onChange, params, custom }: { value: Adjustment; onChange: Change<Adjustment>; params: Param[]; custom?: "levels" | "curves" | "gradient-map" | "lut" }) {
+export function AdjustmentEditor({ value, onChange, params, custom, auto }: { value: Adjustment; onChange: Change<Adjustment>; params: Param[]; custom?: "levels" | "curves" | "gradient-map" | "lut"; auto?: AutoSource }) {
   const [hist, setHist] = useState<Histogram | null>(null);
   const docId = useDocs((s) => s.active);
   useEffect(() => {
@@ -530,7 +623,7 @@ export function AdjustmentEditor({ value, onChange, params, custom }: { value: A
         .catch(() => setHist(null));
     }
   }, [custom, docId]);
-  if (custom === "levels" && value.type === "levels") return <LevelsEditor value={value} onChange={onChange} hist={hist} />;
+  if (custom === "levels" && value.type === "levels") return <LevelsEditor value={value} onChange={onChange} hist={hist} auto={auto} />;
   if (custom === "curves" && value.type === "curves") return <CurvesEditor value={value} onChange={onChange} hist={hist} />;
   if (custom === "gradient-map" && value.type === "gradient-map") return <GradientMapEditor value={value} onChange={onChange} />;
   if (custom === "lut" && value.type === "lut3d") return <LutEditor value={value} onChange={onChange} />;
