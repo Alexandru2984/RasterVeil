@@ -36,7 +36,8 @@ pub enum Source<'a> {
 pub enum MaskSpec<'a> {
     /// Unfeathered mask, read from its tiles on the GPU.
     Grid(&'a LayerMask),
-    /// Feathered mask: values computed by the CPU (`mask_values`) and uploaded.
+    /// Feathered masks and vector masks: values computed by the CPU
+    /// (`mask_values`) and uploaded.
     Values(&'a Layer),
 }
 
@@ -139,6 +140,11 @@ struct Builder<'a> {
 }
 
 fn mask_spec(layer: &Layer) -> Option<MaskSpec<'_>> {
+    // Vector masks and artboard rectangles are rasterized by the CPU
+    // (`mask_values` combines them with the layer mask).
+    if layer.vector_mask.as_ref().is_some_and(|v| v.enabled) || layer.is_artboard() {
+        return Some(MaskSpec::Values(layer));
+    }
     let m = layer.mask.as_ref().filter(|m| m.enabled)?;
     Some(if m.feather.max(0.0) > FEATHER_EPS {
         MaskSpec::Values(layer)
@@ -207,6 +213,19 @@ impl<'a> Builder<'a> {
             LayerKind::Group { children, .. } => {
                 self.use_level(free);
                 self.push(PlanOp::Clear { dst: free });
+                if let Some(bg) = layer.artboard.and_then(|a| a.background) {
+                    self.push(PlanOp::Draw(Draw {
+                        action: Action::Load,
+                        dst: free,
+                        src: Source::Solid(bg.premultiplied()),
+                        mask: None,
+                        fill: 1.0,
+                        opacity: 1.0,
+                        mode: BlendMode::Normal,
+                        seed: 0,
+                        bounds: None,
+                    }));
+                }
                 self.stack(children, free, free + 1);
                 Source::Stack(free)
             }
@@ -237,7 +256,7 @@ impl<'a> Builder<'a> {
                 children,
                 pass_through: true,
                 ..
-            } => {
+            } if layer.artboard.is_none() => {
                 let mask = mask_spec(layer);
                 let needs_mix = layer.opacity < 1.0 || mask.is_some();
                 if needs_mix {

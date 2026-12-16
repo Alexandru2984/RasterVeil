@@ -108,6 +108,42 @@ fn feathered_and_disabled_masks() {
 }
 
 #[test]
+fn artboards_clip_and_fill() {
+    use engine_document::layer::Artboard;
+    let Some(mut r) = renderer() else { return };
+    let mut d = document(BitDepth::U8);
+    d.begin("t");
+    raster(&mut d, "bg", IRect::new(0, 0, 600, 520), (0, 0), 30);
+    // A pass-through group made an artboard renders isolated, clipped to
+    // a rectangle that cuts through tiles, over its background.
+    let a = group(&mut d, true, None);
+    let x = raster_in(&mut d, Some(a), IRect::new(0, 0, 600, 520), (0, 0), 31);
+    set(&mut d, x, |l| {
+        l.blend_mode = BlendMode::Multiply;
+        l.opacity = 0.7;
+    });
+    set(&mut d, a, |l| {
+        l.artboard = Some(Artboard {
+            rect: IRect::new(37, 61, 301, 250),
+            background: Some(Rgba::new(0.9, 0.8, 0.2, 1.0)),
+        });
+        l.blend_mode = BlendMode::Screen;
+    });
+    // A transparent artboard with a layer mask.
+    let b = group(&mut d, false, None);
+    raster_in(&mut d, Some(b), IRect::new(250, 200, 350, 320), (0, 0), 32);
+    set(&mut d, b, |l| {
+        l.artboard = Some(Artboard {
+            rect: IRect::new(320, 290, 260, 200),
+            background: None,
+        });
+        l.mask = Some(mask(IRect::new(0, 0, 600, 520), 200, (0, 0), 1.0, 0.0, 33));
+    });
+    d.commit();
+    check(&mut r, &d, "artboards");
+}
+
+#[test]
 fn groups_isolated_pass_through_and_nested() {
     let Some(mut r) = renderer() else { return };
     let mut d = document(BitDepth::U8);

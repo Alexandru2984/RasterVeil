@@ -3,6 +3,9 @@ import { create } from "zustand";
 import { constrainAngle, constrainSquare, distance, rectFrom, type Vec } from "../lib/geometry";
 import { Preview, run } from "../state/actions";
 import { layerById, useDocs } from "../state/docs";
+import { deleteKnot, splitSegment } from "../lib/pathModel";
+import { addSubpaths } from "../state/paths";
+import { drawActivePath, loadAsSelection, penCommit, penPick } from "./pathTools";
 import { useTools } from "../state/tools";
 import { contrastPath, docEllipse, docPoly, docRectPoints, handle, label, polyPath } from "./draw";
 import type { Tool, ToolContext } from "./types";
@@ -144,6 +147,11 @@ function finishPen(ctx: ToolContext): void {
     return;
   }
   const closed = p.closed && p.nodes.length > 2;
+  if (t.options.pen.mode === "path") {
+    const d = useDocs.getState().docs[ctx.doc];
+    if (d) void addSubpaths(d, [{ knots: p.nodes, closed, op: t.options.pen.op }]);
+    return;
+  }
   const path = penPath(p.nodes, closed);
   void run({
     cmd: "add-path",
@@ -181,6 +189,23 @@ export const penTool: Tool = {
   id: "pen",
   cursor: () => "crosshair",
   down(e, ctx) {
+    const o = useTools.getState().options.pen;
+    if (!pen && o.mode === "path" && o.autoAddDelete) {
+      // Clicking the active path adds an anchor on a segment or deletes one.
+      const hit = penPick(ctx, e.screen);
+      if (hit && (hit.pick.kind === "segment" || hit.pick.kind === "anchor")) {
+        const sub = hit.edit.subs[hit.pick.s]!;
+        if (hit.pick.kind === "segment") splitSegment(sub, hit.pick.i, hit.pick.t);
+        else {
+          deleteKnot(sub, hit.pick.k);
+          hit.edit.subs = hit.edit.subs.filter((s) => s.knots.length > 0);
+          hit.edit.selected = new Set();
+        }
+        penCommit(hit.edit);
+        ctx.redraw();
+        return;
+      }
+    }
     if (!pen) pen = { nodes: [], closed: false, dragging: false, hover: null };
     const first = pen.nodes[0];
     if (first && pen.nodes.length > 2 && distance(ctx.toScreen(first.p), e.screen) < 8) {
@@ -211,7 +236,7 @@ export const penTool: Tool = {
     }
   },
   key(e, ctx) {
-    if (!pen) return false;
+    if (!pen) return e.key === "Enter" && (e.ctrlKey || e.metaKey) && useTools.getState().options.pen.mode === "path" && loadAsSelection(ctx);
     if (e.key === "Enter") {
       finishPen(ctx);
       return true;
@@ -234,6 +259,7 @@ export const penTool: Tool = {
     pen = null;
   },
   overlay(g, ctx) {
+    if (useTools.getState().options.pen.mode === "path") drawActivePath(g, ctx, "outline");
     if (!pen) return;
     const nodes = pen.hover && !pen.dragging ? [...pen.nodes, { p: pen.hover, hin: null, hout: null }] : pen.nodes;
     contrastPath(g, pathToScreen(ctx, penPath(nodes, false)), false);

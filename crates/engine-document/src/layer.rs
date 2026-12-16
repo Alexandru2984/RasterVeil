@@ -299,6 +299,51 @@ impl LayerKind {
     }
 }
 
+/// Most artboards a document may hold.
+pub const MAX_ARTBOARDS: usize = 1000;
+/// Artboard rectangles stay within ±this many pixels of the origin.
+pub const MAX_ARTBOARD_COORD: i32 = 1 << 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Artboard {
+    /// Document-space rectangle; content outside it is not shown.
+    pub rect: IRect,
+    /// Fill under the content; `None` is transparent.
+    #[serde(default)]
+    pub background: Option<Rgba>,
+}
+
+impl Artboard {
+    /// A rectangle of a supported size and position, and a valid color.
+    pub fn is_valid(&self) -> bool {
+        let r = self.rect;
+        let size = 1..=engine_core::MAX_DIMENSION as i32;
+        let coord = -MAX_ARTBOARD_COORD..=MAX_ARTBOARD_COORD;
+        size.contains(&r.w)
+            && size.contains(&r.h)
+            && coord.contains(&r.x)
+            && coord.contains(&r.y)
+            // Backgrounds are opaque colors (or none).
+            && self.background.is_none_or(|c| {
+                c.a == 1.0 && [c.r, c.g, c.b].iter().all(|v| (0.0..=1.0).contains(v))
+            })
+    }
+
+    /// Coverage of a pixel row segment: 1 inside the rectangle, 0 outside.
+    pub fn coverage(&self, rect: IRect) -> Vec<f32> {
+        let mut out = vec![0.0; (rect.w.max(0) * rect.h.max(0)) as usize];
+        let i = self.rect.intersect(&rect);
+        if i.is_empty() {
+            return out;
+        }
+        for y in i.y..i.bottom() {
+            let row = ((y - rect.y) * rect.w) as usize;
+            out[row + (i.x - rect.x) as usize..row + (i.right() - rect.x) as usize].fill(1.0);
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Layer {
     pub id: LayerId,
@@ -313,6 +358,11 @@ pub struct Layer {
     pub clipped: bool,
     pub background: bool,
     pub mask: Option<LayerMask>,
+    /// Vector mask, applied together with `mask`.
+    pub vector_mask: Option<crate::paths::VectorMask>,
+    /// Groups at the top level can be artboards: their content is clipped
+    /// to the artboard's rectangle, over its background.
+    pub artboard: Option<Artboard>,
     pub effects: Vec<LayerEffect>,
     pub effects_enabled: bool,
     /// Seed for Dissolve and other per-layer deterministic randomness.
@@ -323,6 +373,11 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// A group with an artboard.
+    pub fn is_artboard(&self) -> bool {
+        self.artboard.is_some() && self.is_group()
+    }
+
     pub fn new(id: LayerId, name: impl Into<String>, kind: LayerKind) -> Self {
         Layer {
             id,
@@ -335,6 +390,8 @@ impl Layer {
             clipped: false,
             background: false,
             mask: None,
+            vector_mask: None,
+            artboard: None,
             effects: Vec::new(),
             effects_enabled: true,
             seed: id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15),

@@ -259,6 +259,15 @@ pub fn warp_mask(
     Ok(out)
 }
 
+/// Maps the points of a path, control points included (exact for affine
+/// maps; perspective maps move the control points, as Photoshop does).
+pub fn map_path(p: &mut engine_document::VectorPath, h: &Homography) {
+    p.map_points(|x, y| {
+        h.apply(Point::new(x as f64, y as f64))
+            .map_or((x, y), |q| (q.x as f32, q.y as f32))
+    });
+}
+
 fn transform_path(path: &mut [PathCmd], a: &Affine) {
     let t = |x: &mut f32, y: &mut f32| {
         let p = a.apply(Point::new(*x as f64, *y as f64));
@@ -307,8 +316,12 @@ pub fn transform_layer(
     let affine = as_affine(h);
     if let LayerKind::Group { children, .. } = &layer.kind {
         let children = children.clone();
+        let artboard = layer.is_artboard();
         for c in children {
             transform_layer(doc, c, h, filter, policy, include_mask)?;
+        }
+        if artboard {
+            map_artboard(doc, id, h)?;
         }
     } else {
         // Decide whether the kind can represent the transform.
@@ -384,6 +397,10 @@ pub fn transform_layer(
             let region = canvas.inflate(canvas.w.max(canvas.h));
             m.grid = warp_mask(&m.grid, m.offset, h, region, Filter::Bilinear)?;
             m.offset = (0, 0);
+            dirty = canvas;
+        }
+        if include_mask && let Some(v) = l.vector_mask.as_mut().filter(|v| v.linked) {
+            map_path(std::sync::Arc::make_mut(&mut v.path), h);
             dirty = canvas;
         }
         let after = l.affected_bounds(canvas);
@@ -550,6 +567,43 @@ pub fn move_layers(doc: &mut Document, ids: &[LayerId], dx: f64, dy: f64) -> Eng
 }
 
 /// Translates a layer (recursively for groups).
+/// Moves an artboard's rectangle with its group: it becomes the bounding
+/// box of its mapped corners (artboards stay axis-aligned).
+fn map_artboard(doc: &mut Document, id: LayerId, h: &Homography) -> EngineResult<()> {
+    let canvas = doc.canvas_rect();
+    let l = doc.layer_mut(id)?;
+    let Some(a) = l.artboard.as_mut() else {
+        return Ok(());
+    };
+    let r = a.rect;
+    let corners = [
+        (r.x, r.y),
+        (r.right(), r.y),
+        (r.x, r.bottom()),
+        (r.right(), r.bottom()),
+    ]
+    .map(|(x, y)| h.apply(Point::new(x as f64, y as f64)));
+    if corners.iter().any(|c| c.is_none()) {
+        return Err(EngineError::InvalidParameter(
+            "the transform cannot map the artboard".into(),
+        ));
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in corners.into_iter().flatten() {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    let lim = engine_document::layer::MAX_ARTBOARD_COORD as f64;
+    let clamp = |v: f64| v.round().clamp(-lim, lim) as i32;
+    let (l0, t0) = (clamp(x0), clamp(y0));
+    let mapped = IRect::from_ltrb(l0, t0, clamp(x1).max(l0 + 1), clamp(y1).max(t0 + 1));
+    a.rect = mapped;
+    doc.mark_dirty(r.union(&mapped).intersect(&canvas));
+    Ok(())
+}
+
 pub fn translate_layer(
     doc: &mut Document,
     id: LayerId,
@@ -563,8 +617,13 @@ pub fn translate_layer(
         return Err(EngineError::LayerLocked);
     }
     if let LayerKind::Group { children, .. } = &layer.kind {
+        let artboard = layer.is_artboard();
         for c in children.clone() {
             translate_layer(doc, c, dx, dy, integer)?;
+        }
+        if artboard {
+            let h = Homography::from_affine(&Affine::translate(dx.round(), dy.round()));
+            map_artboard(doc, id, &h)?;
         }
         return Ok(());
     }
@@ -583,8 +642,11 @@ pub fn translate_layer(
         m.offset.0 += ix;
         m.offset.1 += iy;
     }
+    if let Some(v) = l.vector_mask.as_mut().filter(|v| v.linked) {
+        std::sync::Arc::make_mut(&mut v.path).map_points(|x, y| (x + ix as f32, y + iy as f32));
+    }
     let after = l.affected_bounds(canvas);
-    let masked = l.mask.is_some();
+    let masked = l.mask.is_some() || l.vector_mask.is_some();
     doc.mark_dirty(if masked {
         canvas
     } else {

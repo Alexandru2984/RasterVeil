@@ -8,7 +8,7 @@ use engine_core::ids::LayerId;
 use engine_core::pixel::BitDepth;
 use engine_document::Document;
 use engine_document::layer::{Layer, LayerKind, LayerMask, Locks, RasterContent};
-use engine_render::composite::{CompositeOptions, layer_content, mask_values};
+use engine_render::composite::{CompositeOptions, layer_content, raster_mask_values};
 use std::sync::Arc;
 
 /// A document read from an interchange file.
@@ -55,6 +55,9 @@ pub(crate) struct Props {
     pub clipped: bool,
     pub locks: Locks,
     pub mask: Option<LayerMask>,
+    pub vector_mask: Option<engine_document::VectorMask>,
+    /// Kept for top-level groups.
+    pub artboard: Option<engine_document::layer::Artboard>,
 }
 
 impl Props {
@@ -68,6 +71,8 @@ impl Props {
             clipped: false,
             locks: Locks::default(),
             mask: None,
+            vector_mask: None,
+            artboard: None,
         }
     }
 }
@@ -193,6 +198,10 @@ fn insert_nodes(d: &mut Document, nodes: Vec<Node>, parent: Option<LayerId>) -> 
         layer.clipped = p.clipped;
         layer.locks = p.locks;
         layer.mask = p.mask;
+        layer.vector_mask = p.vector_mask;
+        if parent.is_none() && layer.is_group() {
+            layer.artboard = p.artboard;
+        }
         d.insert_layer(layer, parent, index)?;
         if let Some(children) = children {
             insert_nodes(d, children, Some(id))?;
@@ -292,20 +301,21 @@ pub(crate) fn straight_pixels(
     Ok(buf)
 }
 
-/// Effective mask coverage (density and feather applied) for `rect`,
-/// whether or not the mask is enabled. `None` without a mask.
+/// Effective layer mask coverage (density and feather applied) for
+/// `rect`, whether or not the mask is enabled; the vector mask is not
+/// included. `None` without a layer mask.
 pub(crate) fn mask_coverage(layer: &Layer, rect: IRect) -> EngineResult<Option<Vec<f32>>> {
     let Some(mask) = &layer.mask else {
         return Ok(None);
     };
     if mask.enabled {
-        return mask_values(layer, rect);
+        return raster_mask_values(layer, rect);
     }
     let mut enabled = layer.clone();
     if let Some(m) = enabled.mask.as_mut() {
         m.enabled = true;
     }
-    mask_values(&enabled, rect)
+    raster_mask_values(&enabled, rect)
 }
 
 /// Mask coverage outside the stored mask tiles, as 0–255.

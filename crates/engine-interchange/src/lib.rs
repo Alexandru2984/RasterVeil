@@ -18,6 +18,8 @@ pub mod descriptor;
 pub mod ora;
 mod packbits;
 pub mod psd;
+mod psd_artboards;
+mod psd_paths;
 mod xml;
 mod zip;
 

@@ -29,7 +29,7 @@ Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradie
 - **Selection:** marquee, lasso, polygonal lasso, magic wand.
 - **Painting:** brush, pencil, color replacement, mixer brush, history brush, eraser, background eraser, magic eraser, clone stamp, pattern stamp, gradient, paint bucket (color or pattern), eyedropper.
 - **Retouching:** content-aware fill, spot healing (content-aware or proximity match), healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
-- **Vector and text:** pen, type, rectangle, ellipse, polygon, line.
+- **Vector and text:** pen (shape, path or selection), path selection and direct selection, type, rectangle, ellipse, polygon, line.
 - **Other:** liquify, hand, zoom.
 
 ### Brushes
@@ -87,6 +87,8 @@ Every filter has a live preview.
 - Select and Mask (Alt+Ctrl+R): edge refinement by matting within a radius of the selection edge (color sampling and a guided filter), Smooth, Feather, Contrast, Shift Edge, color decontamination, and output to the selection, a layer mask, a new layer or a new layer with a mask. Views: Overlay, On Black, On White, Black & White, Marching Ants, On Layers.
 - Feather, grow, shrink, border, smooth and color range.
 - Alpha channels: Select ▸ Save Selection and Load Selection (new, add, subtract, intersect, invert), selections from the image's luminosity or its red, green or blue channel, and a Channels panel to show, edit, rename, recolor, reorder, duplicate and delete channels. Channels are saved in projects and PSD files.
+- Paths panel: saved paths and the work path; fill, stroke with any painting tool, load as a selection, make a work path from the selection. Vector masks (with density, feather and invert) next to layer masks. Paths and vector masks are saved in projects and PSD files.
+- Align and Distribute (to the layers, the selection or the canvas), Layer Comps (visibility, position, appearance), and artboards with backgrounds, the Artboard tool and Export Artboards to Files. Comps and artboards are saved in projects; artboards also in PSD files.
 - Quick Mask (Q): brushes, fills, gradients, filters and adjustments edit the selection itself, shown as a red overlay; alpha channels are edited the same way.
 - Content-aware fill (patch-based texture synthesis, optionally to a new layer), repair fill (diffusion inpainting from the selection border) and stroke.
 

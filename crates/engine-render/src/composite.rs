@@ -28,6 +28,7 @@ use engine_core::par::*;
 use engine_core::tile::{TILE_SIZE, tiles_in_rect};
 use engine_document::Document;
 use engine_document::layer::{FillContent, Layer, LayerKind, LayerMask};
+use engine_document::paths::VectorMask;
 use engine_filters::adjust::PreparedAdjustment;
 use engine_filters::blur::gaussian_blur;
 use engine_filters::generate::render_solid;
@@ -184,12 +185,71 @@ pub fn composite_stack(
     Ok(())
 }
 
-/// Effective mask values for `rect` (None = no mask / disabled).
+/// Effective mask values for `rect`: the layer mask, the vector mask and
+/// an artboard's rectangle multiplied (None = no enabled mask).
 pub fn mask_values(layer: &Layer, rect: IRect) -> EngineResult<Option<Vec<f32>>> {
+    let mut out = raster_mask_values(layer, rect)?;
+    let artboard = layer
+        .artboard
+        .filter(|_| layer.is_artboard())
+        .map(|a| a.coverage(rect));
+    for m in [vector_mask_values(layer, rect)?, artboard]
+        .into_iter()
+        .flatten()
+    {
+        out = Some(match out {
+            Some(mut r) => {
+                for (a, b) in r.iter_mut().zip(m) {
+                    *a *= b;
+                }
+                r
+            }
+            None => m,
+        });
+    }
+    Ok(out)
+}
+
+/// The layer mask alone (None = no mask / disabled).
+pub fn raster_mask_values(layer: &Layer, rect: IRect) -> EngineResult<Option<Vec<f32>>> {
     let Some(mask) = layer.mask.as_ref().filter(|m| m.enabled) else {
         return Ok(None);
     };
     Ok(Some(read_mask(mask, rect)?))
+}
+
+/// The vector mask alone (None = no vector mask / disabled), with its
+/// density and feather.
+pub fn vector_mask_values(layer: &Layer, rect: IRect) -> EngineResult<Option<Vec<f32>>> {
+    let Some(vm) = layer.vector_mask.as_ref().filter(|m| m.enabled) else {
+        return Ok(None);
+    };
+    Ok(Some(vector_mask_coverage(vm, rect)?))
+}
+
+/// Coverage of a vector mask over `rect`, whether or not it is enabled.
+pub fn vector_mask_coverage(vm: &VectorMask, rect: IRect) -> EngineResult<Vec<f32>> {
+    let feather = vm.feather.max(0.0);
+    let shape = |r: IRect| {
+        let mut c = engine_vector::vector_coverage(&vm.path, r, true);
+        if vm.invert {
+            c.iter_mut().for_each(|v| *v = 1.0 - *v);
+        }
+        c
+    };
+    let data = if feather > 0.05 {
+        let big = rect.inflate(engine_filters::blur::gaussian_halo(feather));
+        let mut img = ImageBuf::new(big)?;
+        for (p, v) in img.data.chunks_exact_mut(4).zip(shape(big)) {
+            p.copy_from_slice(&[v, v, v, 1.0]);
+        }
+        let blurred = gaussian_blur(&img, feather, rect)?;
+        blurred.data.chunks_exact(4).map(|p| p[0]).collect()
+    } else {
+        shape(rect)
+    };
+    let d = vm.density.clamp(0.0, 1.0);
+    Ok(data.into_iter().map(|v| 1.0 - d * (1.0 - v)).collect())
 }
 
 fn read_mask(mask: &LayerMask, rect: IRect) -> EngineResult<Vec<f32>> {
@@ -239,7 +299,14 @@ pub fn layer_content(
         }
         LayerKind::Fill(FillContent::Solid { color }) => render_solid(&mut buf, *color),
         LayerKind::Fill(FillContent::Gradient(g)) => g.render(&mut buf),
-        LayerKind::Group { children, .. } => composite_stack(doc, children, &mut buf, opts)?,
+        LayerKind::Group { children, .. } => {
+            // An artboard's background is under its content (the artboard
+            // mask clips both).
+            if let Some(bg) = layer.artboard.and_then(|a| a.background) {
+                render_solid(&mut buf, bg);
+            }
+            composite_stack(doc, children, &mut buf, opts)?
+        }
         LayerKind::Adjustment(_) => return Ok(None),
     }
     Ok(Some(buf))
@@ -290,11 +357,12 @@ pub fn render_layer(
                 mask.as_deref(),
             );
         }
+        // Artboards are always isolated.
         LayerKind::Group {
             children,
             pass_through: true,
             ..
-        } => {
+        } if layer.artboard.is_none() => {
             let needs_mix = layer.opacity < 1.0 || mask.is_some();
             let before = if needs_mix {
                 Some(backdrop.clone())

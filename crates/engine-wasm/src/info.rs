@@ -27,6 +27,16 @@ fn layer_json(doc: &Document, l: &Layer) -> Value {
             "density": m.density,
             "feather": m.feather,
         })),
+        "artboard": l.artboard.filter(|_| l.is_group()),
+        // The path itself is read with `pathData` (it can be large).
+        "vectorMask": l.vector_mask.as_ref().map(|m| json!({
+            "enabled": m.enabled,
+            "linked": m.linked,
+            "density": m.density,
+            "feather": m.feather,
+            "invert": m.invert,
+            "subpaths": m.path.subpath_count(),
+        })),
     });
     let bounds = match l.pixel_content() {
         Some(rc) => {
@@ -125,5 +135,22 @@ pub fn document_info(doc: &Document) -> Value {
             "opacity": c.opacity,
         })).collect::<Vec<_>>(),
         "channelsRevision": doc.channels_revision(),
+        "paths": doc.paths().iter().map(|p| json!({
+            "id": p.id,
+            "name": p.name,
+            "work": p.work,
+            "subpaths": p.path.subpath_count(),
+        })).collect::<Vec<_>>(),
+        "pathsRevision": doc.paths_revision(),
+        "layerComps": doc.comps().iter().map(|c| json!({
+            "id": c.id,
+            "name": c.name,
+            "comment": c.comment,
+            "visibility": c.visibility,
+            "position": c.position,
+            "appearance": c.appearance,
+            "missing": engine_tools::comps::missing_layers(doc, c),
+        })).collect::<Vec<_>>(),
+        "layerCompsRevision": doc.comps_revision(),
     })
 }

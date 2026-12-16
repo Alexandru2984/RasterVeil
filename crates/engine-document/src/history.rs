@@ -33,6 +33,8 @@ pub struct Snapshot {
     pub selection: Option<Selection>,
     pub canvas: Option<CanvasProps>,
     pub channels: Option<Vec<AlphaChannel>>,
+    pub paths: Option<Vec<crate::paths::DocPath>>,
+    pub comps: Option<Vec<crate::comps::LayerComp>>,
 }
 
 impl Snapshot {

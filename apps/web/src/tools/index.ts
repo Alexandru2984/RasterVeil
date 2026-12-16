@@ -29,9 +29,12 @@ import { liquifyTool, patchTool } from "./retouch";
 import { lassoTool, magicWandTool, marqueeEllipseTool, marqueeRectTool, polygonLassoTool, quickSelectionTool } from "./selection";
 import type { Tool } from "./types";
 import { ellipseShapeTool, lineShapeTool, penTool, polygonShapeTool, rectShapeTool, textTool } from "./vector";
+import { directSelectTool, pathSelectTool } from "./pathTools";
+import { artboardTool } from "./artboard";
 
 export const TOOLS: Record<ToolId, Tool> = {
   move: moveTool,
+  artboard: artboardTool,
   transform: transformTool,
   "marquee-rect": marqueeRectTool,
   "marquee-ellipse": marqueeEllipseTool,
@@ -64,6 +67,8 @@ export const TOOLS: Record<ToolId, Tool> = {
   sponge: spongeTool,
   text: textTool,
   pen: penTool,
+  "path-select": pathSelectTool,
+  "direct-select": directSelectTool,
   "shape-rect": rectShapeTool,
   "shape-ellipse": ellipseShapeTool,
   "shape-polygon": polygonShapeTool,
@@ -79,7 +84,13 @@ export interface ToolGroup {
 
 /** Toolbar layout: one slot per group; the first tool is the default. */
 export const TOOL_GROUPS: ToolGroup[] = [
-  { tools: [{ id: "move", label: "Move", key: "V" }, { id: "transform", label: "Free Transform", key: "Ctrl+T" }] },
+  {
+    tools: [
+      { id: "move", label: "Move", key: "V" },
+      { id: "artboard", label: "Artboard", key: "V" },
+      { id: "transform", label: "Free Transform", key: "Ctrl+T" },
+    ],
+  },
   {
     tools: [
       { id: "marquee-rect", label: "Rectangular Marquee", key: "M" },
@@ -150,6 +161,12 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   { tools: [{ id: "pen", label: "Pen", key: "P" }] },
+  {
+    tools: [
+      { id: "path-select", label: "Path Selection", key: "A" },
+      { id: "direct-select", label: "Direct Selection", key: "A" },
+    ],
+  },
   { tools: [{ id: "text", label: "Type", key: "T" }] },
   {
     tools: [

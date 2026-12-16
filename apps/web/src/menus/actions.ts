@@ -1,6 +1,6 @@
 // Every user-invokable action, shared by menus, shortcuts and buttons.
 
-import type { AutoOptions, Command, NewMask, Rotation } from "@rasterveil/wasm-bridge";
+import type { AlignEdge, AlignTo, AutoOptions, Command, DistributeMode, NewMask, Rotation } from "@rasterveil/wasm-bridge";
 import { engine } from "../engine/client";
 import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
 import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
@@ -11,6 +11,8 @@ import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
 import { setDocProof, useProof } from "../state/proof";
+import { activeTarget, setActivePath } from "../state/paths";
+import { addVectorMaskFromPath, canAddVectorMask } from "./pathActions";
 
 export interface Action {
   label: string;
@@ -143,6 +145,32 @@ function addMask(kind: NewMask): void {
   void exec({ cmd: "add-mask", id: layerId(), kind });
 }
 
+/** Align target: the canvas when chosen in the Move options, else the
+ *  selection when there is one, else the selected layers (a single layer
+ *  aligns to the canvas). */
+function alignTarget(): AlignTo {
+  if (useTools.getState().options.move.alignToCanvas) return "canvas";
+  if (doc().info.selection.active) return "selection";
+  return targets().length >= 2 ? "layers" : "canvas";
+}
+
+const canAlign = () => hasLayer();
+const canDistribute = () => hasLayer() && targets().length >= 3;
+
+function align(edge: AlignEdge, label: string): Action {
+  return { label, enabled: canAlign, run: () => exec({ cmd: "align-layers", ids: targets(), to: alignTarget(), edge }) };
+}
+
+function distribute(how: DistributeMode, label: string): Action {
+  return { label, enabled: canDistribute, run: () => exec({ cmd: "distribute-layers", ids: targets(), how }) };
+}
+
+function addVectorMask(mask: "reveal-all" | "hide-all"): void {
+  const d = doc();
+  const id = layerId();
+  void runOn(d.id, { cmd: "add-vector-mask", id, mask }).then((r) => r && setActivePath(d.id, { "vector-mask": id }));
+}
+
 /** Copies pixels (selection bounds of the active layer, or merged) as PNG. */
 async function copyPixels(merged: boolean, cut: boolean): Promise<void> {
   const d = doc();
@@ -195,6 +223,11 @@ export const ACTIONS = {
   "file.save-cloud": { label: "Save to Cloud", enabled: idle, run: () => void saveToCloud(doc().id) },
   "file.save-cloud-new": { label: "Save to Cloud as New", enabled: idle, run: () => void saveToCloud(doc().id, { asNew: true }) },
   "file.export": { label: "Export As…", shortcut: "Mod+Alt+Shift+W", enabled: idle, run: open({ kind: "export" }) },
+  "file.export-artboards": {
+    label: "Artboards to Files…",
+    enabled: () => idle() && doc().info.layers.some((l) => l.artboard !== null),
+    run: open({ kind: "export-artboards" }),
+  },
   "file.batch": { label: "Batch…", run: open({ kind: "batch" }) },
   "file.duplicate": { label: "Duplicate Document", enabled: idle, run: duplicateDocument },
   "file.close": { label: "Close", shortcut: "Alt+W", enabled: hasDoc, run: () => closeDocument(doc().id) },
@@ -279,6 +312,15 @@ export const ACTIONS = {
   // ---- layer
   "layer.new": { label: "New Layer", shortcut: "Mod+Shift+N", enabled: idle, run: () => exec({ cmd: "new-layer" }) },
   "layer.new-group": { label: "New Group", enabled: idle, run: () => exec({ cmd: "new-group" }) },
+  "layer.new-artboard": { label: "Artboard…", enabled: idle, run: open({ kind: "new-artboard" }) },
+  "layer.artboard-from-layers": {
+    label: "Artboard from Layers…",
+    enabled: () => {
+      const l = hasLayer() ? activeLayer(doc().info) : null;
+      return !!l && doc().info.root.includes(l.id) && !l.background && l.artboard === null;
+    },
+    run: open({ kind: "new-artboard", fromLayers: true }),
+  },
   "layer.duplicate": { label: "Duplicate Layer", enabled: hasLayer, run: () => exec({ cmd: "duplicate-layers", ids: targets() }) },
   "layer.delete": { label: "Delete Layer", enabled: hasLayer, run: () => exec({ cmd: "delete-layers", ids: targets() }) },
   "layer.properties": { label: "Layer Properties…", enabled: hasLayer, run: () => useUi.getState().openDialog({ kind: "layer-properties", layer: layerId() }) },
@@ -324,6 +366,34 @@ export const ACTIONS = {
       if (m) void exec({ cmd: "set-mask-props", id: layerId(), props: { enabled: !m.enabled } });
     },
   },
+  "layer.vmask-reveal": { label: "Reveal All", enabled: () => canAddVectorMask(activeDoc()), run: () => addVectorMask("reveal-all") },
+  "layer.vmask-hide": { label: "Hide All", enabled: () => canAddVectorMask(activeDoc()), run: () => addVectorMask("hide-all") },
+  "layer.vmask-path": { label: "Current Path", enabled: () => canAddVectorMask(activeDoc()) && activeTarget(doc()) !== null, run: () => addVectorMaskFromPath(doc()) },
+  "layer.vmask-delete": { label: "Delete", enabled: () => hasLayer() && !!activeLayer(doc().info)?.vectorMask, run: () => exec({ cmd: "delete-vector-mask", id: layerId() }) },
+  "layer.vmask-toggle": {
+    label: "Disable",
+    enabled: () => hasLayer() && !!activeLayer(doc().info)?.vectorMask,
+    checked: () => (activeDoc() ? activeLayer(doc().info)?.vectorMask?.enabled === false : false),
+    run: () => {
+      const m = activeLayer(doc().info)?.vectorMask;
+      if (m) void exec({ cmd: "set-vector-mask", id: layerId(), enabled: !m.enabled });
+    },
+  },
+  "layer.rasterize-vmask": { label: "Rasterize Vector Mask", enabled: () => hasLayer() && !!activeLayer(doc().info)?.vectorMask, run: () => exec({ cmd: "rasterize-vector-mask", id: layerId() }) },
+  "layer.align-top": align("top", "Top Edges"),
+  "layer.align-vcenter": align("vertical-center", "Vertical Centers"),
+  "layer.align-bottom": align("bottom", "Bottom Edges"),
+  "layer.align-left": align("left", "Left Edges"),
+  "layer.align-hcenter": align("horizontal-center", "Horizontal Centers"),
+  "layer.align-right": align("right", "Right Edges"),
+  "layer.distribute-top": distribute("top", "Top Edges"),
+  "layer.distribute-vcenter": distribute("vertical-center", "Vertical Centers"),
+  "layer.distribute-bottom": distribute("bottom", "Bottom Edges"),
+  "layer.distribute-left": distribute("left", "Left Edges"),
+  "layer.distribute-hcenter": distribute("horizontal-center", "Horizontal Centers"),
+  "layer.distribute-right": distribute("right", "Right Edges"),
+  "layer.distribute-hspace": distribute("horizontal-spacing", "Horizontal Spacing"),
+  "layer.distribute-vspace": distribute("vertical-spacing", "Vertical Spacing"),
   "layer.clip": {
     label: "Create Clipping Mask",
     shortcut: "Mod+Alt+G",
@@ -339,6 +409,28 @@ export const ACTIONS = {
   "layer.rasterize": { label: "Rasterize Layer", enabled: () => hasLayer() && activeLayer(doc().info)?.kind !== "raster", run: () => exec({ cmd: "rasterize", id: layerId() }) },
   "layer.group": { label: "Group Layers", shortcut: "Mod+G", enabled: hasLayer, run: () => exec({ cmd: "group-layers", ids: targets() }) },
   "layer.ungroup": { label: "Ungroup Layers", shortcut: "Mod+Shift+G", enabled: () => hasLayer() && activeLayer(doc().info)?.kind === "group", run: () => exec({ cmd: "ungroup", id: layerId() }) },
+  "layer.convert-artboard": {
+    label: "Convert Group to Artboard",
+    enabled: () => {
+      const l = hasLayer() ? activeLayer(doc().info) : null;
+      return !!l && l.kind === "group" && l.artboard === null && doc().info.root.includes(l.id);
+    },
+    run: () => {
+      const info = doc().info;
+      const l = activeLayer(info);
+      if (!l) return;
+      const b = l.bounds && l.bounds.w > 0 && l.bounds.h > 0 ? l.bounds : { x: 0, y: 0, w: info.width, h: info.height };
+      const x = Math.max(0, b.x);
+      const y = Math.max(0, b.y);
+      const rect = { x, y, w: Math.max(1, b.x + b.w - x), h: Math.max(1, b.y + b.h - y) };
+      return exec({ cmd: "set-artboard", id: l.id, artboard: { rect, background: { r: 1, g: 1, b: 1, a: 1 } } });
+    },
+  },
+  "layer.convert-group": {
+    label: "Convert Artboard to Group",
+    enabled: () => hasLayer() && activeLayer(doc().info)?.artboard != null,
+    run: () => exec({ cmd: "set-artboard", id: layerId(), artboard: null }),
+  },
   "layer.front": { label: "Bring to Front", shortcut: "Mod+Shift+]", enabled: hasLayer, run: () => arrange("front") },
   "layer.forward": { label: "Bring Forward", shortcut: "Mod+]", enabled: hasLayer, run: () => arrange("forward") },
   "layer.backward": { label: "Send Backward", shortcut: "Mod+[", enabled: hasLayer, run: () => arrange("backward") },
@@ -406,6 +498,8 @@ export const ACTIONS = {
   "window.histogram": { label: "Histogram", checked: () => useUi.getState().panels.histogram, run: () => useUi.getState().togglePanel("histogram") },
   "window.navigator": { label: "Navigator", checked: () => useUi.getState().panels.navigator, run: () => useUi.getState().togglePanel("navigator") },
   "window.channels": { label: "Channels", checked: () => useUi.getState().panels.channels, run: () => useUi.getState().togglePanel("channels") },
+  "window.layer-comps": { label: "Layer Comps", checked: () => useUi.getState().panels["layer-comps"], run: () => useUi.getState().togglePanel("layer-comps") },
+  "window.paths": { label: "Paths", checked: () => useUi.getState().panels.paths, run: () => useUi.getState().togglePanel("paths") },
   "window.info": { label: "Info", shortcut: "F8", checked: () => useUi.getState().panels.info, run: () => useUi.getState().togglePanel("info") },
   "help.shortcuts": { label: "Keyboard Shortcuts", shortcut: "Mod+/", run: open({ kind: "shortcuts" }) },
   "help.about": { label: "About RasterVeil", run: open({ kind: "about" }) },
@@ -508,7 +602,7 @@ function shortcutTable(): Map<string, ActionId> {
 
 /** Tool shortcuts: repeated presses cycle through the tool group. */
 export const TOOL_KEYS: Record<string, string[]> = {
-  V: ["move"],
+  V: ["move", "artboard"],
   M: ["marquee-rect", "marquee-ellipse"],
   L: ["lasso", "polygon-lasso"],
   W: ["quick-selection", "magic-wand"],
@@ -523,6 +617,7 @@ export const TOOL_KEYS: Record<string, string[]> = {
   R: ["blur", "sharpen", "smudge"],
   O: ["dodge", "burn", "sponge"],
   P: ["pen"],
+  A: ["path-select", "direct-select"],
   T: ["text"],
   U: ["shape-rect", "shape-ellipse", "shape-polygon", "shape-line"],
   H: ["hand"],

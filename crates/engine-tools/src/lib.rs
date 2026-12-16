@@ -5,16 +5,20 @@
 //! selection, and reports the modified region through the document's dirty
 //! tracking.
 
+pub mod align;
 pub mod apply;
+pub mod artboards;
 pub mod brush;
 pub mod calc;
 pub mod canvas;
 pub mod channels;
+pub mod comps;
 pub mod content_aware;
 pub mod fill;
 pub mod layers;
 pub mod liquify;
 pub mod mode;
+pub mod paths;
 pub mod refine;
 pub mod region;
 pub mod retouch;

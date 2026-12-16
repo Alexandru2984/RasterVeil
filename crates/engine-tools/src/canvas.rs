@@ -55,6 +55,11 @@ fn transform_document(doc: &mut Document, h: &Homography, filter: Filter) -> Eng
         let warped = warp_mask(&mask, (0, 0), h, limit, Filter::Bilinear)?;
         doc.channel_mut(id)?.mask = warped;
     }
+    // Paths of the Paths panel follow the image.
+    doc.map_path_points(|x, y| {
+        h.apply(Point::new(x as f64, y as f64))
+            .map_or((x, y), |q| (q.x as f32, q.y as f32))
+    })?;
     if let Some(a) = crate::transform::as_affine(h) {
         for g in doc.guides.iter_mut() {
             let p = if g.horizontal {

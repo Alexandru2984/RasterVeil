@@ -21,7 +21,9 @@ import type {
   LayerId,
   MemoryStats,
   ProfilePolicy,
+  PathRef,
   ProofView,
+  VectorPath,
   Rgba,
   ViewState,
 } from "./types";
@@ -124,6 +126,7 @@ export interface Api {
   "set-proof": { args: { doc: number; view: ProofView }; result: null };
   /** CMYK ink amounts (0–1) of a color in the document's space; null without a profile. */
   "cmyk-of": { args: { doc: number; rgb: [number, number, number] }; result: [number, number, number, number] | null };
+  "path-data": { args: { doc: number; source: PathRef }; result: VectorPath };
   "create-document": {
     args: { name: string; width: number; height: number; depth: BitDepth; background: Rgba | null };
     result: OpenResult;

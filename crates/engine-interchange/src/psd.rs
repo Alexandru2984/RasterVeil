@@ -28,6 +28,7 @@ use engine_core::mask::MaskGrid;
 use engine_core::pixel::{BitDepth, f32_to_u8, f32_to_u16};
 use engine_document::layer::{Layer, LayerKind, LayerMask, Locks};
 use engine_document::mode::{ImageMode, IndexedColors};
+use engine_document::paths::{DocPath, MAX_DOC_PATHS, VectorMask};
 use engine_document::{AlphaChannel, Document};
 use engine_render::composite::{CompositeOptions, composite_region};
 
@@ -95,6 +96,8 @@ const ADJUSTMENT_KEYS: [&[u8; 4]; 22] = [
 
 struct Ctx {
     psb: bool,
+    /// Document size: path coordinates are fractions of it.
+    size: (u32, u32),
     /// Bytes per channel sample: 1, 2 or 4.
     bpc: usize,
     gray: bool,
@@ -176,11 +179,14 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     let (mut dpi, mut icc) = (None, None);
     let (mut table_count, mut transparent_index) = (256usize, None);
     let (mut pascal_names, mut unicode_names, mut display) = (None, None, None);
+    // Saved paths (2000–2997, named by the resource) and the work path.
+    let (mut saved_paths, mut work_path) = (Vec::new(), None);
     while res.left() >= 12 {
         res.skip(4)?;
         let id = res.u16()?;
         let name_len = res.u8()? as usize;
-        res.skip(name_len + (name_len + 1) % 2)?;
+        let res_name: String = res.take(name_len)?.iter().map(|b| *b as char).collect();
+        res.skip((name_len + 1) % 2)?;
         let size = res.u32()? as usize;
         let data = res.take(size)?;
         if size % 2 == 1 && res.left() > 0 {
@@ -203,12 +209,17 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             1006 => pascal_names = Some(read_pascal_names(data)),
             1045 => unicode_names = read_unicode_names(data),
             1077 => display = Some(read_display_info(data)),
+            2000..=2997 if saved_paths.len() < MAX_DOC_PATHS - 1 => {
+                saved_paths.push((res_name, data))
+            }
+            1025 => work_path = Some(data),
             _ => {}
         }
     }
 
     let mut ctx = Ctx {
         psb,
+        size: (width, height),
         bpc: bits as usize / 8,
         gray,
         depth,
@@ -349,6 +360,33 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         list.push(ch);
     }
     document.load_channels(list);
+    // Saved paths in resource order, then the work path.
+    let mut paths: Vec<DocPath> = Vec::new();
+    let mut dropped = false;
+    let found = saved_paths
+        .into_iter()
+        .map(|(n, d)| (n, d, false))
+        .chain(work_path.map(|d| ("Work Path".to_string(), d, true)));
+    for (i, (name, data, work)) in found.enumerate() {
+        let read = crate::psd_paths::read(data, width, height);
+        dropped |= read.dropped;
+        let name = name.trim().to_string();
+        paths.push(DocPath {
+            id: i as u32 + 1,
+            name: if name.is_empty() {
+                format!("Path {}", i + 1)
+            } else {
+                name
+            },
+            work,
+            path: std::sync::Arc::new(read.path),
+        });
+    }
+    if dropped {
+        ctx.warnings
+            .note("Parts of the document's paths could not be read.");
+    }
+    document.load_paths(paths);
     // Photoshop's own modes; images stay RGBA (see `engine_document::mode`).
     if let Some((palette, transparency)) = palette {
         document.load_mode(ImageMode::Indexed(IndexedColors {
@@ -443,9 +481,12 @@ struct MaskInfo {
     rect: IRect,
     default: u8,
     flags: u8,
-    real_rect: Option<IRect>,
+    /// The real user mask (channel −3): rectangle, default and flags.
+    real: Option<(IRect, u8, u8)>,
     density: Option<u8>,
     feather: Option<f64>,
+    vector_density: Option<u8>,
+    vector_feather: Option<f64>,
 }
 
 struct Record {
@@ -462,6 +503,11 @@ struct Record {
     fill: Option<u8>,
     locks: u32,
     keys: Vec<[u8; 4]>,
+    /// `vmsk` / `vsms` data: version, flags, path records.
+    vmsk: Option<Vec<u8>>,
+    /// From `artb` / `artd` / `abdd` (the last one read wins); `Err` when
+    /// a block could not be read.
+    artboard: Option<Result<engine_document::layer::Artboard, ()>>,
 }
 
 fn read_rect(c: &mut Cur, ctx: &Ctx) -> EngineResult<IRect> {
@@ -509,7 +555,19 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
         let rect = read_rect(&mut m, ctx)?;
         let default = m.u8()?;
         let mflags = m.u8()?;
+        // The real user mask header comes only with a real user mask
+        // channel, and before the parameters (as psd-tools reads Photoshop
+        // files; the specification's order differs).
+        let has_real = channels.iter().any(|(id, _)| *id == -3);
+        let real = if has_real && mask_len >= 36 {
+            let rflags = m.u8()?;
+            let rdefault = m.u8()?;
+            Some((read_rect(&mut m, ctx)?, rdefault, rflags))
+        } else {
+            None
+        };
         let (mut density, mut feather) = (None, None);
+        let (mut vector_density, mut vector_feather) = (None, None);
         if mflags & 0x10 != 0 && m.left() > 0 {
             let p = m.u8()?;
             if p & 1 != 0 {
@@ -519,25 +577,21 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
                 feather = Some(m.f64()?);
             }
             if p & 4 != 0 {
-                m.skip(1)?;
+                vector_density = Some(m.u8()?);
             }
             if p & 8 != 0 {
-                m.skip(8)?;
+                vector_feather = Some(m.f64()?);
             }
         }
-        let real_rect = if m.left() >= 18 {
-            m.skip(2)?;
-            Some(read_rect(&mut m, ctx)?)
-        } else {
-            None
-        };
         Some(MaskInfo {
             rect,
             default,
             flags: mflags,
-            real_rect,
+            real,
             density,
             feather,
+            vector_density,
+            vector_feather,
         })
     } else {
         None
@@ -563,6 +617,8 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
         fill: None,
         locks: 0,
         keys: Vec::new(),
+        vmsk: None,
+        artboard: None,
     };
     while x.left() >= 12 {
         let sig = x.take(4)?;
@@ -598,6 +654,10 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
                 }
             }
             b"iOpa" if !data.is_empty() => rec.fill = Some(data[0]),
+            b"vmsk" | b"vsms" if data.len() >= 8 => rec.vmsk = Some(data.to_vec()),
+            b"artb" | b"artd" | b"abdd" => {
+                rec.artboard = Some(crate::psd_artboards::read(data).ok_or(()));
+            }
             b"lspf" if data.len() >= 4 => {
                 rec.locks = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
             }
@@ -634,7 +694,7 @@ fn read_layer_info(c: &mut Cur, ctx: &mut Ctx) -> EngineResult<Vec<Node>> {
                 -1 => Some(rec.rect),
                 0.. if id < color_channels => Some(rec.rect),
                 -2 if !has_real => rec.mask.as_ref().map(|m| m.rect),
-                -3 => rec.mask.as_ref().and_then(|m| m.real_rect),
+                -3 => rec.mask.as_ref().and_then(|m| m.real.map(|r| r.0)),
                 _ => None,
             };
             if let Some(rect) = rect {
@@ -780,13 +840,19 @@ fn make_item(
     }
     let bpc = ctx.bpc;
     if let Some(info) = &rec.mask {
-        let id = if planes.iter().any(|(i, _, _)| *i == -3) {
-            -3
-        } else {
-            -2
+        let real = planes.iter().any(|(i, _, _)| *i == -3);
+        // A mask Photoshop rendered from the vector mask is not a user mask.
+        let rendered = !real && info.flags & 8 != 0 && rec.vmsk.is_some();
+        let (id, default, mflags) = match info.real {
+            Some((_, d, f)) if real => (-3, d, f),
+            _ => (-2, info.default, info.flags),
         };
-        if let Some((_, rect, plane)) = planes.iter().find(|(i, _, _)| *i == id) {
-            let mut grid = MaskGrid::new(if info.default >= 128 { 255 } else { 0 });
+        if let Some((_, rect, plane)) = planes
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .filter(|_| !rendered)
+        {
+            let mut grid = MaskGrid::new(if default >= 128 { 255 } else { 0 });
             let values: Vec<u8> = (0..rect.area() as usize)
                 .map(|i| (sample(plane, i, bpc).clamp(0.0, 1.0) * 255.0).round() as u8)
                 .collect();
@@ -794,7 +860,7 @@ fn make_item(
             props.mask = Some(LayerMask {
                 grid,
                 offset: (0, 0),
-                enabled: info.flags & 2 == 0,
+                enabled: mflags & 2 == 0,
                 linked: true,
                 density: info.density.map_or(1.0, |d| d as f32 / 255.0),
                 feather: info
@@ -803,6 +869,35 @@ fn make_item(
                     .map_or(0.0, |f| f.clamp(0.0, 1000.0) as f32),
             });
         }
+    }
+    if let Some(v) = &rec.vmsk {
+        let flags = u32::from_be_bytes([v[4], v[5], v[6], v[7]]);
+        let read = crate::psd_paths::read(&v[8..], ctx.size.0, ctx.size.1);
+        if read.dropped {
+            ctx.warnings
+                .layer("Parts of vector masks could not be read", &props.name);
+        }
+        // An empty path whose initial fill covers everything reveals all.
+        let invert = (flags & 1 != 0) ^ (read.fill_all && read.path.is_empty());
+        let mut vm = VectorMask::new(read.path, invert);
+        vm.linked = flags & 2 == 0;
+        vm.enabled = flags & 4 == 0;
+        if let Some(info) = &rec.mask {
+            vm.density = info.vector_density.map_or(1.0, |d| d as f32 / 255.0);
+            vm.feather = info
+                .vector_feather
+                .filter(|f| f.is_finite())
+                .map_or(0.0, |f| f.clamp(0.0, 1000.0) as f32);
+        }
+        props.vector_mask = Some(vm);
+    }
+    match rec.artboard {
+        Some(Ok(a)) => props.artboard = Some(a),
+        Some(Err(())) => ctx.warnings.layer(
+            "An artboard could not be read and was opened as a group",
+            &props.name,
+        ),
+        None => {}
     }
     match rec.section {
         Some(3) => return Ok(Some(Flat::Divider)),
@@ -827,7 +922,6 @@ fn make_item(
                 "Layer styles were not imported (only their effect on the flattened image is lost)",
                 &props.name,
             ),
-            b"vmsk" | b"vsms" => ctx.warnings.layer("Vector masks were ignored", &props.name),
             _ => {}
         }
     }
@@ -1178,6 +1272,8 @@ struct Rec {
     clipping: u8,
     flags: u8,
     mask: Option<(IRect, u8, u8)>,
+    /// Mask parameters (flag byte and values); empty without any.
+    mask_params: Vec<u8>,
     name: String,
     blocks: Vec<([u8; 4], Vec<u8>)>,
 }
@@ -1221,8 +1317,54 @@ fn base_record(layer: &Layer, rect: IRect, key: [u8; 4]) -> Rec {
         clipping: layer.clipped as u8,
         flags: 0x08 | (l.transparency as u8) | if layer.visible { 0 } else { 2 },
         mask: None,
+        mask_params: Vec::new(),
         name: layer.name.clone(),
         blocks,
+    }
+}
+
+/// Saved paths as resources 2000–2997 named after them, and the work path
+/// as resource 1025.
+fn put_path_resources(res: &mut Vec<u8>, doc: &Document) {
+    let (w, h) = (doc.width(), doc.height());
+    let mut next = 2000u16;
+    for p in doc.paths() {
+        let id = if p.work {
+            1025
+        } else if next <= 2997 {
+            next += 1;
+            next - 1
+        } else {
+            continue;
+        };
+        let data = crate::psd_paths::write(&p.path, w, h, false);
+        res.extend_from_slice(b"8BIM");
+        res.extend_from_slice(&id.to_be_bytes());
+        let name: Vec<u8> = if p.work {
+            Vec::new()
+        } else {
+            p.name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii() && !c.is_ascii_control() {
+                        c as u8
+                    } else {
+                        b'?'
+                    }
+                })
+                .take(255)
+                .collect()
+        };
+        res.push(name.len() as u8);
+        res.extend_from_slice(&name);
+        if name.len().is_multiple_of(2) {
+            res.push(0);
+        }
+        res.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        res.extend_from_slice(&data);
+        if data.len() % 2 == 1 {
+            res.push(0);
+        }
     }
 }
 
@@ -1235,7 +1377,38 @@ fn section_block(kind: u32, key: Option<[u8; 4]>) -> ([u8; 4], Vec<u8>) {
     (*b"lsct", v)
 }
 
-fn add_mask(rec: &mut Rec, layer: &Layer, rect: IRect, bpc: usize) -> EngineResult<()> {
+/// The layer mask (channel −2) and the vector mask (`vmsk`, with its
+/// density and feather as mask parameters).
+fn add_mask(
+    rec: &mut Rec,
+    layer: &Layer,
+    rect: IRect,
+    bpc: usize,
+    size: (u32, u32),
+) -> EngineResult<()> {
+    if let Some(vm) = &layer.vector_mask {
+        // An empty path that reveals all is written as Photoshop does:
+        // an initial fill of everything.
+        let reveal = vm.invert && vm.path.is_empty();
+        let flags =
+            (vm.invert && !reveal) as u32 | (!vm.linked as u32) << 1 | (!vm.enabled as u32) << 2;
+        let mut v = 3u32.to_be_bytes().to_vec();
+        v.extend_from_slice(&flags.to_be_bytes());
+        v.extend(crate::psd_paths::write(&vm.path, size.0, size.1, reveal));
+        rec.blocks.push((*b"vmsk", v));
+        let mut p = vec![0u8];
+        if vm.density < 1.0 {
+            p[0] |= 4;
+            p.push((vm.density.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        if vm.feather > 0.0 {
+            p[0] |= 8;
+            p.extend_from_slice(&(vm.feather as f64).to_be_bytes());
+        }
+        if p[0] != 0 {
+            rec.mask_params = p;
+        }
+    }
     let Some(mask) = &layer.mask else {
         return Ok(());
     };
@@ -1290,7 +1463,16 @@ fn flatten(
                 rec.flags |= 0x10;
                 rec.blocks
                     .push(section_block(if expanded { 1 } else { 2 }, Some(key)));
-                add_mask(&mut rec, layer, doc.canvas_rect(), bpc)?;
+                if let Some(a) = layer.artboard.filter(|_| layer.is_artboard()) {
+                    rec.blocks.push((*b"artb", crate::psd_artboards::write(&a)));
+                }
+                add_mask(
+                    &mut rec,
+                    layer,
+                    doc.canvas_rect(),
+                    bpc,
+                    (doc.width(), doc.height()),
+                )?;
                 recs.push(rec);
             }
             OutKind::Pixels { rect } => {
@@ -1309,7 +1491,7 @@ fn flatten(
                         ]
                     };
                 }
-                add_mask(&mut rec, layer, *rect, bpc)?;
+                add_mask(&mut rec, layer, *rect, bpc, (doc.width(), doc.height()))?;
                 recs.push(rec);
             }
         }
@@ -1455,6 +1637,7 @@ fn write_indexed(
     if t.transparency {
         resource(1047, &(n as u16).to_be_bytes());
     }
+    put_path_resources(&mut res, doc);
     out.extend_from_slice(&(res.len() as u32).to_be_bytes());
     out.extend_from_slice(&res);
     out.extend_from_slice(&0u32.to_be_bytes()); // no layers
@@ -1514,13 +1697,23 @@ fn write_record(out: &mut Vec<u8>, r: &Rec) {
     out.extend_from_slice(&r.key);
     out.extend_from_slice(&[r.opacity, r.clipping, r.flags, 0]);
     let mut extra = Vec::new();
-    match r.mask {
-        Some((rect, default, flags)) => {
-            extra.extend_from_slice(&20u32.to_be_bytes());
-            put_rect(&mut extra, rect);
-            extra.extend_from_slice(&[default, flags, 0, 0]);
+    // Mask data: rectangle, default, flags, then the parameters (bit 4),
+    // padded to four bytes. Without a layer mask, only vector mask
+    // parameters need it.
+    let params = !r.mask_params.is_empty();
+    if params || r.mask.is_some() {
+        let (rect, default, flags) = r.mask.unwrap_or((IRect::EMPTY, 255, 0));
+        let mut m = Vec::new();
+        put_rect(&mut m, rect);
+        m.extend_from_slice(&[default, flags | if params { 0x10 } else { 0 }]);
+        m.extend_from_slice(&r.mask_params);
+        while m.len() % 4 != 0 {
+            m.push(0);
         }
-        None => extra.extend_from_slice(&0u32.to_be_bytes()),
+        extra.extend_from_slice(&(m.len() as u32).to_be_bytes());
+        extra.extend_from_slice(&m);
+    } else {
+        extra.extend_from_slice(&0u32.to_be_bytes());
     }
     extra.extend_from_slice(&0u32.to_be_bytes()); // blending ranges
     let pascal: Vec<u8> = r
@@ -1641,6 +1834,7 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
         resource(1045, &unicode);
         resource(1077, &display);
     }
+    put_path_resources(&mut res, doc);
     out.extend_from_slice(&(res.len() as u32).to_be_bytes());
     out.extend_from_slice(&res);
 

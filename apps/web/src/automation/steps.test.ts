@@ -118,6 +118,42 @@ describe("recorded commands", () => {
     expect(resolve(blur, other, new Map())).toMatchObject({ filter: { depth_channel: 11 } });
   });
 
+  it("refer to paths by name, as the work path or by the step that made them", () => {
+    const paths = [
+      { id: 3, name: "Outline", work: false, subpaths: 1 },
+      { id: 4, name: "Work Path", work: true, subpaths: 2 },
+    ];
+    const before = doc([[1, "Background"], [2, "Logo"]], 1, { paths });
+    const c = { ...ctx(), paths: new Map<number, { step: string; index: number }>() };
+    const sel = generalize({ cmd: "path-to-selection", source: { doc: 3 } }, before, c);
+    expect(sel.source).toEqual({ doc: { $path: "name", name: "Outline" } });
+    const rename = generalize({ cmd: "rename-path", path: 4, name: "Saved" }, before, c);
+    expect(rename.path).toEqual({ $path: "work" });
+    // Vector masks and shapes are named by their layer; path ids never become layers.
+    const mask = generalize({ cmd: "add-vector-mask", id: 2, mask: { path: { "vector-mask": 2 } } }, before, c);
+    expect(mask).toMatchObject({ id: { $layer: "name", name: "Logo" }, mask: { path: { "vector-mask": { $layer: "name", name: "Logo" } } } });
+    c.paths.set(3, { step: "make", index: 0 });
+    const fill = generalize({ cmd: "fill-path", source: { doc: 3 }, id: 1, fill: { type: "color", color: { r: 0, g: 0, b: 0, a: 1 } } }, before, c);
+    expect(fill.source).toEqual({ doc: { $path: "created", step: "make", index: 0 } });
+    const other = doc([[7, "Logo"], [8, "Background"]], 8, {
+      paths: [
+        { id: 20, name: "Outline", work: false, subpaths: 1 },
+        { id: 21, name: "Work Path", work: true, subpaths: 1 },
+      ],
+    });
+    expect(resolve(sel, other, new Map())).toMatchObject({ source: { doc: 20 } });
+    expect(resolve(rename, other, new Map())).toMatchObject({ path: 21 });
+    expect(resolve(mask, other, new Map())).toMatchObject({ id: 7, mask: { path: { "vector-mask": 7 } } });
+    expect(resolve(fill, other, new Map([["make", { layers: [], channels: [], paths: [21] }]]))).toMatchObject({ id: 8, source: { doc: 21 } });
+    expect(() => resolve(sel, doc([[1, "Background"]], 1, { paths: [] }), new Map())).toThrow("no path named");
+    expect(createdBy(before, other).paths).toEqual([20, 21]);
+    // Layer comps by name.
+    const comps = { layerComps: [{ id: 5, name: "Day", comment: "", visibility: true, position: true, appearance: true, missing: 0 }] };
+    const apply = generalize({ cmd: "apply-layer-comp", comp: 5 }, doc([[1, "Background"]], 1, comps), ctx());
+    expect(apply.comp).toEqual({ $comp: "name", name: "Day" });
+    expect(resolve(apply, doc([[1, "Background"]], 1, { layerComps: [{ ...comps.layerComps[0]!, id: 9 }] }), new Map())).toMatchObject({ comp: 9 });
+  });
+
   it("refer to Apply Image and Calculations sources by name, in this or another document", () => {
     const before = doc(
       [
@@ -184,7 +220,7 @@ describe("recorded commands", () => {
       4,
       { channels: [{ id: 2, name: "Alpha 1", color: [0, 0, 0], opacity: 1 }] },
     );
-    expect(createdBy(before, after)).toEqual({ layers: [4], channels: [2] });
+    expect(createdBy(before, after)).toEqual({ layers: [4], channels: [2], paths: [], comps: [] });
   });
 });
 

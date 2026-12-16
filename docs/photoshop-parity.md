@@ -33,7 +33,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Done (no Localized Color Clusters in Replace Color; HDR Toning works on a layer, without Smooth Edges or presets) |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Done (ABR textures not imported; no Noise, Wet Edges or Height texture modes; Mixer Brush reloaded each stroke; no Find Edges in the Background Eraser; no tool presets) |
 | 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done, except Lab Color and CMYK Color as editing modes (CMYK works as a soft proof, a readout and an export; no Black Point Compensation) |
-| 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Planned |
+| 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done |
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Planned |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Planned |
 | 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Planned |
@@ -101,6 +101,22 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Image ▸ Adjustments ▸ Equalize (with the selection-only or whole-image choice), Desaturate, Match Color (Reinhard color transfer from any open document or layer, with luminance, intensity, fade and neutralize), Replace Color (colors sampled on the canvas) and HDR Toning (Local Adaptation, Equalize Histogram, Exposure and Gamma, Highlight Compression).
 - Select ▸ Color Range now receives its color and fuzziness in the units the engine expects; before, any color other than black failed.
 - Algorithms, differences from Photoshop and tests: [algorithms/tonal.md](algorithms/tonal.md).
+
+### Paths and vector masks
+
+- Window ▸ Paths: saved paths and the work path, with Fill Path, Stroke Path (any painting or retouching tool, optional simulated pressure), Make Selection, Make Work Path (from the selection, with a tolerance), Save, Duplicate, reorder and Delete.
+- The Pen gains a Path mode with path operations (Combine, Subtract, Intersect, Exclude) and Auto Add/Delete. Path Selection and Direct Selection (A) move subpaths, anchors and handles.
+- Layer ▸ Vector Mask (Reveal All, Hide All, Current Path, Delete, Disable) and Layer ▸ Rasterize Vector Mask. Properties sets density, feather, invert and link. A vector mask works together with a layer mask.
+- Paths and vector masks are kept in projects and PSD files, and recorded actions refer to paths by name.
+- Algorithms, differences from Photoshop and tests: [algorithms/paths.md](algorithms/paths.md).
+
+### Align, Distribute, layer comps and artboards
+
+- Layer ▸ Align and Distribute, also in the Move tool's options bar. Layers are aligned to one another, to the selection or to the canvas, by the exact bounds of their pixels. Distribution spaces edges, centers or gaps.
+- Window ▸ Layer Comps records visibility, position and appearance. It offers apply, previous and next, update, duplicate, reorder, options with a comment, and a warning for deleted layers.
+- Artboards: Layer ▸ New ▸ Artboard…, Artboard from Layers…, Convert Group to Artboard and back, and the Artboard tool (Shift+V). Artboards clip their content over a background, on the CPU and WebGPU alike. The canvas grows to hold them. File ▸ Export ▸ Artboards to Files… writes one image per artboard.
+- Projects keep comps and artboards. PSD files keep artboards; comps are not written to PSD.
+- Algorithms, differences from Photoshop and tests: [algorithms/layer-organization.md](algorithms/layer-organization.md).
 
 ### Image modes, soft proofing, Apply Image, Calculations and Trim
 

@@ -32,7 +32,13 @@ export interface DocEntry {
   cloud: { id: string; version: number } | null;
   /** View ▸ Proof Colors and Gamut Warning. */
   proof: { colors: boolean; gamut: boolean };
+  /** The path shown and edited by the pen and path selection tools. */
+  activePath: PathTarget | null;
 }
+
+/** A path the tools can edit: one of the Paths panel, a layer's vector
+ *  mask or a shape layer's path. */
+export type PathTarget = { doc: number } | { "vector-mask": LayerId } | { shape: LayerId };
 
 interface DocsState {
   ready: boolean;
@@ -48,7 +54,7 @@ interface DocsState {
   renderer: RendererState | null;
   /** Incremented when the viewport needs a new canvas element. */
   canvasEpoch: number;
-  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "selectionView" | "cloud" | "proof"> & Partial<DocEntry>) => void;
+  add: (entry: Omit<DocEntry, "view" | "busy" | "fileHandle" | "autosavedAt" | "ownsAutosave" | "target" | "channelView" | "selectionView" | "cloud" | "proof" | "activePath"> & Partial<DocEntry>) => void;
   remove: (id: number) => void;
   setActive: (id: number | null) => void;
   setInfo: (id: number, info: DocInfo) => void;
@@ -70,7 +76,7 @@ export const useDocs = create<DocsState>((set) => ({
   canvasEpoch: 0,
   add: (entry) =>
     set((s) => ({
-      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, selectionView: null, cloud: null, proof: { colors: false, gamut: false }, ...entry } },
+      docs: { ...s.docs, [entry.id]: { view: null, busy: null, fileHandle: null, autosavedAt: null, ownsAutosave: false, target: "pixels", channelView: { composite: true, shown: [] }, selectionView: null, cloud: null, proof: { colors: false, gamut: false }, activePath: null, ...entry } },
       order: [...s.order, entry.id],
       active: entry.id,
     })),

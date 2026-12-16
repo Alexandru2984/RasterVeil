@@ -627,7 +627,10 @@ impl EngineHost {
             Command::Fill { source, .. } | Command::BucketFill { source, .. } => {
                 resolved.fill = Some(self.fill_source(source)?);
             }
-            Command::StrokeBegin { params, .. } => resolved.stroke = self.stroke_assets(params)?,
+            Command::StrokeBegin { params, .. } | Command::StrokePath { params, .. } => {
+                resolved.stroke = self.stroke_assets(params)?
+            }
+            Command::FillPath { fill, .. } => resolved.fill = Some(self.fill_source(fill)?),
             Command::ApplyImage { source, mask, .. } => {
                 resolved.sources = vec![
                     Some(self.image_source(doc_id, source)?),
@@ -2116,6 +2119,26 @@ fn run(
             canvas::flip_layers(doc, &ids, horizontal)?;
             Value::Null
         }
+        Command::NewArtboard {
+            name,
+            artboard,
+            ids,
+        } => {
+            let id = engine_tools::artboards::new_artboard(doc, name.as_deref(), artboard, &ids)?;
+            json!(id.0)
+        }
+        Command::SetArtboard { id, artboard } => {
+            engine_tools::artboards::set_artboard(doc, id, artboard)?;
+            Value::Null
+        }
+        Command::AlignLayers { ids, to, edge } => {
+            engine_tools::align::align_layers(doc, &ids, to, edge)?;
+            Value::Null
+        }
+        Command::DistributeLayers { ids, how } => {
+            engine_tools::align::distribute_layers(doc, &ids, how)?;
+            Value::Null
+        }
         Command::Crop {
             rect,
             delete_cropped,
@@ -2255,24 +2278,30 @@ fn run(
             vector::edit_shape(doc, id, path, fill, stroke)?;
             Value::Null
         }
-        Command::PathToSelection { path, mode } => {
-            engine_vector::validate_path(&path)?;
-            let canvas = doc.canvas_rect();
-            let skia = engine_vector::to_skia(&path).ok_or(EngineError::Noop("empty path"))?;
-            let mask = engine_selection::rasterize_path(
-                &skia,
-                engine_selection::PathFillRule::Winding,
-                true,
-                canvas,
-            );
-            let current = doc.selection().mask.clone();
-            let combined = engine_selection::combine(current.as_ref(), mask, mode);
-            doc.transact("Make Selection", |d| {
-                d.set_selection(engine_document::Selection {
-                    mask: Some(combined),
-                })
-            })?;
-            Value::Null
+        c @ (Command::NewLayerComp { .. }
+        | Command::UpdateLayerComp { .. }
+        | Command::ApplyLayerComp { .. }
+        | Command::SetLayerComp { .. }
+        | Command::DeleteLayerComp { .. }
+        | Command::DuplicateLayerComp { .. }
+        | Command::MoveLayerComp { .. }) => crate::comps::run(doc, &c)
+            .unwrap_or(Err(EngineError::Noop("not a layer comp command")))?,
+        c @ (Command::PathToSelection { .. }
+        | Command::NewPath { .. }
+        | Command::SetPath { .. }
+        | Command::RenamePath { .. }
+        | Command::DeletePath { .. }
+        | Command::DuplicatePath { .. }
+        | Command::MovePath { .. }
+        | Command::SelectionToPath { .. }
+        | Command::FillPath { .. }
+        | Command::StrokePath { .. }
+        | Command::AddVectorMask { .. }
+        | Command::SetVectorMask { .. }
+        | Command::DeleteVectorMask { .. }
+        | Command::RasterizeVectorMask { .. }) => {
+            crate::paths::run(doc, &c, resolved.fill.as_ref(), &resolved.stroke)
+                .unwrap_or(Err(EngineError::Noop("not a path command")))?
         }
         Command::ConvertToSmartObject { id } => {
             vector::convert_to_smart_object(doc, id)?;

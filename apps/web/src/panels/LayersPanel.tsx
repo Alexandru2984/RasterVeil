@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Folder,
+  Frame,
   FolderPlus,
   Lock,
   Plus,
@@ -22,7 +23,9 @@ import {
 } from "lucide-react";
 import { useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Preview, run } from "../state/actions";
-import { layerById, parentOf, useActiveDoc, useDocs, type DocEntry } from "../state/docs";
+import { activeLayer, layerById, parentOf, useActiveDoc, useDocs, type DocEntry } from "../state/docs";
+import { activeTarget, sameTarget, setActivePath } from "../state/paths";
+import { PathThumb } from "./PathsPanel";
 import { useUi } from "../state/ui";
 import { ACTIONS, isEnabled, runAction, type ActionId } from "../menus/actions";
 import { cx, IconButton, NumberInput, Section, Select } from "../ui/controls";
@@ -84,7 +87,7 @@ function LayerHeader({ d }: { d: DocEntry }) {
           ariaLabel="Layer blend mode"
           className="min-w-0 flex-1"
           value={l.blendMode}
-          disabled={l.kind === "group" && l.passThrough}
+          disabled={l.kind === "group" && l.passThrough && !l.artboard}
           onChange={(blend_mode) => void run({ cmd: "set-layer-props", id: l.id, props: { blend_mode } })}
           options={BLEND_OPTIONS}
         />
@@ -157,7 +160,7 @@ function LayerRow({ d, layer, depth, rows }: { d: DocEntry; layer: LayerInfo; de
   const selected = info.selectedLayers.includes(layer.id) || active;
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<"above" | "below" | "into" | null>(null);
-  const Icon = layer.kind in KIND_ICON ? KIND_ICON[layer.kind as keyof typeof KIND_ICON] : null;
+  const Icon = layer.artboard ? Frame : layer.kind in KIND_ICON ? KIND_ICON[layer.kind as keyof typeof KIND_ICON] : null;
 
   const select = (e: MouseEvent) => {
     if (e.shiftKey && info.activeLayer !== null) {
@@ -288,6 +291,24 @@ function LayerRow({ d, layer, depth, rows }: { d: DocEntry; layer: LayerInfo; de
               }}
             />
           )}
+          {layer.vectorMask && (
+            <PathThumb
+              d={d}
+              t={{ "vector-mask": layer.id }}
+              size={36}
+              mask={layer.vectorMask}
+              className={cx(sameTarget(d.activePath, { "vector-mask": layer.id }) && "outline outline-1 outline-offset-1 outline-fg", !layer.vectorMask.enabled && "opacity-40")}
+              title="Vector mask: click to edit its path (Shift-click toggles it)"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (e.shiftKey) void run({ cmd: "set-vector-mask", id: layer.id, enabled: !layer.vectorMask?.enabled });
+                else {
+                  if (!active) void run({ cmd: "set-active-layer", id: layer.id });
+                  setActivePath(d.id, { "vector-mask": layer.id });
+                }
+              }}
+            />
+          )}
           <div className="min-w-0 flex-1">
             {editing ? (
               <input
@@ -363,7 +384,12 @@ export function LayersPanel() {
             <IconButton label="Layer style" onClick={() => runAction("layer.style")} disabled={!isEnabled("layer.style")} className="h-6 w-6">
               <span className="text-[11px] font-semibold italic">fx</span>
             </IconButton>
-            <IconButton label="Add layer mask" onClick={() => runAction(d.info.selection.active ? "layer.mask-reveal-sel" : "layer.mask-reveal")} disabled={!isEnabled("layer.mask-reveal")} className="h-6 w-6">
+            <IconButton
+              label={activeLayer(d.info)?.mask ? "Add vector mask" : "Add layer mask"}
+              onClick={() => (activeLayer(d.info)?.mask ? runAction(activeTarget(d) ? "layer.vmask-path" : "layer.vmask-reveal") : runAction(d.info.selection.active ? "layer.mask-reveal-sel" : "layer.mask-reveal"))}
+              disabled={activeLayer(d.info)?.mask ? !isEnabled("layer.vmask-reveal") : !isEnabled("layer.mask-reveal")}
+              className="h-6 w-6"
+            >
               <Contrast size={13} />
             </IconButton>
             <IconButton label="New group" onClick={() => runAction("layer.new-group")} className="h-6 w-6">

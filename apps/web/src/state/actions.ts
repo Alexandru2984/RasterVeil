@@ -335,7 +335,7 @@ export class Preview {
 
 // ---------------------------------------------------------------- saving
 
-function download(bytes: BlobPart, name: string, mime: string): void {
+export function download(bytes: BlobPart, name: string, mime: string): void {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   const a = document.createElement("a");
   a.href = url;

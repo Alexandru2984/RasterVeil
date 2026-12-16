@@ -351,6 +351,9 @@ const handlers: Handlers = {
   "cmyk-of"({ doc, rgb }) {
     return JSON.parse(need().cmykOf(doc, rgb[0], rgb[1], rgb[2])) as Result<"cmyk-of">;
   },
+  "path-data"({ doc, source }) {
+    return JSON.parse(need().pathData(doc, JSON.stringify(source))) as Result<"path-data">;
+  },
   "create-document"({ name, width, height, depth, background }) {
     const doc = need().createDocument(name, width, height, depth, JSON.stringify(background));
     return { doc, info: info(doc), warnings: [] };

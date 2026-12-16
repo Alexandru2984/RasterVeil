@@ -13,12 +13,13 @@ use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::layer::{
     FillRule, LineCap, LineJoin, PathCmd, RasterContent, ShapeContent, StrokeStyle,
 };
+use engine_document::paths::{PathOp, VectorPath};
 use serde::{Deserialize, Serialize};
 use tiny_skia::{Mask, Path, PathBuilder, Transform};
 
 const CHUNK: i32 = 1024;
 /// Hard bound on path size accepted from callers.
-pub const MAX_PATH_COMMANDS: usize = 1_000_000;
+pub use engine_document::paths::MAX_PATH_COMMANDS;
 
 pub fn validate_path(path: &[PathCmd]) -> EngineResult<()> {
     if path.len() > MAX_PATH_COMMANDS {
@@ -139,12 +140,16 @@ fn bounds_of(p: &Path, clip: IRect) -> IRect {
 
 /// Coverage (0..1) of `path` over `rect`.
 pub fn coverage(path: &Path, rule: tiny_skia::FillRule, rect: IRect) -> Vec<f32> {
+    coverage_aa(path, rule, rect, true)
+}
+
+fn coverage_aa(path: &Path, rule: tiny_skia::FillRule, rect: IRect, antialias: bool) -> Vec<f32> {
     let mut out = vec![0f32; rect.area() as usize];
     if let Some(mut m) = Mask::new(rect.w as u32, rect.h as u32) {
         m.fill_path(
             path,
             rule,
-            true,
+            antialias,
             Transform::from_translate(-rect.x as f32, -rect.y as f32),
         );
         for (o, v) in out.iter_mut().zip(m.data().iter()) {
@@ -152,6 +157,115 @@ pub fn coverage(path: &Path, rule: tiny_skia::FillRule, rect: IRect) -> Vec<f32>
         }
     }
     out
+}
+
+/// Bounds of the points of `cmds`, control points included (they bound
+/// the curves), grown to whole pixels.
+fn control_bounds(cmds: &[PathCmd]) -> Option<IRect> {
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut add = |x: f32, y: f32| {
+        l = l.min(x);
+        t = t.min(y);
+        r = r.max(x);
+        b = b.max(y);
+    };
+    for c in cmds {
+        match *c {
+            PathCmd::MoveTo { x, y } | PathCmd::LineTo { x, y } => add(x, y),
+            PathCmd::QuadTo { x1, y1, x, y } => {
+                add(x1, y1);
+                add(x, y);
+            }
+            PathCmd::CubicTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => {
+                add(x1, y1);
+                add(x2, y2);
+                add(x, y);
+            }
+            PathCmd::Close => {}
+        }
+    }
+    (l <= r && t <= b).then(|| {
+        let c = |v: f32| v.clamp(-1e7, 1e7);
+        IRect::from_ltrb(
+            c(l).floor() as i32 - 1,
+            c(t).floor() as i32 - 1,
+            c(r).ceil() as i32 + 1,
+            c(b).ceil() as i32 + 1,
+        )
+    })
+}
+
+/// Bounds of the area a path can cover (before operations), or `None` for
+/// an empty path.
+pub fn vector_bounds(p: &VectorPath) -> Option<IRect> {
+    p.subpaths()
+        .filter_map(|(_, c)| control_bounds(c))
+        .reduce(|a, b| a.union(&b))
+}
+
+/// Coverage (0..1) of a path with subpath operations over `rect`. Each
+/// component (a subpath and the `Merge` subpaths after it) is filled by the
+/// even-odd rule (open subpaths as if closed) and combined with the area of
+/// the components before it.
+pub fn vector_coverage(p: &VectorPath, rect: IRect, antialias: bool) -> Vec<f32> {
+    let mut acc = vec![0f32; rect.area() as usize];
+    if rect.is_empty() {
+        return acc;
+    }
+    // Components: (operation, first command, end command).
+    let mut parts: Vec<(PathOp, usize, usize)> = Vec::new();
+    let mut at = 0;
+    for (op, cmds) in p.subpaths() {
+        let end = at + cmds.len();
+        match parts.last_mut() {
+            Some(last) if op == PathOp::Merge => last.2 = end,
+            _ => parts.push((
+                if op == PathOp::Merge {
+                    PathOp::Combine
+                } else {
+                    op
+                },
+                at,
+                end,
+            )),
+        }
+        at = end;
+    }
+    for (i, &(op, a, b)) in parts.iter().enumerate() {
+        let cmds = &p.commands[a..b];
+        if i == 0 && matches!(op, PathOp::Subtract | PathOp::Intersect) {
+            acc.fill(1.0);
+        }
+        let area = control_bounds(cmds).map_or(IRect::EMPTY, |b| b.intersect(&rect));
+        let path = if area.is_empty() { None } else { to_skia(cmds) };
+        if op == PathOp::Intersect {
+            // Nothing outside the component is kept.
+            for y in rect.y..rect.bottom() {
+                for x in rect.x..rect.right() {
+                    if path.is_none() || !area.contains(x, y) {
+                        acc[((y - rect.y) * rect.w + (x - rect.x)) as usize] = 0.0;
+                    }
+                }
+            }
+        }
+        let Some(path) = path else { continue };
+        let cov = coverage_aa(&path, tiny_skia::FillRule::EvenOdd, area, antialias);
+        for y in 0..area.h {
+            let row = ((area.y - rect.y + y) * rect.w + (area.x - rect.x)) as usize;
+            let src = &cov[(y * area.w) as usize..((y + 1) * area.w) as usize];
+            for (a, c) in acc[row..row + area.w as usize].iter_mut().zip(src) {
+                *a = op.apply(*a, *c);
+            }
+        }
+    }
+    acc
 }
 
 fn chunks_of(r: IRect) -> Vec<IRect> {
@@ -466,6 +580,77 @@ pub fn flatten(path: &[PathCmd], tolerance: f32) -> Vec<Vec<Point>> {
 
 #[cfg(test)]
 mod tests {
+
+    fn rect_cmds(x: f32, y: f32, w: f32, h: f32) -> Vec<PathCmd> {
+        vec![
+            PathCmd::MoveTo { x, y },
+            PathCmd::LineTo { x: x + w, y },
+            PathCmd::LineTo { x: x + w, y: y + h },
+            PathCmd::LineTo { x, y: y + h },
+            PathCmd::Close,
+        ]
+    }
+
+    #[test]
+    fn path_operations_combine_components() {
+        let r = IRect::new(0, 0, 40, 10);
+        let at = |c: &[f32], x: i32| c[(5 * 40 + x) as usize];
+        let two = [
+            rect_cmds(0.0, 0.0, 20.0, 10.0),
+            rect_cmds(10.0, 0.0, 20.0, 10.0),
+        ]
+        .concat();
+        let cov = |ops: Vec<PathOp>| {
+            vector_coverage(
+                &VectorPath {
+                    commands: two.clone(),
+                    ops,
+                },
+                r,
+                true,
+            )
+        };
+        let union = cov(vec![PathOp::Combine, PathOp::Combine]);
+        assert_eq!(
+            [
+                at(&union, 5),
+                at(&union, 15),
+                at(&union, 25),
+                at(&union, 35)
+            ],
+            [1.0, 1.0, 1.0, 0.0]
+        );
+        let sub = cov(vec![PathOp::Combine, PathOp::Subtract]);
+        assert_eq!([at(&sub, 5), at(&sub, 15), at(&sub, 25)], [1.0, 0.0, 0.0]);
+        let inter = cov(vec![PathOp::Combine, PathOp::Intersect]);
+        assert_eq!(
+            [at(&inter, 5), at(&inter, 15), at(&inter, 25)],
+            [0.0, 1.0, 0.0]
+        );
+        let xor = cov(vec![PathOp::Combine, PathOp::Exclude]);
+        assert_eq!([at(&xor, 5), at(&xor, 15), at(&xor, 25)], [1.0, 0.0, 1.0]);
+        // A merged component is filled even-odd, as one path.
+        let merged = cov(vec![PathOp::Combine, PathOp::Merge]);
+        assert_eq!(
+            [at(&merged, 5), at(&merged, 15), at(&merged, 25)],
+            [1.0, 0.0, 1.0]
+        );
+        // A first subtraction removes from the full area.
+        let first = vector_coverage(
+            &VectorPath {
+                commands: rect_cmds(0.0, 0.0, 20.0, 10.0),
+                ops: vec![PathOp::Subtract],
+            },
+            r,
+            true,
+        );
+        assert_eq!([at(&first, 5), at(&first, 25)], [0.0, 1.0]);
+        assert_eq!(
+            vector_bounds(&VectorPath::new(two.clone())),
+            Some(IRect::new(-1, -1, 32, 12))
+        );
+    }
+
     use super::*;
 
     fn shape(spec: ShapeSpec, fill: Option<Rgba>, stroke: Option<StrokeStyle>) -> ShapeContent {

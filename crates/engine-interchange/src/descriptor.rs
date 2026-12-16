@@ -257,8 +257,7 @@ fn read_reference(c: &mut Cur) -> EngineResult<()> {
     Ok(())
 }
 
-/// Writer for tests: builds descriptor bytes.
-#[cfg(test)]
+/// Builds descriptor bytes (artboard blocks of PSD files, and tests).
 pub(crate) mod write {
     use super::Value;
 
@@ -333,7 +332,33 @@ pub(crate) mod write {
                 out.extend_from_slice(b"bool");
                 out.push(*b as u8);
             }
-            _ => unimplemented!("test writer"),
+            Value::UnitFloats { unit, values } => {
+                out.extend_from_slice(b"UnFl");
+                out.extend_from_slice(unit.as_bytes());
+                out.extend_from_slice(&(values.len() as u32).to_be_bytes());
+                for v in values {
+                    out.extend_from_slice(&v.to_be_bytes());
+                }
+            }
+            Value::LargeInteger(i) => {
+                out.extend_from_slice(b"comp");
+                out.extend_from_slice(&i.to_be_bytes());
+            }
+            Value::Class { name, id: class } => {
+                out.extend_from_slice(b"type");
+                unicode(out, name);
+                id(out, class);
+            }
+            // Reference parts are not kept: an empty reference.
+            Value::Reference => {
+                out.extend_from_slice(b"obj ");
+                out.extend_from_slice(&0u32.to_be_bytes());
+            }
+            Value::Data(d) => {
+                out.extend_from_slice(b"tdta");
+                out.extend_from_slice(&(d.len() as u32).to_be_bytes());
+                out.extend_from_slice(d);
+            }
         }
     }
 }

@@ -18,6 +18,7 @@ import type { ToolContext, ToolEvent } from "../tools/types";
 import { MaskOverlay, hidesAnts } from "./maskOverlay";
 import { canvasPick, drawPickMarks, pickAt } from "./pick";
 import { TextEditor } from "./TextEditor";
+import { drawArtboards } from "../tools/artboard";
 import { Welcome } from "./Welcome";
 
 const RULER = 18;
@@ -261,6 +262,7 @@ export function Viewport() {
       const ui = useUi.getState();
       maskOverlay.draw(g, ctx.doc, ctx.view, s.w, s.h, s.dpr);
       drawCanvasBorder(g, ctx);
+      drawArtboards(g, ctx);
       // The Quick Mask and Select and Mask views show the selection instead of its outline.
       const e = entryRef.current;
       if (ui.showSelection && !(e && hidesAnts(e))) drawSelection(g, ctx, outlineRef.current, phase);

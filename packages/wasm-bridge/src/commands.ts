@@ -2,6 +2,7 @@
 // Every command is a JSON object tagged by "cmd" (kebab-case).
 
 import type {
+  Artboard,
   Adjustment,
   AutoOptions,
   BitDepth,
@@ -16,6 +17,8 @@ import type {
   LayerId,
   Locks,
   PathCmd,
+  PathRef,
+  VectorPath,
   Rgba,
   SmartFilter,
   StrokeStyle,
@@ -81,6 +84,10 @@ export type LiquifyTool =
   | "push-left"
   | "reconstruct"
   | "smooth";
+
+export type AlignEdge = "left" | "horizontal-center" | "right" | "top" | "vertical-center" | "bottom";
+export type AlignTo = "layers" | "selection" | "canvas";
+export type DistributeMode = AlignEdge | "horizontal-spacing" | "vertical-spacing";
 
 export interface FillOptions {
   opacity: number;
@@ -474,10 +481,45 @@ export type Command =
       box_width?: number | null;
     }
   | { cmd: "add-shape"; name?: string | null; shape: ShapeSpec; fill: Rgba | null; stroke: StrokeStyle | null; above?: LayerId | null }
+  /** Layer ▸ Align: `to` defaults to the layers' combined bounds (two or more layers). */
+  /** Empty, or holding top-level `ids`; the canvas grows to fit. Returns the group id. */
+  | { cmd: "new-artboard"; name?: string | null; artboard: Artboard; ids?: LayerId[] }
+  /** Options, Convert to Artboard (top-level group) or Convert to Group (null). */
+  | { cmd: "set-artboard"; id: LayerId; artboard: Artboard | null }
+  | { cmd: "align-layers"; ids: LayerId[]; to?: AlignTo; edge: AlignEdge }
+  /** Layer ▸ Distribute: three or more layers; the outermost stay in place. */
+  | { cmd: "distribute-layers"; ids: LayerId[]; how: DistributeMode }
   | { cmd: "add-path"; name?: string | null; path: PathCmd[]; fill: Rgba | null; stroke: StrokeStyle | null; above?: LayerId | null }
   /** For fill/stroke: omit to keep, `null` to remove. */
   | { cmd: "edit-shape"; id: LayerId; path?: PathCmd[] | null; fill?: Rgba | null; stroke?: StrokeStyle | null }
-  | { cmd: "path-to-selection"; path: PathCmd[]; mode?: CombineMode }
+  | { cmd: "path-to-selection"; path?: PathCmd[]; source?: PathRef; mode?: CombineMode; feather?: number; antialias?: boolean }
+  // ---- layer comps (ids are named `comp`)
+  /** Records the layers' current state; returns the comp id. */
+  | { cmd: "new-layer-comp"; name?: string | null; comment?: string; visibility?: boolean; position?: boolean; appearance?: boolean }
+  | { cmd: "update-layer-comp"; comp: number }
+  | { cmd: "apply-layer-comp"; comp: number }
+  | { cmd: "set-layer-comp"; comp: number; name?: string; comment?: string; visibility?: boolean; position?: boolean; appearance?: boolean }
+  | { cmd: "delete-layer-comp"; comp: number }
+  | { cmd: "duplicate-layer-comp"; comp: number }
+  | { cmd: "move-layer-comp"; comp: number; index: number }
+  // ---- Paths panel and vector masks
+  | { cmd: "new-path"; name?: string | null }
+  // Path ids are named `path` (`id` always names a layer).
+  /** Without `path`: the work path (created when missing). Returns the path id. */
+  | { cmd: "set-path"; path?: number | null; data: VectorPath }
+  /** Renames a path; the work path becomes a saved path. */
+  | { cmd: "rename-path"; path: number; name: string }
+  | { cmd: "delete-path"; path: number }
+  | { cmd: "duplicate-path"; path: number; name?: string | null }
+  | { cmd: "move-path"; path: number; index: number }
+  /** Make Work Path; returns the work path id. */
+  | { cmd: "selection-to-path"; tolerance: number }
+  | { cmd: "fill-path"; source: PathRef; id: LayerId; target?: Target; fill: FillSourceSpec; options?: FillOptions; feather?: number; antialias?: boolean }
+  | { cmd: "stroke-path"; source: PathRef; id: LayerId; params: StrokeParams; simulate_pressure?: boolean }
+  | { cmd: "add-vector-mask"; id: LayerId; mask: "reveal-all" | "hide-all" | { path: PathRef } }
+  | { cmd: "set-vector-mask"; id: LayerId; path?: VectorPath; invert?: boolean; enabled?: boolean; linked?: boolean; density?: number; feather?: number }
+  | { cmd: "delete-vector-mask"; id: LayerId }
+  | { cmd: "rasterize-vector-mask"; id: LayerId }
   | { cmd: "convert-to-smart-object"; id: LayerId }
   | { cmd: "set-smart-filters"; id: LayerId; filters: SmartFilter[] }
   // retouching and distortion

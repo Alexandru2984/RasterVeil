@@ -1,10 +1,11 @@
-import type { Adjustment, Command, FillContent, LayerInfo, Rgba, StrokeStyle, TextStyle } from "@rasterveil/wasm-bridge";
+import type { Adjustment, Artboard, Command, FillContent, LayerInfo, Rgba, StrokeStyle, TextStyle } from "@rasterveil/wasm-bridge";
 import { useEffect, useRef, useState } from "react";
 import { adjustmentDef } from "../menus/catalog";
 import { Preview, run } from "../state/actions";
 import { layerById, useActiveDoc, type DocEntry } from "../state/docs";
 import { useUi } from "../state/ui";
 import { AdjustmentEditor } from "../dialogs/editors";
+import { ArtboardBackground, RectFields } from "../dialogs/ArtboardDialogs";
 import { ColorPicker } from "../ui/ColorPicker";
 import { Button, Check, NumberInput, Section, Segmented, Select, Slider } from "../ui/controls";
 import { colorSpaceLabel, toCss } from "../lib/color";
@@ -222,6 +223,54 @@ function MaskProps({ layer }: { layer: LayerInfo }) {
   );
 }
 
+function VectorMaskProps({ layer }: { layer: LayerInfo }) {
+  const m = layer.vectorMask;
+  const live = useLiveEdit("Vector Mask Properties");
+  if (!m) return null;
+  return (
+    <Section title="Vector Mask">
+      <div className="grid gap-3 p-3">
+        <Slider label="Density" value={m.density} min={0} max={1} step={0.01} display={{ to: (v) => v * 100, from: (v) => v / 100 }} unit="%" onChange={(density) => live({ cmd: "set-vector-mask", id: layer.id, density }, false)} onCommit={(density) => live({ cmd: "set-vector-mask", id: layer.id, density }, true)} />
+        <Slider label="Feather" value={m.feather} min={0} max={250} step={0.5} decimals={1} unit="px" onChange={(feather) => live({ cmd: "set-vector-mask", id: layer.id, feather }, false)} onCommit={(feather) => live({ cmd: "set-vector-mask", id: layer.id, feather }, true)} />
+        <div className="flex flex-wrap gap-2">
+          <Check label="Enabled" checked={m.enabled} onChange={(enabled) => void run({ cmd: "set-vector-mask", id: layer.id, enabled })} />
+          <Check label="Linked" checked={m.linked} onChange={(linked) => void run({ cmd: "set-vector-mask", id: layer.id, linked })} />
+          <Check label="Invert" checked={m.invert} onChange={(invert) => void run({ cmd: "set-vector-mask", id: layer.id, invert })} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void run({ cmd: "path-to-selection", source: { "vector-mask": layer.id } })}>Load as selection</Button>
+          <Button onClick={() => void run({ cmd: "rasterize-vector-mask", id: layer.id })}>Rasterize</Button>
+          <Button onClick={() => void run({ cmd: "delete-vector-mask", id: layer.id })}>Delete</Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function ArtboardProps({ layer }: { layer: LayerInfo }) {
+  const a = layer.artboard;
+  if (!a) return null;
+  const set = (artboard: Artboard) => {
+    const same = JSON.stringify(artboard) === JSON.stringify(a);
+    if (!same) void run({ cmd: "set-artboard", id: layer.id, artboard });
+  };
+  return (
+    <Section title="Artboard">
+      <div className="grid gap-3 p-3">
+        <RectFields rect={a.rect} onChange={(rect) => set({ ...a, rect })} />
+        <div className="flex items-center gap-2 text-[11px] text-muted">
+          Background
+          <ArtboardBackground value={a.background} onChange={(background) => set({ ...a, background })} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void run({ cmd: "set-artboard", id: layer.id, artboard: null })}>Convert to group</Button>
+          <Button onClick={() => useUi.getState().openDialog({ kind: "export-artboards" })}>Export artboards…</Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 function DocumentProps({ d }: { d: DocEntry }) {
   const i = d.info;
   return (
@@ -297,7 +346,7 @@ export function PropertiesPanel() {
             {layer.kind === "smart-object" && <SmartProps layer={layer} />}
             {(layer.kind === "raster" || layer.kind === "group") && (
               <div className="grid gap-2 p-3 text-[11px] text-muted">
-                {layer.kind === "group" && <Check label="Pass through (blend children with layers below)" checked={!!layer.passThrough} onChange={(pass_through) => void run({ cmd: "set-layer-props", id: layer.id, props: { pass_through } })} />}
+                {layer.kind === "group" && !layer.artboard && <Check label="Pass through (blend children with layers below)" checked={!!layer.passThrough} onChange={(pass_through) => void run({ cmd: "set-layer-props", id: layer.id, props: { pass_through } })} />}
                 {layer.effects.length > 0 && (
                   <div className="flex items-center gap-2">
                     <span className="italic">fx</span>
@@ -312,6 +361,8 @@ export function PropertiesPanel() {
         )}
       </Section>
       {layer?.mask && <MaskProps layer={layer} />}
+      {layer?.vectorMask && <VectorMaskProps layer={layer} />}
+      {layer?.artboard && <ArtboardProps key={layer.id} layer={layer} />}
     </>
   );
 }

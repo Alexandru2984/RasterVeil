@@ -426,6 +426,49 @@ export type PathCmd =
   | { op: "cubic-to"; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
   | { op: "close" };
 
+/** How a subpath combines with the area of the subpaths before it;
+ *  `merge` joins the previous subpath's component (filled even-odd). */
+export type PathOp = "combine" | "subtract" | "intersect" | "exclude" | "merge";
+
+/** Subpaths (each starts with `move-to`) and their operations. */
+export interface VectorPath {
+  commands: PathCmd[];
+  ops?: PathOp[];
+}
+
+/** A path of the Paths panel, a layer's vector mask or shape, or inline. */
+export type PathRef = { doc: number } | { "vector-mask": LayerId } | { shape: LayerId } | { inline: VectorPath };
+
+export interface PathInfo {
+  id: number;
+  name: string;
+  /** The work path: replaced by new drawings until it is saved. */
+  work: boolean;
+  subpaths: number;
+}
+
+export interface LayerCompInfo {
+  id: number;
+  name: string;
+  comment: string;
+  /** What applying the comp restores. */
+  visibility: boolean;
+  position: boolean;
+  appearance: boolean;
+  /** Layers of the comp deleted since it was recorded. */
+  missing: number;
+}
+
+export interface VectorMaskInfo {
+  enabled: boolean;
+  linked: boolean;
+  density: number;
+  feather: number;
+  /** The area outside the path shows the layer (empty + invert = Reveal All). */
+  invert: boolean;
+  subpaths: number;
+}
+
 export interface StrokeStyle {
   color: Rgba;
   width: number;
@@ -452,6 +495,12 @@ export interface SmartFilter {
 
 export type LayerKind = "raster" | "group" | "adjustment" | "fill" | "text" | "shape" | "smart-object";
 
+/** A top-level group's artboard: its content is clipped to `rect`, over `background` (opaque; null is transparent). */
+export interface Artboard {
+  rect: IRect;
+  background: Rgba | null;
+}
+
 export interface LayerInfo {
   id: LayerId;
   name: string;
@@ -467,6 +516,9 @@ export interface LayerInfo {
   effectsEnabled: boolean;
   revision: number;
   mask: { enabled: boolean; linked: boolean; density: number; feather: number } | null;
+  vectorMask: VectorMaskInfo | null;
+  /** Set on top-level groups that are artboards. */
+  artboard: Artboard | null;
   bounds: IRect | null;
   children?: LayerId[];
   passThrough?: boolean;
@@ -534,6 +586,11 @@ export interface DocInfo {
   /** Alpha channels, in panel order. */
   channels: ChannelInfo[];
   channelsRevision: number;
+  /** Paths of the Paths panel, in panel order. */
+  paths: PathInfo[];
+  pathsRevision: number;
+  layerComps: LayerCompInfo[];
+  layerCompsRevision: number;
   session: "none" | "stroke" | "quick-select" | "liquify" | "preview";
   memory: MemoryStats;
   derivedWarnings: { layer: LayerId; message: string }[];

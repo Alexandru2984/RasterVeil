@@ -963,6 +963,7 @@ dependencies = [
  "engine-core",
  "engine-document",
  "engine-filters",
+ "engine-vector",
  "proptest",
  "rustc-hash 2.1.4",
  "serde",

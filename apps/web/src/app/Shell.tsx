@@ -11,6 +11,8 @@ import { useUi, type PanelId } from "../state/ui";
 import { toolLabel } from "../tools";
 import { ActionsPanel } from "../panels/ActionsPanel";
 import { ChannelsPanel } from "../panels/ChannelsPanel";
+import { PathsPanel } from "../panels/PathsPanel";
+import { LayerCompsPanel } from "../panels/LayerCompsPanel";
 import { LayersPanel } from "../panels/LayersPanel";
 import { ColorPanel, HistogramPanel, HistoryPanel, InfoPanel, NavigatorPanel } from "../panels/Panels";
 import { PropertiesPanel } from "../panels/PropertiesPanel";
@@ -131,6 +133,8 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "brushes", render: () => <BrushesPanel /> },
   // Next to Layers, as Photoshop groups them.
   { id: "channels", render: () => <ChannelsPanel /> },
+  { id: "paths", render: () => <PathsPanel /> },
+  { id: "layer-comps", render: () => <LayerCompsPanel /> },
 ];
 
 export function RightDock() {

@@ -10,10 +10,12 @@
 
 pub mod color;
 pub mod commands;
+pub mod comps;
 #[cfg(target_arch = "wasm32")]
 pub mod gpu;
 pub mod host;
 pub mod info;
+pub mod paths;
 pub mod proof;
 
 use engine_core::error::EngineError;
@@ -162,6 +164,17 @@ impl Engine {
     pub fn cmyk_of(&mut self, doc: u32, r: f32, g: f32, b: f32) -> Result<String, JsError> {
         let v = self.host.cmyk_of(doc, [r, g, b]).map_err(js_err)?;
         Ok(to_json(&v))
+    }
+
+    /// The subpaths of a path (JSON `{commands, ops}`); `source` is a JSON
+    /// path reference: `{"doc": id}`, `{"vector-mask": layer}` or
+    /// `{"shape": layer}`.
+    #[wasm_bindgen(js_name = pathData)]
+    pub fn path_data(&self, doc: u32, source: &str) -> Result<String, JsError> {
+        let r: commands::PathRef = parse(source)?;
+        let st = self.host.doc(doc).map_err(js_err)?;
+        let p = paths::resolve(&st.doc, &r).map_err(js_err)?;
+        Ok(to_json(&p))
     }
 
     /// Image ▸ Calculations into a new document; `spec` is JSON
@@ -1389,5 +1402,434 @@ mod tests {
             "sides": {"top": true, "bottom": true, "left": true, "right": true}}))
         .expect("cmd");
         assert!(h.execute(small, trim).is_err());
+    }
+
+    #[test]
+    fn path_commands_edit_paths_and_vector_masks() {
+        use crate::commands::PathRef;
+        use engine_render::composite::{CompositeOptions, composite_region};
+        let mut h = EngineHost::new();
+        let doc = h
+            .create_document("P", 100, 80, None, Some(engine_core::pixel::Rgba::WHITE))
+            .expect("doc");
+        let art = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "Art"}))["value"].clone();
+        let red = json!({"type": "color", "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}});
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": art, "source": red}),
+        );
+        let rgb = |h: &EngineHost, x: i32, y: i32| {
+            let d = &h.doc(doc).expect("doc").doc;
+            let img = composite_region(d, d.canvas_rect(), &CompositeOptions::default())
+                .expect("composite");
+            let p = img.get(x, y);
+            [p[0], p[1], p[2]].map(|v| (v * 255.0).round() as u8)
+        };
+        let data = |h: &EngineHost, r: PathRef| {
+            crate::paths::resolve(&h.doc(doc).expect("doc").doc, &r).expect("path")
+        };
+        let paths = |h: &EngineHost| h.info(doc).expect("info")["paths"].clone();
+
+        // Make Work Path from a rectangular selection.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 10.0, "y": 10.0, "w": 40.0, "h": 30.0}}),
+        );
+        let work = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "selection-to-path", "tolerance": 1.0}),
+        )["value"]
+            .as_u64()
+            .expect("id") as u32;
+        assert_eq!(
+            paths(&h),
+            json!([{"id": work, "name": "Work Path", "work": true, "subpaths": 1}])
+        );
+        // The corners of the selection, exactly.
+        let mut pts: Vec<(f32, f32)> = data(&h, PathRef::Doc(work))
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                engine_document::layer::PathCmd::MoveTo { x, y }
+                | engine_document::layer::PathCmd::LineTo { x, y } => Some((*x, *y)),
+                _ => None,
+            })
+            .collect();
+        pts.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        pts.dedup();
+        assert_eq!(
+            pts,
+            [(10.0, 10.0), (10.0, 40.0), (50.0, 10.0), (50.0, 40.0)]
+        );
+        // Save Path, Duplicate Path, Move Path.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "rename-path", "path": work, "name": "Box"}),
+        );
+        let dup =
+            exec(&mut h, doc, json!({"cmd": "duplicate-path", "path": work}))["value"].clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "move-path", "path": dup, "index": 0}),
+        );
+        let p = paths(&h);
+        assert_eq!(
+            (
+                p[0]["name"].clone(),
+                p[1]["name"].clone(),
+                p[1]["work"].clone()
+            ),
+            (json!("Box copy"), json!("Box"), json!(false))
+        );
+        // A pen drawing without a path id becomes the new work path.
+        let tri = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-path", "data": {"commands": [
+                {"op": "move-to", "x": 60.0, "y": 10.0}, {"op": "line-to", "x": 95.0, "y": 70.0},
+                {"op": "line-to", "x": 60.0, "y": 70.0}, {"op": "close"}], "ops": ["combine"]}}),
+        )["value"]
+            .clone();
+        assert_eq!(paths(&h).as_array().map(|a| a.len()), Some(3));
+        assert_eq!(paths(&h)[2]["work"], json!(true));
+
+        // Load as a selection: the box.
+        exec(&mut h, doc, json!({"cmd": "deselect"}));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "path-to-selection", "source": {"doc": work}}),
+        );
+        let sel = h
+            .mask_image(doc, None, IRect::new(0, 0, 100, 80), 100, 80)
+            .expect("sel");
+        assert_eq!((sel[20 * 100 + 20], sel[60 * 100 + 70]), (255, 0));
+        exec(&mut h, doc, json!({"cmd": "deselect"}));
+
+        // A vector mask from the box hides the layer outside it.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "add-vector-mask", "id": art, "mask": {"path": {"doc": work}}}),
+        );
+        let layer = h.info(doc).expect("info")["layers"]
+            .as_array()
+            .and_then(|l| l.iter().find(|x| x["id"] == art).cloned())
+            .expect("layer");
+        assert_eq!(layer["vectorMask"]["subpaths"], json!(1));
+        assert_eq!(
+            (rgb(&h, 20, 20), rgb(&h, 70, 60)),
+            ([255, 0, 0], [255, 255, 255])
+        );
+        // Inverted, and then a second mask is refused.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-vector-mask", "id": art, "invert": true}),
+        );
+        assert_eq!(
+            (rgb(&h, 20, 20), rgb(&h, 70, 60)),
+            ([255, 255, 255], [255, 0, 0])
+        );
+        let again = serde_json::from_value(
+            json!({"cmd": "add-vector-mask", "id": art, "mask": "reveal-all"}),
+        )
+        .expect("cmd");
+        assert!(h.execute(doc, again).is_err());
+        // The vector mask's path is editable as a path.
+        assert_eq!(
+            data(
+                &h,
+                PathRef::VectorMask(engine_core::LayerId(art.as_u64().expect("id")))
+            )
+            .subpath_count(),
+            1
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-vector-mask", "id": art, "invert": false}),
+        );
+
+        // Fill Path paints the triangle (blue); inside the box it shows.
+        let blue = json!({"type": "color", "color": {"r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0}});
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill-path", "source": {"doc": tri}, "id": art, "fill": blue}),
+        );
+        let d = &h.doc(doc).expect("doc").doc;
+        let layer_px = |x: i32, y: i32| match &d
+            .layer(engine_core::LayerId(art.as_u64().expect("id")))
+            .expect("layer")
+            .kind
+        {
+            engine_document::LayerKind::Raster(r) => r.pixels.pixel(x, y),
+            _ => panic!("raster"),
+        };
+        assert!(layer_px(70, 60).b > 0.99 && layer_px(20, 20).r > 0.99);
+        // Stroke Path paints along the box's outline only.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "stroke-path", "source": {"doc": work}, "id": art, "params": {
+                "tip": {"diameter": 4.0, "hardness": 1.0}, "opacity": 1.0, "flow": 1.0,
+                "color": {"r": 0.0, "g": 1.0, "b": 0.0, "a": 1.0}, "kind": {"type": "paint"}}}),
+        );
+        assert_eq!(
+            (rgb(&h, 10, 25), rgb(&h, 30, 25)),
+            ([0, 255, 0], [255, 0, 0])
+        );
+
+        // Rasterize Vector Mask: the same pixels, now from a layer mask.
+        let before = rgb(&h, 70, 60);
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "rasterize-vector-mask", "id": art}),
+        );
+        let layer = h.info(doc).expect("info")["layers"]
+            .as_array()
+            .and_then(|l| l.iter().find(|x| x["id"] == art).cloned())
+            .expect("layer");
+        assert!(layer["vectorMask"].is_null() && !layer["mask"].is_null());
+        assert_eq!(rgb(&h, 70, 60), before);
+
+        // Undo brings the vector mask back; paths undo with the rest.
+        exec(&mut h, doc, json!({"cmd": "undo"}));
+        let layer = h.info(doc).expect("info")["layers"]
+            .as_array()
+            .and_then(|l| l.iter().find(|x| x["id"] == art).cloned())
+            .expect("layer");
+        assert!(!layer["vectorMask"].is_null());
+        exec(&mut h, doc, json!({"cmd": "delete-path", "path": dup}));
+        assert_eq!(paths(&h).as_array().map(|a| a.len()), Some(2));
+        exec(&mut h, doc, json!({"cmd": "undo"}));
+        assert_eq!(paths(&h).as_array().map(|a| a.len()), Some(3));
+        // Bad input is refused.
+        for bad in [
+            json!({"cmd": "rename-path", "path": work, "name": ""}),
+            json!({"cmd": "delete-path", "path": 999}),
+            json!({"cmd": "selection-to-path", "tolerance": 50.0}),
+            json!({"cmd": "set-path", "data": {"commands": [{"op": "line-to", "x": 1.0, "y": 1.0}]}}),
+        ] {
+            let c = serde_json::from_value(bad.clone()).expect("cmd");
+            assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn layer_comps_and_alignment_commands() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("C", 100, 80, None, None).expect("doc");
+        let mut ids = Vec::new();
+        for (x, w) in [(5.0, 10.0), (60.0, 20.0), (30.0, 6.0)] {
+            let id = exec(&mut h, doc, json!({"cmd": "new-layer"}))["value"].clone();
+            exec(
+                &mut h,
+                doc,
+                json!({"cmd": "select", "shape": {"type": "rect", "x": x, "y": 10.0, "w": w, "h": 10.0}}),
+            );
+            exec(
+                &mut h,
+                doc,
+                json!({"cmd": "fill", "id": id, "source": {"type": "color", "color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}}}),
+            );
+            exec(&mut h, doc, json!({"cmd": "deselect"}));
+            ids.push(id);
+        }
+        let bounds = |h: &EngineHost, id: &serde_json::Value| {
+            let d = &h.doc(doc).expect("doc").doc;
+            engine_tools::align::layer_bounds(d, engine_core::LayerId(id.as_u64().expect("id")))
+                .expect("bounds")
+        };
+        let comp = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "new-layer-comp", "comment": "start"}),
+        )["value"]
+            .clone();
+        let info = h.info(doc).expect("info");
+        assert_eq!(info["layerComps"][0]["name"], "Layer Comp 1");
+        assert_eq!(info["layerComps"][0]["missing"], 0);
+        // Align, distribute, hide a layer; the comp brings it all back.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "align-layers", "ids": ids, "edge": "left"}),
+        );
+        assert_eq!(
+            ids.iter().map(|i| bounds(&h, i).x).collect::<Vec<_>>(),
+            [5, 5, 5]
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "align-layers", "ids": [ids[1]], "to": "canvas", "edge": "right"}),
+        );
+        assert_eq!(bounds(&h, &ids[1]).right(), 100);
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "distribute-layers", "ids": ids, "how": "horizontal-center"}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-layer-props", "id": ids[2], "props": {"visible": false}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "apply-layer-comp", "comp": comp}),
+        );
+        assert_eq!(
+            ids.iter().map(|i| bounds(&h, i).x).collect::<Vec<_>>(),
+            [5, 60, 30]
+        );
+        let info = h.info(doc).expect("info");
+        let visible = |info: &serde_json::Value, id: &serde_json::Value| {
+            info["layers"]
+                .as_array()
+                .and_then(|l| l.iter().find(|x| x["id"] == *id))
+                .map(|l| l["visible"].clone())
+        };
+        assert_eq!(visible(&info, &ids[2]), Some(json!(true)));
+        // Options, duplicate, move, update and delete.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-layer-comp", "comp": comp, "name": "Start", "position": false}),
+        );
+        let dup = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "duplicate-layer-comp", "comp": comp}),
+        )["value"]
+            .clone();
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "move-layer-comp", "comp": dup, "index": 0}),
+        );
+        let info = h.info(doc).expect("info");
+        assert_eq!(
+            (
+                info["layerComps"][0]["name"].clone(),
+                info["layerComps"][1]["position"].clone()
+            ),
+            (json!("Start copy"), json!(false))
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-layer-props", "id": ids[0], "props": {"visible": false}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "update-layer-comp", "comp": dup}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-layer-props", "id": ids[0], "props": {"visible": true}}),
+        );
+        exec(&mut h, doc, json!({"cmd": "apply-layer-comp", "comp": dup}));
+        assert_eq!(
+            visible(&h.info(doc).expect("info"), &ids[0]),
+            Some(json!(false))
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "delete-layers", "ids": [ids[1]]}),
+        );
+        assert_eq!(h.info(doc).expect("info")["layerComps"][1]["missing"], 1);
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "delete-layer-comp", "comp": comp}),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["layerComps"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(1)
+        );
+        exec(&mut h, doc, json!({"cmd": "undo"}));
+        assert_eq!(
+            h.info(doc).expect("info")["layerComps"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(2)
+        );
+        for bad in [
+            json!({"cmd": "apply-layer-comp", "comp": 99}),
+            json!({"cmd": "set-layer-comp", "comp": comp, "name": " "}),
+            json!({"cmd": "distribute-layers", "ids": [ids[0], ids[2]], "how": "left"}),
+            json!({"cmd": "align-layers", "ids": [ids[0]], "edge": "top"}),
+        ] {
+            let c = serde_json::from_value(bad.clone()).expect("cmd");
+            assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn artboard_commands() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("A", 100, 80, None, None).expect("doc");
+        let layer = exec(&mut h, doc, json!({"cmd": "new-layer"}))["value"].clone();
+        let board = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "new-artboard", "ids": [layer],
+                "artboard": {"rect": {"x": 60, "y": 0, "w": 90, "h": 50}, "background": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}),
+        )["value"]
+            .clone();
+        let info = h.info(doc).expect("info");
+        assert_eq!(
+            (info["width"].clone(), info["height"].clone()),
+            (json!(150), json!(80))
+        );
+        let l = info["layers"]
+            .as_array()
+            .and_then(|l| l.iter().find(|x| x["id"] == board))
+            .expect("artboard layer");
+        assert_eq!(l["name"], "Artboard 1");
+        assert_eq!(
+            l["artboard"]["rect"],
+            json!({"x": 60, "y": 0, "w": 90, "h": 50})
+        );
+        assert_eq!(l["children"], json!([layer]));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-artboard", "id": board, "artboard": {"rect": {"x": 0, "y": 0, "w": 40, "h": 40}, "background": null}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-artboard", "id": board, "artboard": null}),
+        );
+        let info = h.info(doc).expect("info");
+        assert!(
+            info["layers"]
+                .as_array()
+                .is_some_and(|l| l.iter().all(|x| x["artboard"].is_null()))
+        );
+        for bad in [
+            json!({"cmd": "set-artboard", "id": layer, "artboard": {"rect": {"x": 0, "y": 0, "w": 5, "h": 5}, "background": null}}),
+            json!({"cmd": "new-artboard", "artboard": {"rect": {"x": 0, "y": 0, "w": 0, "h": 5}, "background": null}}),
+            json!({"cmd": "new-artboard", "artboard": {"rect": {"x": 0, "y": 0, "w": 5, "h": 5}, "background": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 0.5}}}),
+        ] {
+            let c = serde_json::from_value(bad.clone()).expect("cmd");
+            assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
+        }
     }
 }

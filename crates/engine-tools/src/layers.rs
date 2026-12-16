@@ -60,6 +60,7 @@ pub fn rasterize_in_place(doc: &mut Document, id: LayerId) -> EngineResult<()> {
             // Render the fill without its mask; the mask stays on the layer.
             let mut unmasked = layer.clone();
             unmasked.mask = None;
+            unmasked.vector_mask = None;
             for chunk in chunks_of(canvas) {
                 if let Some(b) = layer_content(doc, &unmasked, chunk, &opts)? {
                     rc.pixels.write_from(&b, chunk, (0, 0));
@@ -159,6 +160,7 @@ pub fn merge_down(doc: &mut Document, id: LayerId) -> EngineResult<LayerId> {
         let l = d.layer_mut(below)?;
         l.kind = LayerKind::Raster(out);
         l.mask = None;
+        l.vector_mask = None;
         d.mark_dirty(region.intersect(&canvas));
         d.active_layer = Some(below);
         Ok(below)
@@ -419,7 +421,7 @@ pub fn delete_mask(doc: &mut Document, id: LayerId, apply: bool) -> EngineResult
                 for chunk in chunks_of(region) {
                     let mut b = ImageBuf::new(chunk)?;
                     rc.pixels.read_into(&mut b, rc.offset);
-                    if let Some(m) = engine_render::composite::mask_values(&layer, chunk)? {
+                    if let Some(m) = engine_render::composite::raster_mask_values(&layer, chunk)? {
                         for (p, v) in b.data.chunks_exact_mut(4).zip(m.iter()) {
                             for c in p.iter_mut() {
                                 *c *= v;

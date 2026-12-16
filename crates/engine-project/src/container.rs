@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAGIC: &[u8; 8] = b"RVLPROJ\0";
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 1;
+pub const MINOR: u16 = 2;
 pub const HEADER_LEN: usize = 64;
 /// Upper bound for any single uncompressed resource (guards decompression bombs).
 pub const MAX_RESOURCE_BYTES: u64 = 512 * 1024 * 1024;

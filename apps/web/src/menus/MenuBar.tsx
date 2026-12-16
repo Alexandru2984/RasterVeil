@@ -64,7 +64,7 @@ const filterItems: Entry[] = [
 ];
 
 const MENUS: { label: string; items: Entry[] }[] = [
-  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "-", { label: "Automate", items: ["file.batch"] }, "-", "file.duplicate", "file.close"] },
+  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "file.export-artboards", "-", { label: "Automate", items: ["file.batch"] }, "-", "file.duplicate", "file.close"] },
   {
     label: "Edit",
     items: [
@@ -119,7 +119,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
   {
     label: "Layer",
     items: [
-      { label: "New", items: ["layer.new", "layer.new-group", "-", "layer.via-copy", "layer.via-cut"] },
+      { label: "New", items: ["layer.new", "layer.new-group", "layer.new-artboard", "-", "layer.artboard-from-layers", "layer.via-copy", "layer.via-cut"] },
       "layer.duplicate",
       "layer.delete",
       "layer.properties",
@@ -128,14 +128,23 @@ const MENUS: { label: string; items: Entry[] }[] = [
       { label: "New Fill Layer", items: ["layer.fill-solid", "layer.fill-gradient"] },
       { label: "New Adjustment Layer", items: adjustmentItems(true) },
       { label: "Layer Mask", items: ["layer.mask-reveal", "layer.mask-hide", "layer.mask-reveal-sel", "layer.mask-hide-sel", "layer.mask-transparency", "-", "layer.mask-delete", "layer.mask-apply", "layer.mask-toggle"] },
+      { label: "Vector Mask", items: ["layer.vmask-reveal", "layer.vmask-hide", "layer.vmask-path", "-", "layer.vmask-delete", "layer.vmask-toggle"] },
       "layer.clip",
       "-",
       { label: "Smart Objects", items: ["layer.smart-convert", "layer.smart-filters"] },
       "layer.rasterize",
+      "layer.rasterize-vmask",
       "-",
       "layer.group",
       "layer.ungroup",
+      "layer.convert-artboard",
+      "layer.convert-group",
       { label: "Arrange", items: ["layer.front", "layer.forward", "layer.backward", "layer.back"] },
+      { label: "Align", items: ["layer.align-top", "layer.align-vcenter", "layer.align-bottom", "-", "layer.align-left", "layer.align-hcenter", "layer.align-right"] },
+      {
+        label: "Distribute",
+        items: ["layer.distribute-top", "layer.distribute-vcenter", "layer.distribute-bottom", "-", "layer.distribute-left", "layer.distribute-hcenter", "layer.distribute-right", "-", "layer.distribute-hspace", "layer.distribute-vspace"],
+      },
       "-",
       "layer.merge-down",
       "layer.merge-visible",
@@ -168,7 +177,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
     label: "View",
     items: ["view.proof-setup", "view.proof-colors", "view.gamut-warning", "-", "view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
   },
-  { label: "Window", items: ["window.actions", "window.brush-settings", "window.brushes", "window.layers", "window.channels", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
+  { label: "Window", items: ["window.actions", "window.brush-settings", "window.brushes", "window.layers", "window.channels", "window.layer-comps", "window.paths", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },
 ];
 

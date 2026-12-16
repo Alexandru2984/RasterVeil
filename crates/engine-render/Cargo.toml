@@ -12,6 +12,7 @@ engine-core.workspace = true
 engine-color.workspace = true
 engine-filters.workspace = true
 engine-document.workspace = true
+engine-vector.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 

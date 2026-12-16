@@ -10,6 +10,7 @@ use engine_core::ids::LayerId;
 use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::effects::LayerEffect;
 use engine_document::layer::{FillContent, Locks, PathCmd, SmartFilter, StrokeStyle, TextStyle};
+use engine_document::paths::VectorPath;
 use engine_filters::resample::Filter as Resample;
 use engine_filters::tonal::AutoOptions;
 use engine_filters::{Adjustment, Filter, GradientFill};
@@ -22,12 +23,33 @@ use engine_tools::fill::{FillOptions, MagicEraseOptions, StrokeLocation};
 use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
 use engine_tools::mode::ModeTarget;
+use engine_tools::paths::VectorMaskProps;
 use engine_tools::refine::{QuickSelectOptions, RefineOptions};
 use engine_tools::region::Target;
 use engine_tools::retouch::ContentAwareFill;
 use engine_tools::select::{Modify, SelectShape};
 use engine_vector::ShapeSpec;
 use serde::{Deserialize, Deserializer};
+
+/// A path to work on: one of the Paths panel, a layer's vector mask or
+/// shape, or the path itself.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PathRef {
+    Doc(u32),
+    VectorMask(LayerId),
+    Shape(LayerId),
+    Inline(VectorPath),
+}
+
+/// What a new vector mask shows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VectorMaskSpec {
+    RevealAll,
+    HideAll,
+    Path(PathRef),
+}
 
 /// A source of Apply Image or Calculations: a layer (or the merged image)
 /// and channel of an open document of the same size.
@@ -463,6 +485,34 @@ pub enum Command {
         ids: Vec<LayerId>,
         horizontal: bool,
     },
+    /// Layer ▸ New ▸ Artboard (empty), or Artboard from Layers when `ids`
+    /// names top-level layers. The canvas grows to hold it. Returns its id.
+    NewArtboard {
+        #[serde(default)]
+        name: Option<String>,
+        artboard: engine_document::layer::Artboard,
+        #[serde(default)]
+        ids: Vec<LayerId>,
+    },
+    /// Artboard options, Convert to Artboard (on a top-level group) and
+    /// Convert to Group (`artboard: null`).
+    SetArtboard {
+        id: LayerId,
+        artboard: Option<engine_document::layer::Artboard>,
+    },
+    /// Layer ▸ Align: moves the layers so an edge or center of their
+    /// content lines up with the others, the selection or the canvas.
+    AlignLayers {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        to: engine_tools::align::AlignTo,
+        edge: engine_tools::align::AlignEdge,
+    },
+    /// Layer ▸ Distribute (three layers or more).
+    DistributeLayers {
+        ids: Vec<LayerId>,
+        how: engine_tools::align::Distribute,
+    },
 
     // ---- canvas
     Crop {
@@ -552,9 +602,126 @@ pub enum Command {
         stroke: Option<Option<StrokeStyle>>,
     },
     PathToSelection {
-        path: Vec<PathCmd>,
+        /// A bare command list (the pen's selection mode)...
+        #[serde(default)]
+        path: Option<Vec<PathCmd>>,
+        /// ...or a path reference.
+        #[serde(default)]
+        source: Option<PathRef>,
         #[serde(default)]
         mode: CombineMode,
+        #[serde(default)]
+        feather: f32,
+        #[serde(default = "yes")]
+        antialias: bool,
+    },
+
+    // ---- Paths panel and vector masks
+    /// A new, empty saved path; returns its id.
+    NewPath {
+        name: Option<String>,
+    },
+    /// Replaces a path's subpaths; without `path`, the work path (created
+    /// when missing). Returns the path id. Path ids are named `path`, as
+    /// channel ids are named `channel` (`id` always names a layer).
+    SetPath {
+        #[serde(default)]
+        path: Option<u32>,
+        data: VectorPath,
+    },
+    /// Renames a path; the work path becomes a saved path (Save Path).
+    RenamePath {
+        path: u32,
+        name: String,
+    },
+    DeletePath {
+        path: u32,
+    },
+    DuplicatePath {
+        path: u32,
+        name: Option<String>,
+    },
+    MovePath {
+        path: u32,
+        index: usize,
+    },
+    // ---- layer comps (ids are named `comp`)
+    /// Records the current state of the layers; returns the comp id.
+    NewLayerComp {
+        name: Option<String>,
+        #[serde(default)]
+        comment: String,
+        #[serde(default = "yes")]
+        visibility: bool,
+        #[serde(default = "yes")]
+        position: bool,
+        #[serde(default = "yes")]
+        appearance: bool,
+    },
+    /// Records the current state of the layers again.
+    UpdateLayerComp {
+        comp: u32,
+    },
+    ApplyLayerComp {
+        comp: u32,
+    },
+    /// Name, comment and what the comp restores; omitted fields stay.
+    SetLayerComp {
+        comp: u32,
+        name: Option<String>,
+        comment: Option<String>,
+        visibility: Option<bool>,
+        position: Option<bool>,
+        appearance: Option<bool>,
+    },
+    DeleteLayerComp {
+        comp: u32,
+    },
+    DuplicateLayerComp {
+        comp: u32,
+    },
+    MoveLayerComp {
+        comp: u32,
+        index: usize,
+    },
+    /// Make Work Path from the selection; returns the work path id.
+    SelectionToPath {
+        tolerance: f32,
+    },
+    FillPath {
+        source: PathRef,
+        id: LayerId,
+        #[serde(default)]
+        target: Target,
+        fill: FillSourceSpec,
+        #[serde(default)]
+        options: FillOptions,
+        #[serde(default)]
+        feather: f32,
+        #[serde(default = "yes")]
+        antialias: bool,
+    },
+    StrokePath {
+        source: PathRef,
+        id: LayerId,
+        params: StrokeParams,
+        #[serde(default)]
+        simulate_pressure: bool,
+    },
+    AddVectorMask {
+        id: LayerId,
+        mask: VectorMaskSpec,
+    },
+    SetVectorMask {
+        id: LayerId,
+        #[serde(flatten)]
+        props: VectorMaskProps,
+    },
+    DeleteVectorMask {
+        id: LayerId,
+    },
+    RasterizeVectorMask {
+        id: LayerId,
     },
     ConvertToSmartObject {
         id: LayerId,
@@ -695,6 +862,8 @@ impl Command {
                 | Command::SetEffects { .. }
                 | Command::SetLayerProps { .. }
                 | Command::SetMaskProps { .. }
+                | Command::SetVectorMask { .. }
+                | Command::FillPath { .. }
                 | Command::SetSmartFilters { .. }
                 | Command::EditText { .. }
                 | Command::EditShape { .. }

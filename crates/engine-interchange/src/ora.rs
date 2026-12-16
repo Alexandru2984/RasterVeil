@@ -348,11 +348,8 @@ fn write_list(o: &mut Out, list: &[OutLayer], indent: usize) -> EngineResult<()>
                     let mut data = Vec::with_capacity(rect.area() as usize * 4);
                     for band in common::bands(*rect) {
                         let mut buf = common::straight_pixels(o.doc, layer, band)?;
-                        let mask = if layer.mask.as_ref().is_some_and(|m| m.enabled) {
-                            common::mask_coverage(layer, band)?
-                        } else {
-                            None
-                        };
+                        // Enabled layer and vector masks are applied to the pixels.
+                        let mask = engine_render::composite::mask_values(layer, band)?;
                         let fill = layer.fill_opacity.clamp(0.0, 1.0);
                         for (i, px) in buf.data.chunks_exact_mut(4).enumerate() {
                             px[3] *= fill * mask.as_ref().map_or(1.0, |m| m[i]);
@@ -419,6 +416,11 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
             BitDepth::U16
         }
     };
+    if doc.layers().any(|l| l.is_artboard()) {
+        warnings.note(
+            "Artboards were saved as plain groups: OpenRaster has no artboards, so their clipping and background are lost (the merged image keeps them).",
+        );
+    }
     let tree = common::collect(doc, &mut warnings);
     let mut zip = ZipWriter::default();
     zip.add("mimetype", b"image/openraster")?;

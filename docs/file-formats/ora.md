@@ -28,9 +28,10 @@ The ZIP and XML readers are purpose-built and bounded: no ZIP64, no encryption, 
 - **Merged image:** the merged image is written at the same depth as the layers, plus an 8-bit thumbnail.
 - **Composite operations:** blend modes without an OpenRaster equivalent (linear burn, vivid light, divide, …) are written under the `rasterveil:` prefix. Other applications will treat these layers as Normal, and a warning names them.
 - **Not representable in OpenRaster:**
-  - masks and fill opacity are applied to the layer pixels;
+  - layer masks, vector masks and fill opacity are applied to the layer pixels (OpenRaster has no masks or paths), and paths are not written;
   - clipped layers are exported unclipped (warning);
   - group masks are dropped (warning);
+  - artboards are written as plain groups, losing their clipping and background (warning; the merged image keeps them), and layer comps are not written;
   - no ICC profile can be stored: exporting a document that has a profile or a working space other than sRGB warns that readers will take the pixels as sRGB.
 - **Rasterized content:** text, shape, smart-object and fill layers are exported as pixels. Layer styles and adjustment layers appear only in `mergedimage.png`.
 

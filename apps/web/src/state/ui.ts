@@ -34,6 +34,14 @@ export type DialogState =
   | { kind: "equalize" }
   | { kind: "fill"; contents?: "content-aware" }
   | { kind: "stroke" }
+  | { kind: "save-path"; path: number }
+  | { kind: "fill-path" }
+  | { kind: "stroke-path" }
+  | { kind: "make-selection" }
+  | { kind: "make-work-path" }
+  | { kind: "layer-comp"; comp?: number }
+  | { kind: "new-artboard"; fromLayers?: boolean }
+  | { kind: "export-artboards" }
   | { kind: "color-picker"; target: "foreground" | "background" }
   | { kind: "projects" }
   | { kind: "shortcuts" }
@@ -59,7 +67,7 @@ export type DialogState =
   | { kind: "define-asset"; asset: "brush" | "pattern" }
   | { kind: "rename-asset"; asset: "preset" | "pattern"; id: string };
 
-export type PanelId = "layers" | "channels" | "history" | "actions" | "properties" | "color" | "histogram" | "navigator" | "info" | "brushes" | "brush-settings";
+export type PanelId = "layers" | "channels" | "paths" | "layer-comps" | "history" | "actions" | "properties" | "color" | "histogram" | "navigator" | "info" | "brushes" | "brush-settings";
 
 interface UiState {
   dialog: DialogState | null;
@@ -82,7 +90,7 @@ let toastSeq = 0;
 export const useUi = create<UiState>((set, get) => ({
   dialog: null,
   toasts: [],
-  panels: { layers: true, channels: false, history: true, actions: false, properties: true, color: true, histogram: false, navigator: true, info: true, brushes: false, "brush-settings": false },
+  panels: { layers: true, channels: false, paths: false, "layer-comps": false, history: true, actions: false, properties: true, color: true, histogram: false, navigator: true, info: true, brushes: false, "brush-settings": false },
   showGuides: true,
   showSelection: true,
   showRulers: true,

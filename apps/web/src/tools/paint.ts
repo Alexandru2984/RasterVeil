@@ -61,7 +61,7 @@ class StrokeSession {
   }
 }
 
-type StrokeToolId =
+export type StrokeToolId =
   | "brush"
   | "pencil"
   | "color-replace"
@@ -248,6 +248,27 @@ function point(e: ToolEvent): StrokePoint {
   return { x: e.doc.x, y: e.doc.y, pressure: e.pointerType === "mouse" ? 1 : Math.max(0.01, e.pressure), tilt_x: e.tiltX, tilt_y: e.tiltY };
 }
 
+/** Stroke parameters of a painting or retouching tool from its current
+ *  options (also used by Stroke Path); `null` when the tool cannot paint yet. */
+export function strokeParamsFor(id: StrokeToolId, target: Target, start: Vec): StrokeParams | null {
+  const t = useTools.getState();
+  const o = optionsFor(id);
+  const kind = kindFor(id, start);
+  if (!kind) return null;
+  return {
+    ...brushParams(o),
+    opacity: o.opacity,
+    flow: o.flow,
+    color: paintColor(target, t.foreground),
+    background: paintColor(target, t.background),
+    blend_mode: id === "brush" || id === "pencil" ? o.blendMode : "normal",
+    kind,
+    target,
+    smoothing: o.smoothing,
+    seed: Math.floor(Math.random() * 2 ** 31),
+  };
+}
+
 function makeStrokeTool(id: StrokeToolId): Tool {
   return {
     id,
@@ -264,24 +285,10 @@ function makeStrokeTool(id: StrokeToolId): Tool {
       const target: Target = docEntry?.target ?? "pixels";
       const layerId = requireRaster(ctx);
       if (layerId === null) return;
-      const t = useTools.getState();
-      const o = optionsFor(id);
       // Shift-click draws a straight line from the last point.
       const from = e.shift && lastPoint ? lastPoint : null;
-      const kind = kindFor(id, from ?? e.doc);
-      if (!kind) return;
-      const params: StrokeParams = {
-        ...brushParams(o),
-        opacity: o.opacity,
-        flow: o.flow,
-        color: paintColor(target, t.foreground),
-        background: paintColor(target, t.background),
-        blend_mode: id === "brush" || id === "pencil" ? o.blendMode : "normal",
-        kind,
-        target,
-        smoothing: o.smoothing,
-        seed: Math.floor(Math.random() * 2 ** 31),
-      };
+      const params = strokeParamsFor(id, target, from ?? e.doc);
+      if (!params) return;
       stroke = new StrokeSession(ctx.doc, layerId, params);
       strokeStart = e.doc;
       if (from) stroke.add({ x: from.x, y: from.y, pressure: 1 });

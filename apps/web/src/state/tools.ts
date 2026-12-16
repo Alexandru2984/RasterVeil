@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AngleControl, BlendMode, CombineMode, DualMode, GradientShape, LiquifyTool, ReplaceMode, Rgba, Sampling, SpotHealMode, TextAlign, TextureMode, ToneRange } from "@rasterveil/wasm-bridge";
+import type { AngleControl, BlendMode, CombineMode, DualMode, GradientShape, LiquifyTool, PathOp, ReplaceMode, Rgba, Sampling, SpotHealMode, TextAlign, TextureMode, ToneRange } from "@rasterveil/wasm-bridge";
 import { BLACK, WHITE } from "../lib/color";
 
 export type ToolId =
   | "move"
+  | "artboard"
   | "marquee-rect"
   | "marquee-ellipse"
   | "lasso"
@@ -36,6 +37,8 @@ export type ToolId =
   | "sponge"
   | "text"
   | "pen"
+  | "path-select"
+  | "direct-select"
   | "shape-rect"
   | "shape-ellipse"
   | "shape-polygon"
@@ -129,8 +132,11 @@ export interface ToolOptions {
   shape: { fill: boolean; stroke: boolean; strokeWidth: number; radius: number; sides: number; star: boolean; lineWidth: number };
   crop: { deleteCropped: boolean; ratio: number | null };
   eyedropper: { radius: number; merged: boolean };
+  /** Align buttons and Layer ▸ Align: to the canvas instead of the layers or selection. */
+  move: { alignToCanvas: boolean };
   liquify: { tool: LiquifyTool; size: number; density: number; rate: number; pressure: number };
-  pen: { mode: "shape" | "selection" };
+  /** Path mode draws into the active path (or a new work path) with `op`. */
+  pen: { mode: "shape" | "path" | "selection"; op: PathOp; autoAddDelete: boolean };
 }
 
 export const DEFAULT_BRUSH: BrushOptions = {
@@ -175,8 +181,9 @@ const DEFAULT_OPTIONS: ToolOptions = {
   shape: { fill: true, stroke: false, strokeWidth: 4, radius: 0, sides: 5, star: false, lineWidth: 4 },
   crop: { deleteCropped: true, ratio: null },
   eyedropper: { radius: 0, merged: true },
+  move: { alignToCanvas: false },
   liquify: { tool: "forward-warp", size: 100, density: 0.5, rate: 0.6, pressure: 1 },
-  pen: { mode: "shape" },
+  pen: { mode: "shape", op: "combine", autoAddDelete: true },
 };
 
 interface ToolState {

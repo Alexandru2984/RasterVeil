@@ -10,6 +10,10 @@ import type { Command, DocInfo } from "@rasterveil/wasm-bridge";
 
 export type LayerRef = { $layer: "active" } | { $layer: "selected" } | { $layer: "created"; step: string; index: number } | { $layer: "name"; name: string };
 export type ChannelRef = { $channel: "created"; step: string; index: number } | { $channel: "name"; name: string };
+/** A path of the Paths panel: made by an earlier step, the work path, or by name. */
+export type PathIdRef = { $path: "created"; step: string; index: number } | { $path: "work" } | { $path: "name"; name: string };
+/** A layer comp: made by an earlier step, or by name. */
+export type CompRef = { $comp: "created"; step: string; index: number } | { $comp: "name"; name: string };
 /** Another open document, by name (Apply Image and Calculations sources). */
 export type DocRef = { $doc: string };
 
@@ -51,13 +55,15 @@ export interface ActionSet {
   actions: Action[];
 }
 
-/** Layers and channels each step created, by step id (replay and recording). */
-export type Created = Map<string, { layers: number[]; channels: number[] }>;
+/** Layers, channels and paths each step created, by step id (replay and recording). */
+export type Created = Map<string, { layers: number[]; channels: number[]; paths?: number[]; comps?: number[] }>;
 
 /** Where recording found each id: the step that created it. */
 export interface RecordContext {
   layers: Map<number, { step: string; index: number }>;
   channels: Map<number, { step: string; index: number }>;
+  paths?: Map<number, { step: string; index: number }>;
+  comps?: Map<number, { step: string; index: number }>;
   /** Other open documents, for sources that name one. */
   docs?: (id: number) => { name: string; info: DocInfo } | null;
 }
@@ -113,6 +119,11 @@ export function newId(): string {
 // names for layers only.
 const LAYER_KEYS = ["id", "layer", "above", "parent", "map"] as const;
 const LAYER_LIST_KEYS = ["ids"] as const;
+
+/** Commands whose `path` field holds a path id. */
+const PATH_ID_COMMANDS = new Set(["set-path", "rename-path", "delete-path", "duplicate-path", "move-path"]);
+/** Commands whose `source` is a path (of the Paths panel, a vector mask or a shape). */
+const PATH_SOURCE_COMMANDS = new Set(["path-to-selection", "fill-path", "stroke-path"]);
 
 /** Commands that never become steps. */
 const NOT_RECORDED = new Set(["undo", "redo", "jump-history", "clear-history", "mark-saved"]);
@@ -186,6 +197,80 @@ function channelRef(id: unknown, before: DocInfo, ctx: RecordContext): unknown {
   return { $channel: "name", name: ch.name } satisfies ChannelRef;
 }
 
+function pathRef(id: unknown, before: DocInfo, ctx: RecordContext): unknown {
+  if (typeof id !== "number") return id;
+  const p = (before.paths ?? []).find((x) => x.id === id);
+  if (!p) return id;
+  const c = ctx.paths?.get(id);
+  if (c) return { $path: "created", step: c.step, index: c.index } satisfies PathIdRef;
+  if (p.work) return { $path: "work" } satisfies PathIdRef;
+  return { $path: "name", name: p.name } satisfies PathIdRef;
+}
+
+function resolvePath(v: unknown, info: DocInfo, created: Created): unknown {
+  if (!isObj(v) || !("$path" in v)) return v;
+  const r = v as PathIdRef;
+  const paths = info.paths ?? [];
+  if (r.$path === "created") {
+    const id = created.get(r.step)?.paths?.[r.index];
+    if (id === undefined || !paths.some((p) => p.id === id)) throw new ReplayError("The path made by an earlier step of this action is missing.");
+    return id;
+  }
+  if (r.$path === "work") {
+    const p = paths.find((x) => x.work);
+    if (!p) throw new ReplayError("There is no work path.");
+    return p.id;
+  }
+  if (r.$path === "name") {
+    const p = paths.find((x) => x.name === r.name);
+    if (!p) throw new ReplayError(`There is no path named “${r.name}”.`);
+    return p.id;
+  }
+  throw new ReplayError("Unknown path reference.");
+}
+
+/** A path source: paths by reference, vector masks and shapes by layer. */
+function mapPathSource(src: unknown, path: (v: unknown) => unknown, layer: (v: unknown) => unknown): unknown {
+  if (!isObj(src)) return src;
+  if ("doc" in src) return { doc: path(src.doc) };
+  if ("vector-mask" in src) return { "vector-mask": layer(src["vector-mask"]) };
+  if ("shape" in src) return { shape: layer(src.shape) };
+  return src;
+}
+
+function compRef(id: unknown, before: DocInfo, ctx: RecordContext): unknown {
+  if (typeof id !== "number") return id;
+  const c = (before.layerComps ?? []).find((x) => x.id === id);
+  if (!c) return id;
+  const made = ctx.comps?.get(id);
+  if (made) return { $comp: "created", step: made.step, index: made.index } satisfies CompRef;
+  return { $comp: "name", name: c.name } satisfies CompRef;
+}
+
+function resolveComp(v: unknown, info: DocInfo, created: Created): unknown {
+  if (!isObj(v) || !("$comp" in v)) return v;
+  const r = v as CompRef;
+  const comps = info.layerComps ?? [];
+  if (r.$comp === "created") {
+    const id = created.get(r.step)?.comps?.[r.index];
+    if (id === undefined || !comps.some((c) => c.id === id)) throw new ReplayError("The layer comp made by an earlier step of this action is missing.");
+    return id;
+  }
+  if (r.$comp === "name") {
+    const c = comps.find((x) => x.name === r.name);
+    if (!c) throw new ReplayError(`There is no layer comp named “${r.name}”.`);
+    return c.id;
+  }
+  throw new ReplayError("Unknown layer comp reference.");
+}
+
+function mapPaths(out: Record<string, unknown>, path: (v: unknown) => unknown, layer: (v: unknown) => unknown): void {
+  const cmd = String(out.cmd);
+  if (PATH_ID_COMMANDS.has(cmd) && "path" in out) out.path = path(out.path);
+  if (PATH_SOURCE_COMMANDS.has(cmd) && "source" in out) out.source = mapPathSource(out.source, path, layer);
+  if (cmd === "add-vector-mask" && isObj(out.mask) && "path" in out.mask) out.mask = { path: mapPathSource(out.mask.path, path, layer) };
+}
+
 /** Replaces the layer and channel ids of `cmd` with references valid in any document. */
 export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): RecordedCommand {
   const out: RecordedCommand = { ...(structuredClone(cmd) as RecordedCommand) };
@@ -204,9 +289,15 @@ export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): R
   // Lens Blur can read depth from an alpha channel.
   const f = out.filter;
   if (isObj(f) && f.type === "lens-blur" && f.depth_source === "channel") out.filter = { ...f, depth_channel: channelRef(f.depth_channel, before, ctx) };
+  mapPaths(
+    out,
+    (v) => pathRef(v, before, ctx),
+    (v) => layerRef(v, before, ctx),
+  );
+  if ("comp" in out) out.comp = compRef(out.comp, before, ctx);
   // History state ids belong to one document: a replayed History Brush paints from the oldest state.
   const params = out.params;
-  if (out.cmd === "stroke-begin" && isObj(params) && isObj(params.kind) && params.kind.type === "history-brush") out.params = { ...params, kind: { ...params.kind, state: null } };
+  if ((out.cmd === "stroke-begin" || out.cmd === "stroke-path") && isObj(params) && isObj(params.kind) && params.kind.type === "history-brush") out.params = { ...params, kind: { ...params.kind, state: null } };
   return out;
 }
 
@@ -271,14 +362,27 @@ export function resolve(rec: RecordedCommand, info: DocInfo, created: Created, f
   if (isObj(t) && "channel" in t) out.target = { channel: resolveChannel(t.channel, info, created) };
   const f = out.filter;
   if (isObj(f) && f.type === "lens-blur" && f.depth_source === "channel") out.filter = { ...f, depth_channel: resolveChannel(f.depth_channel, info, created) };
+  mapPaths(
+    out,
+    (v) => resolvePath(v, info, created),
+    (v) => resolveLayer(v, info, created),
+  );
+  if ("comp" in out) out.comp = resolveComp(out.comp, info, created);
   return out as unknown as Command;
 }
 
-/** Layers and channels present in `after` but not in `before`, in panel order. */
-export function createdBy(before: DocInfo, after: DocInfo): { layers: number[]; channels: number[] } {
+/** Layers, channels and paths present in `after` but not in `before`, in panel order. */
+export function createdBy(before: DocInfo, after: DocInfo): { layers: number[]; channels: number[]; paths: number[]; comps: number[] } {
   const layers = new Set(before.layers.map((l) => l.id));
   const channels = new Set(before.channels.map((c) => c.id));
-  return { layers: after.layers.filter((l) => !layers.has(l.id)).map((l) => l.id), channels: after.channels.filter((c) => !channels.has(c.id)).map((c) => c.id) };
+  const paths = new Set((before.paths ?? []).map((p) => p.id));
+  const comps = new Set((before.layerComps ?? []).map((c) => c.id));
+  return {
+    layers: after.layers.filter((l) => !layers.has(l.id)).map((l) => l.id),
+    channels: after.channels.filter((c) => !channels.has(c.id)).map((c) => c.id),
+    paths: (after.paths ?? []).filter((p) => !paths.has(p.id)).map((p) => p.id),
+    comps: (after.layerComps ?? []).filter((c) => !comps.has(c.id)).map((c) => c.id),
+  };
 }
 
 // ------------------------------------------------------------------ files

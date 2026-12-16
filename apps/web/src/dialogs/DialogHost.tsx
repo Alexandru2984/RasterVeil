@@ -9,6 +9,9 @@ import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 import { ApplyImageDialog, CalculationsDialog, TrimDialog } from "./ImageDialogs";
 import { ColorTableDialog, DuotoneDialog, GrayscaleDialog, IndexedColorDialog } from "./ModeDialogs";
 import { ProofSetupDialog } from "./ProofDialogs";
+import { LayerCompDialog } from "./LayerCompDialog";
+import { ExportArtboardsDialog, NewArtboardDialog } from "./ArtboardDialogs";
+import { FillPathDialog, MakeSelectionDialog, MakeWorkPathDialog, SavePathDialog, StrokePathDialog } from "./PathDialogs";
 import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
@@ -63,6 +66,22 @@ export function DialogHost() {
       return <FillDialog key={key} initial={d.contents} />;
     case "stroke":
       return <StrokeDialog key={key} />;
+    case "save-path":
+      return <SavePathDialog key={key} path={d.path} />;
+    case "fill-path":
+      return <FillPathDialog key={key} />;
+    case "stroke-path":
+      return <StrokePathDialog key={key} />;
+    case "make-selection":
+      return <MakeSelectionDialog key={key} />;
+    case "make-work-path":
+      return <MakeWorkPathDialog key={key} />;
+    case "layer-comp":
+      return <LayerCompDialog key={key} comp={d.comp} />;
+    case "new-artboard":
+      return <NewArtboardDialog key={key} fromLayers={d.fromLayers} />;
+    case "export-artboards":
+      return <ExportArtboardsDialog key={key} />;
     case "color-picker":
       return <ColorPickerDialog key={key} target={d.target} />;
     case "projects":

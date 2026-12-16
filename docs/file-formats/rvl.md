@@ -1,4 +1,4 @@
-# The `.rvl` project format (version 1.1)
+# The `.rvl` project format (version 1.2)
 
 `.rvl` is RasterVeil's native, lossless project format. It stores the whole document:
 - the layer tree, every layer type and its properties;
@@ -14,7 +14,7 @@ Implementation: `crates/engine-project` (`container.rs` for the binary container
 offset  size  field
 0       8     magic "RVLPROJ\0"
 8       2     major version (u16 LE)      = 1
-10      2     minor version (u16 LE)      = 1
+10      2     minor version (u16 LE)      = 2
 12      4     flags (reserved, 0)
 16      8     index offset (u64 LE)
 24      8     index length, compressed (u64 LE)
@@ -57,7 +57,7 @@ Resource 0 is JSON with the following structure:
 ```json
 {
   "format": "rasterveil-project",
-  "version": [1, 1],
+  "version": [1, 2],
   "generator": "RasterVeil 0.1.0",
   "document": { "name": "...", "width": 4000, "height": 3000, "depth": "u8", "...": "..." },
   "root": [12, 7, 3],
@@ -65,11 +65,19 @@ Resource 0 is JSON with the following structure:
   "smart_sources": [ ],
   "selection": null,
   "channels": [ { "id": 1, "name": "Alpha 1", "mask": { "default": 0, "tiles": [ ] }, "color": [255, 0, 0], "opacity": 0.5 } ],
+  "paths": [ { "id": 1, "name": "Path 1", "work": false, "path": { "commands": [ ], "ops": ["combine"] } } ],
+  "layer_comps": [ { "id": 1, "name": "Layer Comp 1", "comment": "", "visibility": true, "position": true, "appearance": true, "layers": { "3": { "visible": true, "position": [0, 0], "opacity": 1.0, "...": "..." } } } ],
   "thumbnail": 41
 }
 ```
 
 `channels` (added in 1.1) lists the alpha channels in panel order. Each holds an 8-bit mask like the selection, plus the overlay color and opacity used when the channel is shown. Readers of 1.0 ignore it; 1.0 files load with no channels.
+
+`paths` (added in 1.2) lists the paths of the Paths panel in order: subpath commands in document pixels, one operation per subpath (`combine`, `subtract`, `intersect`, `exclude` or `merge`), and at most one work path. A layer can also carry `vector_mask`: `{ "path": {...}, "invert": false, "enabled": true, "linked": true, "density": 1.0, "feather": 0.0 }`. Readers check the limits (999 paths, 255-character names, 1 000 000 commands per path, unique ids). Readers of 1.1 ignore both fields; 1.1 files load with no paths.
+
+`layer_comps` (added in 1.2) lists the layer comps in panel order. Each holds the switches for what applying restores, and per layer id the recorded visibility, content position (`null` for groups), opacity, fill opacity, blend mode and layer style. Readers check the limits (500 comps, 255-character names, 4000-character comments, 100 000 layer entries per comp, unique ids, opacities in 0–1).
+
+A top-level group can carry `artboard` (added in 1.2): `{ "rect": { "x": 0, "y": 0, "w": 1920, "h": 1080 }, "background": { "r": 1, "g": 1, "b": 1, "a": 1 } }`, with `null` for a transparent background. Readers refuse rectangles outside 1–100 000 px per side or ±2²⁴ px of the origin, non-opaque backgrounds and more than 1000 artboards. An artboard on a layer that is not a top-level group is dropped with a warning. See [layer organization](../algorithms/layer-organization.md).
 
 ### Pixel data
 

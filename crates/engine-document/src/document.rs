@@ -1,10 +1,12 @@
 //! The document: canvas properties, layer tree, selection, transactions.
 
 use crate::channels::AlphaChannel;
+use crate::comps::{LayerComp, MAX_LAYER_COMPS};
 use crate::dirty::DirtyRegion;
 use crate::history::{CanvasProps, History, HistoryEntry, Snapshot, visit_layer_tiles};
 use crate::layer::{Layer, LayerKind, RasterContent};
 use crate::mode::{ImageMode, Projector};
+use crate::paths::{DocPath, MAX_DOC_PATHS, VectorPath};
 use crate::selection::Selection;
 use engine_color::ColorSpace;
 use engine_core::MAX_DIMENSION;
@@ -47,6 +49,8 @@ struct Transaction {
     selection_before: Option<Selection>,
     canvas_before: Option<CanvasProps>,
     channels_before: Option<Vec<AlphaChannel>>,
+    paths_before: Option<Vec<DocPath>>,
+    comps_before: Option<Vec<LayerComp>>,
     dirty: DirtyRegion,
 }
 
@@ -70,6 +74,12 @@ pub struct Document {
     channels: Vec<AlphaChannel>,
     next_channel_id: u32,
     channels_revision: u64,
+    paths: Vec<DocPath>,
+    next_path_id: u32,
+    paths_revision: u64,
+    comps: Vec<LayerComp>,
+    next_comp_id: u32,
+    comps_revision: u64,
     pub guides: Vec<Guide>,
     pub active_layer: Option<LayerId>,
     pub selected_layers: Vec<LayerId>,
@@ -146,6 +156,12 @@ impl Document {
             channels: Vec::new(),
             next_channel_id: 1,
             channels_revision: 0,
+            paths: Vec::new(),
+            next_path_id: 1,
+            paths_revision: 0,
+            comps: Vec::new(),
+            next_comp_id: 1,
+            comps_revision: 0,
             guides: Vec::new(),
             active_layer: None,
             selected_layers: Vec::new(),
@@ -300,6 +316,8 @@ impl Document {
                     selection_before: None,
                     canvas_before: None,
                     channels_before: None,
+                    paths_before: None,
+                    comps_before: None,
                     dirty: DirtyRegion::default(),
                 })
             }
@@ -321,7 +339,9 @@ impl Document {
             || tx.root_before.is_some()
             || tx.selection_before.is_some()
             || tx.canvas_before.is_some()
-            || tx.channels_before.is_some();
+            || tx.channels_before.is_some()
+            || tx.paths_before.is_some()
+            || tx.comps_before.is_some();
         if !has_changes {
             return false;
         }
@@ -335,6 +355,8 @@ impl Document {
             selection: tx.selection_before.as_ref().map(|_| self.selection.clone()),
             canvas: tx.canvas_before.as_ref().map(|_| self.canvas_props()),
             channels: tx.channels_before.as_ref().map(|_| self.channels.clone()),
+            paths: tx.paths_before.as_ref().map(|_| self.paths.clone()),
+            comps: tx.comps_before.as_ref().map(|_| self.comps.clone()),
         };
         let before = Snapshot {
             layers: tx.layers_before,
@@ -342,6 +364,8 @@ impl Document {
             selection: tx.selection_before,
             canvas: tx.canvas_before,
             channels: tx.channels_before,
+            paths: tx.paths_before,
+            comps: tx.comps_before,
         };
         self.history.push(HistoryEntry {
             label: tx.label,
@@ -363,6 +387,8 @@ impl Document {
             selection: tx.selection_before,
             canvas: tx.canvas_before,
             channels: tx.channels_before,
+            paths: tx.paths_before,
+            comps: tx.comps_before,
         };
         self.apply_snapshot(&snap);
         self.dirty.merge(&tx.dirty);
@@ -427,6 +453,24 @@ impl Document {
             && tx.selection_before.is_none()
         {
             tx.selection_before = Some(self.selection.clone());
+        }
+    }
+
+    fn touch_comps(&mut self) {
+        self.comps_revision += 1;
+        if let Some(tx) = &mut self.tx
+            && tx.comps_before.is_none()
+        {
+            tx.comps_before = Some(self.comps.clone());
+        }
+    }
+
+    fn touch_paths(&mut self) {
+        self.paths_revision += 1;
+        if let Some(tx) = &mut self.tx
+            && tx.paths_before.is_none()
+        {
+            tx.paths_before = Some(self.paths.clone());
         }
     }
 
@@ -686,6 +730,11 @@ impl Document {
             if !self.layers.get(&p).is_some_and(|l| l.is_group()) {
                 return Err(EngineError::UnsupportedLayerKind("parent is not a group"));
             }
+            if self.layers.get(&id).is_some_and(|l| l.is_artboard()) {
+                return Err(EngineError::InvalidParameter(
+                    "artboards cannot be put in groups".into(),
+                ));
+            }
         }
         if self.layers.get(&id).is_some_and(|l| l.background) {
             return Err(EngineError::LayerLocked);
@@ -781,6 +830,14 @@ impl Document {
         {
             return Err(EngineError::LayerLocked);
         }
+        if ordered
+            .iter()
+            .any(|i| self.layers.get(i).is_some_and(|l| l.is_artboard()))
+        {
+            return Err(EngineError::InvalidParameter(
+                "artboards cannot be put in groups".into(),
+            ));
+        }
         let top_idx = siblings.iter().rposition(|s| ids.contains(s)).unwrap_or(0);
         let below_removed = siblings[..top_idx]
             .iter()
@@ -855,6 +912,192 @@ impl Document {
             .selection
             .mask
             .get_or_insert_with(|| MaskGrid::new(255)))
+    }
+
+    // ---------------------------------------------------------------- paths
+
+    /// Paths of the Paths panel, in panel order.
+    pub fn paths(&self) -> &[DocPath] {
+        &self.paths
+    }
+
+    pub fn path(&self, id: u32) -> Option<&DocPath> {
+        self.paths.iter().find(|p| p.id == id)
+    }
+
+    pub fn work_path(&self) -> Option<&DocPath> {
+        self.paths.iter().find(|p| p.work)
+    }
+
+    pub fn paths_revision(&self) -> u64 {
+        self.paths_revision
+    }
+
+    fn path_index(&self, id: u32) -> EngineResult<usize> {
+        self.paths
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or(EngineError::InvalidParameter(format!("no path {id}")))
+    }
+
+    /// Adds a saved path, or replaces the work path when `work` is set.
+    pub fn add_path(&mut self, name: &str, path: VectorPath, work: bool) -> EngineResult<u32> {
+        self.require_tx()?;
+        let name = crate::paths::validate_path_name(name)?;
+        if work && let Some(i) = self.paths.iter().position(|p| p.work) {
+            self.touch_paths();
+            let id = self.paths[i].id;
+            self.paths[i].path = std::sync::Arc::new(path);
+            return Ok(id);
+        }
+        if self.paths.len() >= MAX_DOC_PATHS {
+            return Err(EngineError::InvalidParameter(format!(
+                "a document holds at most {MAX_DOC_PATHS} paths"
+            )));
+        }
+        self.touch_paths();
+        let id = self.next_path_id;
+        self.next_path_id += 1;
+        self.paths.push(DocPath {
+            id,
+            name,
+            work,
+            path: std::sync::Arc::new(path),
+        });
+        Ok(id)
+    }
+
+    pub fn set_path(&mut self, id: u32, path: VectorPath) -> EngineResult<()> {
+        self.require_tx()?;
+        let i = self.path_index(id)?;
+        self.touch_paths();
+        self.paths[i].path = std::sync::Arc::new(path);
+        Ok(())
+    }
+
+    /// Renames a path; a work path becomes a saved path.
+    pub fn rename_path(&mut self, id: u32, name: &str) -> EngineResult<()> {
+        self.require_tx()?;
+        let name = crate::paths::validate_path_name(name)?;
+        let i = self.path_index(id)?;
+        self.touch_paths();
+        self.paths[i].name = name;
+        self.paths[i].work = false;
+        Ok(())
+    }
+
+    pub fn remove_path(&mut self, id: u32) -> EngineResult<DocPath> {
+        self.require_tx()?;
+        let i = self.path_index(id)?;
+        self.touch_paths();
+        Ok(self.paths.remove(i))
+    }
+
+    pub fn move_path(&mut self, id: u32, index: usize) -> EngineResult<()> {
+        self.require_tx()?;
+        let i = self.path_index(id)?;
+        self.touch_paths();
+        let p = self.paths.remove(i);
+        let index = index.min(self.paths.len());
+        self.paths.insert(index, p);
+        Ok(())
+    }
+
+    /// Applies `f` to every path's points (whole-document geometry).
+    pub fn map_path_points(&mut self, f: impl Fn(f32, f32) -> (f32, f32)) -> EngineResult<()> {
+        self.require_tx()?;
+        if self.paths.is_empty() {
+            return Ok(());
+        }
+        self.touch_paths();
+        for p in self.paths.iter_mut() {
+            std::sync::Arc::make_mut(&mut p.path).map_points(&f);
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- comps
+
+    /// Layer comps in panel order.
+    pub fn comps(&self) -> &[LayerComp] {
+        &self.comps
+    }
+
+    pub fn comp(&self, id: u32) -> Option<&LayerComp> {
+        self.comps.iter().find(|c| c.id == id)
+    }
+
+    pub fn comps_revision(&self) -> u64 {
+        self.comps_revision
+    }
+
+    fn comp_index(&self, id: u32) -> EngineResult<usize> {
+        self.comps
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| EngineError::InvalidParameter(format!("no layer comp {id}")))
+    }
+
+    /// Adds a comp (its id is assigned); returns the id.
+    pub fn add_comp(&mut self, mut comp: LayerComp, index: Option<usize>) -> EngineResult<u32> {
+        self.require_tx()?;
+        if self.comps.len() >= MAX_LAYER_COMPS {
+            return Err(EngineError::InvalidParameter(format!(
+                "a document holds at most {MAX_LAYER_COMPS} layer comps"
+            )));
+        }
+        comp.name = crate::comps::validate_comp_name(&comp.name)?;
+        comp.comment = crate::comps::validate_comp_comment(&comp.comment);
+        self.touch_comps();
+        comp.id = self.next_comp_id;
+        self.next_comp_id += 1;
+        let id = comp.id;
+        let at = index.unwrap_or(self.comps.len()).min(self.comps.len());
+        self.comps.insert(at, comp);
+        Ok(id)
+    }
+
+    /// Replaces a comp's contents (the id stays).
+    pub fn set_comp(&mut self, id: u32, mut comp: LayerComp) -> EngineResult<()> {
+        self.require_tx()?;
+        let i = self.comp_index(id)?;
+        comp.name = crate::comps::validate_comp_name(&comp.name)?;
+        comp.comment = crate::comps::validate_comp_comment(&comp.comment);
+        comp.id = id;
+        self.touch_comps();
+        self.comps[i] = comp;
+        Ok(())
+    }
+
+    pub fn remove_comp(&mut self, id: u32) -> EngineResult<LayerComp> {
+        self.require_tx()?;
+        let i = self.comp_index(id)?;
+        self.touch_comps();
+        Ok(self.comps.remove(i))
+    }
+
+    pub fn move_comp(&mut self, id: u32, index: usize) -> EngineResult<()> {
+        self.require_tx()?;
+        let i = self.comp_index(id)?;
+        self.touch_comps();
+        let c = self.comps.remove(i);
+        let index = index.min(self.comps.len());
+        self.comps.insert(index, c);
+        Ok(())
+    }
+
+    /// Internal: replaces the comps without history (file loading).
+    pub fn load_comps(&mut self, comps: Vec<LayerComp>) {
+        self.next_comp_id = comps.iter().map(|c| c.id + 1).max().unwrap_or(1);
+        self.comps = comps;
+        self.comps_revision += 1;
+    }
+
+    /// Internal: replaces the paths without history (file loading).
+    pub fn load_paths(&mut self, paths: Vec<DocPath>) {
+        self.next_path_id = paths.iter().map(|p| p.id + 1).max().unwrap_or(1);
+        self.paths = paths;
+        self.paths_revision += 1;
     }
 
     // ---------------------------------------------------------------- channels
@@ -1191,6 +1434,14 @@ impl Document {
         if let Some(ch) = &snap.channels {
             self.channels = ch.clone();
             self.channels_revision += 1;
+        }
+        if let Some(p) = &snap.paths {
+            self.paths = p.clone();
+            self.paths_revision += 1;
+        }
+        if let Some(c) = &snap.comps {
+            self.comps = c.clone();
+            self.comps_revision += 1;
         }
         if let Some(c) = &snap.canvas {
             self.width = c.width;

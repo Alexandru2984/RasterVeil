@@ -366,3 +366,139 @@ fn psd_round_trip_keeps_grayscale_and_indexed_modes() {
     );
     assert_eq!(max_diff(&doc, &back), 0.0);
 }
+
+#[test]
+fn psd_round_trip_keeps_vector_masks_and_paths() {
+    use engine_document::layer::PathCmd;
+    use engine_document::paths::{PathOp, VectorMask, VectorPath};
+    let mut doc = sample(BitDepth::U8);
+    let star = VectorPath {
+        commands: vec![
+            PathCmd::MoveTo { x: 40.0, y: 30.0 },
+            PathCmd::CubicTo {
+                x1: 120.0,
+                y1: 10.0,
+                x2: 220.0,
+                y2: 40.0,
+                x: 260.0,
+                y: 120.0,
+            },
+            PathCmd::LineTo { x: 60.0, y: 170.0 },
+            PathCmd::Close,
+            PathCmd::MoveTo { x: 100.0, y: 80.0 },
+            PathCmd::LineTo { x: 140.0, y: 80.0 },
+            PathCmd::LineTo { x: 140.0, y: 120.0 },
+            PathCmd::LineTo { x: 100.0, y: 120.0 },
+            PathCmd::Close,
+        ],
+        ops: vec![PathOp::Combine, PathOp::Subtract],
+    };
+    let multiply = find(&doc, "Multiply").id;
+    let hidden = find(&doc, "Hidden").id;
+    doc.transact("paths", |d| {
+        let mut vm = VectorMask::new(star.clone(), false);
+        vm.density = 0.8;
+        vm.feather = 1.5;
+        d.layer_mut(multiply)?.vector_mask = Some(vm);
+        // Reveal All, unlinked and disabled.
+        let mut reveal = VectorMask::new(VectorPath::default(), true);
+        reveal.linked = false;
+        reveal.enabled = false;
+        d.layer_mut(hidden)?.vector_mask = Some(reveal);
+        d.add_path("Outline", star.clone(), false)?;
+        d.add_path("Work Path", star.clone(), true)?;
+        Ok(())
+    })
+    .expect("setup");
+    let out = psd::write(&doc).expect("write");
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read")
+        .document;
+    let near = |a: &VectorPath, b: &VectorPath| {
+        assert_eq!(a.ops, b.ops);
+        assert_eq!(a.commands.len(), b.commands.len());
+        for (x, y) in a.commands.iter().zip(&b.commands) {
+            let s = format!("{x:?}");
+            let t = format!("{y:?}");
+            assert_eq!(s.split(' ').next(), t.split(' ').next(), "{s} vs {t}");
+        }
+    };
+    let m = find(&back, "Multiply");
+    let vm = m.vector_mask.as_ref().expect("vector mask");
+    near(&vm.path, &star);
+    assert!(!vm.invert && vm.enabled && vm.linked);
+    assert!((vm.density - 0.8).abs() < 0.003 && (vm.feather - 1.5).abs() < 1e-6);
+    // The layer mask stays a layer mask.
+    assert!(m.mask.is_some());
+    let r = find(&back, "Hidden")
+        .vector_mask
+        .as_ref()
+        .expect("reveal all");
+    assert!(r.invert && r.path.is_empty() && !r.enabled && !r.linked);
+    let paths = back.paths();
+    assert_eq!(paths.len(), 2);
+    assert_eq!((paths[0].name.as_str(), paths[0].work), ("Outline", false));
+    assert_eq!((paths[1].name.as_str(), paths[1].work), ("Work Path", true));
+    near(&paths[0].path, &star);
+    let d = max_diff(&doc, &back);
+    assert!(d <= 3.0 / 255.0, "composite differs by {d}");
+}
+
+#[test]
+fn psd_keeps_artboards_and_ora_warns() {
+    use engine_core::pixel::Rgba;
+    use engine_document::layer::Artboard;
+    let mut doc = sample(BitDepth::U8);
+    let group = find(&doc, "Grüppe ✓").id;
+    let board = Artboard {
+        rect: IRect::new(15, 25, 200, 120),
+        background: Some(Rgba {
+            r: 0.2,
+            g: 0.6,
+            b: 0.8,
+            a: 1.0,
+        }),
+    };
+    doc.transact("artboard", |d| {
+        d.layer_mut(group)?.artboard = Some(board);
+        Ok(())
+    })
+    .expect("setup");
+    let out = psd::write(&doc).expect("write");
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read")
+        .document;
+    let a = find(&back, "Grüppe ✓").artboard.expect("artboard");
+    assert_eq!(a.rect, board.rect);
+    let (c, d) = (
+        a.background.expect("color"),
+        board.background.expect("color"),
+    );
+    assert!(
+        [c.r - d.r, c.g - d.g, c.b - d.b]
+            .iter()
+            .all(|v| v.abs() < 0.003)
+    );
+    let diff = max_diff(&doc, &back);
+    assert!(diff <= 3.0 / 255.0, "composite differs by {diff}");
+    // A transparent artboard.
+    doc.transact("clear", |d| {
+        d.layer_mut(group)?.artboard = Some(Artboard {
+            background: None,
+            ..board
+        });
+        Ok(())
+    })
+    .expect("transparent");
+    let out = psd::write(&doc).expect("write");
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read")
+        .document;
+    assert_eq!(
+        find(&back, "Grüppe ✓").artboard.map(|a| a.background),
+        Some(None)
+    );
+    // OpenRaster has no artboards.
+    let ora = ora::write(&doc).expect("ora");
+    assert!(ora.warnings.iter().any(|w| w.contains("rtboard")));
+}

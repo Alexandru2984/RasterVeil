@@ -22,12 +22,18 @@ use engine_core::ids::LayerId;
 use engine_core::mask::{MaskGrid, MaskTile};
 use engine_core::pixel::{BitDepth, Rgba};
 use engine_core::tile::{TILE_PIXELS, Tile, TileCoord, TileData, TileGrid};
+use engine_document::comps::{
+    LayerComp, MAX_COMP_LAYERS, MAX_LAYER_COMPS, validate_comp_comment, validate_comp_name,
+};
 use engine_document::document::MAX_ALPHA_CHANNELS;
 use engine_document::effects::LayerEffect;
 use engine_document::layer::{
-    FillContent, FillRule, Interpolation, Layer, LayerKind, LayerMask, Locks, PathCmd,
-    RasterContent, ShapeContent, SmartFilter, SmartObjectContent, SmartSource, StrokeStyle,
-    TextContent, TextStyle,
+    Artboard, FillContent, FillRule, Interpolation, Layer, LayerKind, LayerMask, Locks,
+    MAX_ARTBOARDS, PathCmd, RasterContent, ShapeContent, SmartFilter, SmartObjectContent,
+    SmartSource, StrokeStyle, TextContent, TextStyle,
+};
+use engine_document::paths::{
+    DocPath, MAX_DOC_PATHS, MAX_PATH_COMMANDS, VectorMask, VectorPath, validate_path_name,
 };
 use engine_document::{AlphaChannel, Document, Guide, Selection};
 use engine_filters::Adjustment;
@@ -124,6 +130,12 @@ pub struct LayerManifest {
     pub background: bool,
     #[serde(default)]
     pub mask: Option<MaskManifest>,
+    /// Vector mask (format 1.2).
+    #[serde(default)]
+    pub vector_mask: Option<VectorMaskManifest>,
+    /// Artboard of a top-level group (format 1.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artboard: Option<Artboard>,
     #[serde(default)]
     pub effects: Vec<LayerEffect>,
     #[serde(default = "yes")]
@@ -186,8 +198,42 @@ pub struct Manifest {
     /// Alpha channels (format 1.1).
     #[serde(default)]
     pub channels: Vec<ChannelManifest>,
+    /// Paths of the Paths panel (format 1.2).
+    #[serde(default)]
+    pub paths: Vec<PathManifest>,
+    /// Layer comps (format 1.2).
+    #[serde(default)]
+    pub layer_comps: Vec<LayerComp>,
     #[serde(default)]
     pub thumbnail: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PathManifest {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub work: bool,
+    pub path: VectorPath,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VectorMaskManifest {
+    pub path: VectorPath,
+    #[serde(default)]
+    pub invert: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default = "yes")]
+    pub linked: bool,
+    #[serde(default = "one")]
+    pub density: f32,
+    #[serde(default)]
+    pub feather: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -348,6 +394,14 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
             density: m.density,
             feather: m.feather,
         });
+        let vector_mask = l.vector_mask.as_ref().map(|m| VectorMaskManifest {
+            path: (*m.path).clone(),
+            invert: m.invert,
+            enabled: m.enabled,
+            linked: m.linked,
+            density: m.density,
+            feather: m.feather,
+        });
         layers.push(LayerManifest {
             id: l.id.0,
             name: l.name.clone(),
@@ -359,6 +413,8 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
             clipped: l.clipped,
             background: l.background,
             mask,
+            vector_mask,
+            artboard: l.artboard,
             effects: l.effects.clone(),
             effects_enabled: l.effects_enabled,
             seed: l.seed,
@@ -376,6 +432,16 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
             mask: s.mask(&c.mask),
             color: c.color,
             opacity: c.opacity,
+        })
+        .collect();
+    let paths = doc
+        .paths()
+        .iter()
+        .map(|p| PathManifest {
+            id: p.id,
+            name: p.name.clone(),
+            work: p.work,
+            path: (*p.path).clone(),
         })
         .collect();
     let thumbnail = thumbnail.map(|t| s.w.add("thumbnail-png", t, false));
@@ -409,6 +475,8 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
         smart_sources,
         selection,
         channels,
+        paths,
+        layer_comps: doc.comps().to_vec(),
         thumbnail,
     };
     let json = serde_json::to_vec(&manifest).map_err(|e| err(e.to_string()))?;
@@ -570,6 +638,8 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
         }));
     }
     let mut layers = Vec::with_capacity(m.layers.len());
+    let root_ids: std::collections::HashSet<u64> = m.root.iter().copied().collect();
+    let mut artboards = 0;
     for lm in &m.layers {
         if !(valid_unit(lm.opacity) && valid_unit(lm.fill_opacity)) {
             return Err(err(format!("layer {} has invalid opacity", lm.id)));
@@ -703,6 +773,44 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
         layer.effects = lm.effects.clone();
         layer.effects_enabled = lm.effects_enabled;
         layer.seed = lm.seed;
+        if let Some(a) = lm.artboard {
+            if !a.is_valid() {
+                return Err(err("invalid artboard"));
+            }
+            if layer.is_group() && root_ids.contains(&lm.id) {
+                artboards += 1;
+                if artboards > MAX_ARTBOARDS {
+                    return Err(err("too many artboards"));
+                }
+                layer.artboard = Some(a);
+            } else {
+                warnings.push(format!(
+                    "“{}” is not a top-level group and was loaded without its artboard.",
+                    lm.name
+                ));
+            }
+        }
+        if let Some(vm) = &lm.vector_mask {
+            vm.path
+                .validate(MAX_PATH_COMMANDS)
+                .map_err(|e| err(format!("vector mask: {e}")))?;
+            layer.vector_mask = Some(VectorMask {
+                path: std::sync::Arc::new(vm.path.clone()),
+                invert: vm.invert,
+                enabled: vm.enabled,
+                linked: vm.linked,
+                density: if valid_unit(vm.density) {
+                    vm.density
+                } else {
+                    1.0
+                },
+                feather: if vm.feather.is_finite() {
+                    vm.feather.clamp(0.0, 1000.0)
+                } else {
+                    0.0
+                },
+            });
+        }
         if let Some(mm) = &lm.mask {
             layer.mask = Some(LayerMask {
                 grid: load_mask(&r, &mm.grid)?,
@@ -751,6 +859,49 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
         channels.push(ch);
     }
     doc.load_channels(channels);
+    if m.paths.len() > MAX_DOC_PATHS {
+        return Err(err("too many paths"));
+    }
+    let mut paths: Vec<DocPath> = Vec::with_capacity(m.paths.len());
+    for p in &m.paths {
+        if paths.iter().any(|x| x.id == p.id) {
+            return Err(err("duplicate path id"));
+        }
+        p.path
+            .validate(MAX_PATH_COMMANDS)
+            .map_err(|e| err(format!("path: {e}")))?;
+        let work = p.work && !paths.iter().any(|x| x.work);
+        paths.push(DocPath {
+            id: p.id,
+            name: validate_path_name(&p.name).unwrap_or_else(|_| "Path".into()),
+            work,
+            path: std::sync::Arc::new(p.path.clone()),
+        });
+    }
+    doc.load_paths(paths);
+    if m.layer_comps.len() > MAX_LAYER_COMPS {
+        return Err(err("too many layer comps"));
+    }
+    let mut comps: Vec<LayerComp> = Vec::with_capacity(m.layer_comps.len());
+    for c in &m.layer_comps {
+        if comps.iter().any(|x| x.id == c.id) {
+            return Err(err("duplicate layer comp id"));
+        }
+        if c.layers.len() > MAX_COMP_LAYERS {
+            return Err(err("layer comp with too many layers"));
+        }
+        if c.layers
+            .values()
+            .any(|l| !(valid_unit(l.opacity) && valid_unit(l.fill_opacity)))
+        {
+            return Err(err(format!("layer comp {} has invalid opacity", c.id)));
+        }
+        let mut c = c.clone();
+        c.name = validate_comp_name(&c.name).unwrap_or_else(|_| "Layer Comp".into());
+        c.comment = validate_comp_comment(&c.comment);
+        comps.push(c);
+    }
+    doc.load_comps(comps);
     doc.active_layer = d
         .active_layer
         .map(LayerId)
@@ -773,6 +924,7 @@ mod tests {
     use super::*;
     use engine_core::buffer::ImageBuf;
     use engine_core::geom::IRect;
+    use engine_document::paths::PathOp;
 
     fn sample_doc(depth: BitDepth) -> Document {
         let mut doc = Document::new("Sample", 600, 300, depth).expect("doc");
@@ -812,6 +964,73 @@ mod tests {
             let ch = d.channel_mut(ch)?;
             ch.color = [0, 128, 255];
             ch.opacity = 0.25;
+            let tri = VectorPath {
+                commands: vec![
+                    PathCmd::MoveTo { x: 10.0, y: 10.0 },
+                    PathCmd::CubicTo {
+                        x1: 50.0,
+                        y1: 0.0,
+                        x2: 90.0,
+                        y2: 20.0,
+                        x: 100.0,
+                        y: 80.0,
+                    },
+                    PathCmd::LineTo { x: 10.0, y: 80.0 },
+                    PathCmd::Close,
+                    PathCmd::MoveTo { x: 20.0, y: 40.0 },
+                    PathCmd::LineTo { x: 40.0, y: 40.0 },
+                    PathCmd::LineTo { x: 40.0, y: 60.0 },
+                    PathCmd::Close,
+                ],
+                ops: vec![PathOp::Combine, PathOp::Subtract],
+            };
+            d.add_path("Outline", tri.clone(), false)?;
+            d.add_path("Work Path", tri.clone(), true)?;
+            let mut vm = VectorMask::new(tri, true);
+            vm.feather = 2.5;
+            vm.linked = false;
+            d.layer_mut(a)?.vector_mask = Some(vm);
+            let mut states = std::collections::BTreeMap::new();
+            states.insert(
+                a.0,
+                engine_document::CompLayer {
+                    visible: false,
+                    position: Some((3, 4)),
+                    opacity: 0.25,
+                    fill_opacity: 1.0,
+                    blend_mode: BlendMode::Screen,
+                    effects: Vec::new(),
+                    effects_enabled: true,
+                },
+            );
+            d.add_comp(
+                LayerComp {
+                    id: 0,
+                    name: "Hidden paint".into(),
+                    comment: "for review".into(),
+                    visibility: true,
+                    position: false,
+                    appearance: true,
+                    layers: states,
+                },
+                None,
+            )?;
+            let gid = d.alloc_id();
+            let mut g = Layer::new(
+                gid,
+                "Board",
+                LayerKind::Group {
+                    children: Vec::new(),
+                    pass_through: false,
+                    expanded: true,
+                },
+            );
+            g.artboard = Some(Artboard {
+                rect: IRect::new(20, 30, 200, 100),
+                background: Some(Rgba::WHITE),
+            });
+            let top = d.root().len();
+            d.insert_layer(g, None, top)?;
             Ok(())
         })
         .expect("setup");
@@ -868,6 +1087,16 @@ mod tests {
                 ("Sky", [0, 128, 255], 0.25)
             );
             assert_eq!((ch.mask.get(110, 30), ch.mask.get(10, 10)), (255, 0));
+            assert_eq!(doc.paths(), d2.paths());
+            assert_eq!(doc.comps(), d2.comps());
+            assert_eq!(d2.comps().len(), 1);
+            for l in doc.layers() {
+                let l2 = d2.layer(l.id).expect("layer");
+                assert_eq!(l.vector_mask, l2.vector_mask);
+                assert_eq!(l.artboard, l2.artboard);
+            }
+            assert!(d2.layers().any(|l| l.is_artboard()));
+            assert!(d2.layers().any(|l| l.vector_mask.is_some()));
             // New channels never reuse a loaded id.
             let mut d3 = load(&bytes).expect("load").document;
             let next = d3

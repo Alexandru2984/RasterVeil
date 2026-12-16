@@ -43,6 +43,8 @@ function context(doc: number): RecordContext {
     c = {
       layers: new Map(),
       channels: new Map(),
+      paths: new Map(),
+      comps: new Map(),
       docs: (id) => {
         const d = useDocs.getState().docs[id];
         return d ? { name: d.info.name, info: d.info } : null;
@@ -63,6 +65,8 @@ function addStep(doc: number, commands: Command[], label: string, before: DocInf
     const made = createdBy(before, after);
     made.layers.forEach((l, index) => ctx.layers.set(l, { step: id, index }));
     made.channels.forEach((c, index) => ctx.channels.set(c, { step: id, index }));
+    made.paths.forEach((p, index) => ctx.paths?.set(p, { step: id, index }));
+    made.comps.forEach((c, index) => ctx.comps?.set(c, { step: id, index }));
   }
   const store = useActions.getState();
   store.insertStep(rec.set, rec.action, step, rec.after);

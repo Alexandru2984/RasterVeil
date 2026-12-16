@@ -10,13 +10,38 @@ import { cancelCrop, commitCrop, useCropUi } from "../tools/crop";
 import { endLiquify, resetLiquify, useLiquifyUi } from "../tools/retouch";
 import { toolLabel } from "../tools";
 import { TOOL_ICONS } from "./Toolbar";
-import { Button, Check, NumberInput, Segmented, Select } from "../ui/controls";
+import { Button, Check, IconButton, NumberInput, Segmented, Select } from "../ui/controls";
 import { useEffect, useState } from "react";
 import { engine } from "../engine/client";
 import { loadUserFont, useFonts } from "../lib/fonts";
-import { runAction } from "../menus/actions";
+import { ACTIONS, isEnabled, runAction, type ActionId } from "../menus/actions";
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalDistributeCenter,
+  AlignHorizontalDistributeEnd,
+  AlignHorizontalDistributeStart,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalDistributeCenter,
+  AlignVerticalDistributeEnd,
+  AlignVerticalDistributeStart,
+  AlignVerticalSpaceAround,
+  type LucideIcon,
+} from "lucide-react";
 import { useDocs } from "../state/docs";
-import type { FaceInfo } from "@rasterveil/wasm-bridge";
+import type { FaceInfo, PathOp } from "@rasterveil/wasm-bridge";
+import { setSelectedOp } from "../tools/pathTools";
+
+const PATH_OPS: [PathOp, string][] = [
+  ["combine", "Combine Shapes"],
+  ["subtract", "Subtract Front Shape"],
+  ["intersect", "Intersect Shape Areas"],
+  ["exclude", "Exclude Overlapping Shapes"],
+];
 
 export const BLEND_OPTIONS = BLEND_MODES.map((m) => [m, m.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())] as const);
 
@@ -143,6 +168,43 @@ function FontSelect() {
   );
 }
 
+const ALIGN_BUTTONS: [ActionId, LucideIcon][] = [
+  ["layer.align-left", AlignStartVertical],
+  ["layer.align-hcenter", AlignCenterVertical],
+  ["layer.align-right", AlignEndVertical],
+  ["layer.align-top", AlignStartHorizontal],
+  ["layer.align-vcenter", AlignCenterHorizontal],
+  ["layer.align-bottom", AlignEndHorizontal],
+];
+const DISTRIBUTE_BUTTONS: [ActionId, LucideIcon][] = [
+  ["layer.distribute-left", AlignHorizontalDistributeStart],
+  ["layer.distribute-hcenter", AlignHorizontalDistributeCenter],
+  ["layer.distribute-right", AlignHorizontalDistributeEnd],
+  ["layer.distribute-hspace", AlignHorizontalSpaceAround],
+  ["layer.distribute-top", AlignVerticalDistributeStart],
+  ["layer.distribute-vcenter", AlignVerticalDistributeCenter],
+  ["layer.distribute-bottom", AlignVerticalDistributeEnd],
+  ["layer.distribute-vspace", AlignVerticalSpaceAround],
+];
+
+/** Align and Distribute buttons of the Move tool (the Layer menu's commands). */
+function AlignButtons() {
+  // Re-render when the layers or the selection change, for the enabled state.
+  useDocs((s) => (s.active === null ? null : s.docs[s.active]?.info));
+  const button = ([id, I]: [ActionId, LucideIcon], kind: string) => (
+    <IconButton key={id} label={`${kind} ${ACTIONS[id].label}`} side="bottom" disabled={!isEnabled(id)} onClick={() => runAction(id)} className="h-6 w-6">
+      <I size={14} />
+    </IconButton>
+  );
+  return (
+    <span className="flex items-center gap-0.5" role="group" aria-label="Align and distribute">
+      {ALIGN_BUTTONS.map((b) => button(b, "Align"))}
+      <span className="mx-1 h-4 w-px bg-line" />
+      {DISTRIBUTE_BUTTONS.map((b) => button(b, "Distribute"))}
+    </span>
+  );
+}
+
 function ToolSpecific() {
   const tool = useTools((s) => s.tool);
   const o = useTools((s) => s.options);
@@ -151,6 +213,8 @@ function ToolSpecific() {
   const crop = useCropUi();
   const liquify = useLiquifyUi((s) => s.active);
   const redraw = () => window.dispatchEvent(new Event("rv-redraw"));
+  const doc = useDocs((s) => s.active);
+  const [pathOp, setPathOp] = useState<PathOp>("combine");
 
   const k = brushKey(tool);
   if (k) {
@@ -460,8 +524,33 @@ function ToolSpecific() {
     case "pen":
       return (
         <Group>
-          <Segmented ariaLabel="Pen mode" value={o.pen.mode} onChange={(mode) => set("pen", { mode })} options={[{ value: "shape", label: "Shape" }, { value: "selection", label: "Selection" }]} />
+          <Segmented
+            ariaLabel="Pen mode"
+            value={o.pen.mode}
+            onChange={(mode) => set("pen", { mode })}
+            options={[
+              { value: "shape", label: "Shape" },
+              { value: "path", label: "Path" },
+              { value: "selection", label: "Selection" },
+            ]}
+          />
+          {o.pen.mode === "path" && (
+            <>
+              <Select ariaLabel="Path operation" value={o.pen.op} onChange={(op) => set("pen", { op })} options={PATH_OPS} />
+              <Check label="Auto Add/Delete" checked={o.pen.autoAddDelete} onChange={(autoAddDelete) => set("pen", { autoAddDelete })} title="Clicking a segment of the active path adds an anchor; clicking an anchor deletes it" />
+            </>
+          )}
           <span className="text-[11px] text-muted">Click to add points, drag to curve · click the first point or press Enter to finish · Esc cancels</span>
+        </Group>
+      );
+    case "path-select":
+    case "direct-select":
+      return (
+        <Group>
+          {tool === "path-select" && <Select ariaLabel="Path operation" value={pathOp} onChange={(op) => { if (doc && setSelectedOp(doc, op)) setPathOp(op); }} options={PATH_OPS} />}
+          <span className="text-[11px] text-muted">
+            {tool === "path-select" ? "Click a subpath to select it, Shift adds · drag moves, Alt-drag copies · Delete removes" : "Click anchors or segments, Shift adds · drag handles, Alt breaks a smooth point · Alt-click an anchor makes a corner, Alt-drag pulls handles"}
+          </span>
         </Group>
       );
     case "liquify":
@@ -502,7 +591,13 @@ function ToolSpecific() {
     case "patch":
       return <span className="text-[11px] text-muted">Draw around the area to repair, then drag the selection onto clean texture.</span>;
     case "move":
-      return <span className="text-[11px] text-muted">Drag to move the selected layers (or the selected pixels) · arrow keys nudge by 1 px (Shift: 10 px) · drag from the rulers to add guides</span>;
+      return (
+        <Group>
+          <AlignButtons />
+          <Check label="Align to canvas" checked={o.move.alignToCanvas} onChange={(alignToCanvas) => set("move", { alignToCanvas })} title="Align buttons use the canvas instead of the selection or the selected layers" />
+          <span className="text-[11px] text-muted">Drag to move the selected layers (or the selected pixels) · arrow keys nudge by 1 px (Shift: 10 px) · drag from the rulers to add guides</span>
+        </Group>
+      );
     case "hand":
       return <span className="text-[11px] text-muted">Drag to pan · hold Space with any tool</span>;
     case "zoom":
