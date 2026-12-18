@@ -118,8 +118,86 @@ pub struct TextContent {
     pub origin: (f32, f32),
     /// Optional paragraph box width (word wrapping); `None` = point text.
     pub box_width: Option<f32>,
+    /// Paragraph box height: lines that do not fit are hidden (overset).
+    pub box_height: Option<f32>,
+    /// Styled ranges of `text` (UTF-16 offsets, sorted, disjoint); the
+    /// rest uses `style`. A paragraph's settings come from the style of
+    /// its first character.
+    pub runs: Vec<TextRun>,
+    /// Type on a path: the text follows the path's first subpath.
+    pub path: Option<TextPath>,
+    /// Warp Text envelope.
+    pub warp: Option<TextWarp>,
     pub cache: RasterContent,
     pub cache_valid: bool,
+    /// Derived layout facts, set with the cache (`None` until laid out).
+    pub layout: Option<TextLayout>,
+}
+
+/// Where a text layer's lines went, as laid out by `engine-text`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct TextLayout {
+    /// Layout box (x, y, w, h) in document space.
+    pub bounds: [f32; 4],
+    pub lines: u32,
+    /// Lines are hidden below the paragraph box.
+    pub overset: bool,
+}
+
+/// Most styled runs in one text layer.
+pub const MAX_TEXT_RUNS: usize = 10_000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextRun {
+    /// UTF-16 code unit offsets into the text, `start < end`.
+    pub start: u32,
+    pub end: u32,
+    pub style: TextStyle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextPath {
+    pub path: crate::paths::VectorPath,
+    /// Where the text starts, in pixels along the path.
+    #[serde(default)]
+    pub offset: f32,
+    /// Runs the other way, on the other side of the path.
+    #[serde(default)]
+    pub flip: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WarpStyle {
+    Arc,
+    ArcLower,
+    ArcUpper,
+    Arch,
+    Bulge,
+    ShellLower,
+    ShellUpper,
+    Flag,
+    Wave,
+    Fish,
+    Rise,
+    Fisheye,
+    Inflate,
+    Squeeze,
+    Twist,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextWarp {
+    pub style: WarpStyle,
+    /// Bend along the vertical axis instead of the horizontal one.
+    #[serde(default)]
+    pub vertical: bool,
+    /// −1 to 1 (Photoshop's −100 % to 100 %).
+    pub bend: f32,
+    #[serde(default)]
+    pub horizontal_distortion: f32,
+    #[serde(default)]
+    pub vertical_distortion: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,10 +217,148 @@ pub struct TextStyle {
     pub italic: bool,
     #[serde(default)]
     pub baseline_shift: f32,
+    /// Tracking in thousandths of an em, added to `letter_spacing`.
+    #[serde(default)]
+    pub tracking: f32,
+    #[serde(default = "unit_scale")]
+    pub horizontal_scale: f32,
+    #[serde(default = "unit_scale")]
+    pub vertical_scale: f32,
+    #[serde(default)]
+    pub kerning: TextKerning,
+    #[serde(default)]
+    pub caps: TextCaps,
+    #[serde(default)]
+    pub position: TextPosition,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    #[serde(default)]
+    pub features: OpenTypeFeatures,
+    // Paragraph settings (read from a paragraph's first character).
+    #[serde(default)]
+    pub indent_left: f32,
+    #[serde(default)]
+    pub indent_right: f32,
+    #[serde(default)]
+    pub indent_first: f32,
+    #[serde(default)]
+    pub space_before: f32,
+    #[serde(default)]
+    pub space_after: f32,
+}
+
+impl TextStyle {
+    /// A plain style: the given font and size, black, 120 % leading.
+    pub fn new(font_family: impl Into<String>, font_size: f32) -> Self {
+        TextStyle {
+            font_family: font_family.into(),
+            font_size,
+            color: Rgba::BLACK,
+            line_height: one(),
+            letter_spacing: 0.0,
+            align: TextAlign::Left,
+            bold: false,
+            italic: false,
+            baseline_shift: 0.0,
+            tracking: 0.0,
+            horizontal_scale: 1.0,
+            vertical_scale: 1.0,
+            kerning: TextKerning::Metrics,
+            caps: TextCaps::Normal,
+            position: TextPosition::Normal,
+            underline: false,
+            strikethrough: false,
+            features: OpenTypeFeatures::default(),
+            indent_left: 0.0,
+            indent_right: 0.0,
+            indent_first: 0.0,
+            space_before: 0.0,
+            space_after: 0.0,
+        }
+    }
 }
 
 fn one() -> f32 {
     1.2
+}
+
+fn unit_scale() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextKerning {
+    /// The font's kerning (OpenType `kern`).
+    #[default]
+    Metrics,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextCaps {
+    #[default]
+    Normal,
+    All,
+    Small,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextPosition {
+    #[default]
+    Normal,
+    Superscript,
+    Subscript,
+}
+
+/// OpenType features that can be switched per character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenTypeFeatures {
+    /// Standard and contextual ligatures (`liga`, `clig`).
+    pub ligatures: bool,
+    /// Contextual alternates (`calt`).
+    pub contextual: bool,
+    /// Discretionary ligatures (`dlig`).
+    pub discretionary: bool,
+    /// Swash (`swsh`).
+    pub swash: bool,
+    /// Stylistic alternates (`salt`).
+    pub stylistic: bool,
+    /// Titling alternates (`titl`).
+    pub titling: bool,
+    /// Ordinals (`ordn`).
+    pub ordinals: bool,
+    /// Fractions (`frac`).
+    pub fractions: bool,
+    /// Old-style figures (`onum`).
+    pub oldstyle: bool,
+    /// Tabular figures (`tnum`).
+    pub tabular: bool,
+    /// Stylistic sets `ss01`–`ss20` (bit 0 is `ss01`).
+    pub stylistic_sets: u32,
+}
+
+impl Default for OpenTypeFeatures {
+    fn default() -> Self {
+        OpenTypeFeatures {
+            ligatures: true,
+            contextual: true,
+            discretionary: false,
+            swash: false,
+            stylistic: false,
+            titling: false,
+            ordinals: false,
+            fractions: false,
+            oldstyle: false,
+            tabular: false,
+            stylistic_sets: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,6 +368,12 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+    /// Justified, last line aligned left (paragraph text).
+    JustifyLeft,
+    JustifyCenter,
+    JustifyRight,
+    /// Justified, last line included.
+    JustifyAll,
 }
 
 /// Vector path command list (document space).

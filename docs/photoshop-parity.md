@@ -2,7 +2,7 @@
 
 Goal: RasterVeil should do what a working photographer or designer uses Photoshop for, without the features that rely on generative AI or learned models. Generative Fill and Expand, Neural Filters, Sky Replacement, Object Selection, Select Subject and Remove Background are out of scope. Every feature below uses classical image processing.
 
-Last reviewed: 2026-12-15. The status columns describe the code on `main`.
+Last reviewed: 2026-12-18. The status columns describe the code on `main`.
 
 ## Already comparable
 
@@ -17,6 +17,7 @@ Last reviewed: 2026-12-15. The status columns describe the code on `main`.
 | Automation | Actions panel (record, play, stop steps, dialog toggles, tool recording, sets saved to files), Batch on files, folders or open documents |
 | Selection | Quick Selection, Select and Mask (edge refinement, smooth, feather, contrast, shift edge, color decontamination, output to selection, layer mask or new layer), Color Range, feather, expand, contract, border, smooth, transparency and mask as selection, alpha channels, Save/Load Selection, Quick Mask, luminosity selection |
 | Engine | Multithreaded WebAssembly, WebGPU compositing and filters, deterministic results across thread counts |
+| Type | Point and paragraph text with overset detection, per-range UTF-16 styling, Character and Paragraph panels, OpenType features (`liga`, `calt`, `dlig`, `swsh`, `salt`, `titl`, `ordn`, `frac`, `onum`, `tnum`, `ss01`–`ss20`), Type on a Path, Warp Text (15 styles), Create Work Path and Convert to Shape |
 
 ## Gaps, in order of work
 
@@ -33,8 +34,8 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Done (no Localized Color Clusters in Replace Color; HDR Toning works on a layer, without Smooth Edges or presets) |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Done (ABR textures not imported; no Noise, Wet Edges or Height texture modes; Mixer Brush reloaded each stroke; no Find Edges in the Background Eraser; no tool presets) |
 | 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done, except Lab Color and CMYK Color as editing modes (CMYK works as a soft proof, a readout and an export; no Black Point Compensation) |
-| 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done |
-| 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Planned |
+| 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done (layer comps are not written to PSD; artboards live on a finite canvas that grows to hold them) |
+| 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (no vertical type, optical kerning, hyphenation, or editable PSD `TySh` text) |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Planned |
 | 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Planned |
 | 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Planned |
@@ -125,3 +126,14 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - View ▸ Proof Setup… (the user's own CMYK printer or press profile, kept in the browser), Proof Colors (Ctrl+Y) and Gamut Warning (Shift+Ctrl+Y), on the CPU and WebGPU views alike. The Info panel reads CMYK, and Export As writes CMYK TIFF and flattened CMYK PSD files.
 - No CMYK profile is bundled, and no Adobe palettes or ink libraries: Pantone duotone presets and Photoshop's Perceptual and Selective palettes are proprietary.
 - Algorithms, differences from Photoshop and tests: [algorithms/apply-image.md](algorithms/apply-image.md), [algorithms/image-modes.md](algorithms/image-modes.md), [algorithms/soft-proofing.md](algorithms/soft-proofing.md).
+
+### Type
+
+- Window ▸ Character and Window ▸ Paragraph, plus the Type menu: font family (bundled Roboto/Lato or local TTF/OTF/TTC), size, leading, kerning (Metrics or 0), tracking (thousandths of an em), horizontal and vertical scale, baseline shift, color, faux bold/italic, All Caps, Small Caps, Superscript, Subscript, Underline, Strikethrough, and OpenType features (`liga`/`clig`, `calt`, `dlig`, `swsh`, `salt`, `titl`, `ordn`, `frac`, `onum`, `tnum`, and stylistic sets `ss01`–`ss20`).
+- Per-range styling: selecting characters inside the Type tool's editor applies Character panel edits to that range; paragraph settings (7 alignments including justification, left/right/first-line indents, space before/after) apply per paragraph.
+- Paragraph text boxes: drag with the Type tool to create a box, resize on canvas with handles, convert between Point Text and Paragraph Text, and detect overset text (`+` marker on canvas and notice in Paragraph/Properties).
+- Type on a Path: click an active path with the Type tool (or use Type ▸ Put Text on Active Path) to set text along a curve, with start offset, Flip across path and Release Text from Path.
+- Type ▸ Warp Text…: 15 envelope styles (Arc through Twist) with horizontal/vertical orientation, bend and horizontal/vertical distortion, previewed live on the canvas.
+- Type ▸ Create Work Path and Convert to Shape extract glyph outlines (including warped or path-placed text).
+- Projects (`.rvl` 1.3) keep all type settings losslessly; PSD exports text layers rasterized.
+- Algorithms, differences from Photoshop and tests: [algorithms/type.md](algorithms/type.md).

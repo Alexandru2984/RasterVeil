@@ -11,8 +11,10 @@ import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
 import { setDocProof, useProof } from "../state/proof";
-import { activeTarget, setActivePath } from "../state/paths";
+import { activeTarget, loadPath, setActivePath } from "../state/paths";
 import { addVectorMaskFromPath, canAddVectorMask } from "./pathActions";
+import { loadUserFont } from "../lib/fonts";
+import { useTextEdit } from "../tools/vector";
 
 export interface Action {
   label: string;
@@ -38,6 +40,16 @@ const hasLayer = () => {
 const rasterLayer = () => {
   const d = activeDoc();
   return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "raster";
+};
+const textLayer = () => {
+  const d = activeDoc();
+  return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "text";
+};
+const activeTextInfo = () => {
+  const d = activeDoc();
+  if (!d || d.info.session !== "none") return null;
+  const l = activeLayer(d.info);
+  return l?.kind === "text" ? (l.text ?? null) : null;
 };
 const hasSelection = () => !!activeDoc()?.info.selection.active && idle();
 /** A raster or smart object layer whose pixels (not a mask) are targeted. */
@@ -440,6 +452,104 @@ export const ACTIONS = {
   "layer.stamp-visible": { label: "Stamp Visible", shortcut: "Mod+Alt+Shift+E", enabled: idle, run: () => exec({ cmd: "stamp-visible" }, "Merging…") },
   "layer.flatten": { label: "Flatten Image", enabled: idle, run: () => exec({ cmd: "flatten", matte: useTools.getState().background }, "Flattening…") },
 
+  // ---- type
+  "type.warp": {
+    label: "Warp Text…",
+    enabled: () => {
+      const s = useTextEdit.getState().session;
+      const d = activeDoc();
+      if (s && d && s.doc === d.id) return s.path === null;
+      const t = activeTextInfo();
+      return t !== null && t.path === null;
+    },
+    run: () => {
+      const s = useTextEdit.getState().session;
+      const d = activeDoc();
+      useUi.getState().openDialog({ kind: "warp-text", layer: s && d && s.doc === d.id ? undefined : (d?.info.activeLayer ?? undefined) });
+    },
+  },
+  "type.to-paragraph": {
+    label: "Convert to Paragraph Text",
+    enabled: () => {
+      const t = activeTextInfo();
+      return t !== null && t.path === null && t.boxWidth === null;
+    },
+    run: () => {
+      const t = activeTextInfo();
+      if (!t) return;
+      const b = t.layout?.bounds;
+      const w = Math.max(120, Math.ceil((b?.[2] ?? 240) + 16));
+      const h = Math.max(48, Math.ceil((b?.[3] ?? t.style.font_size * t.style.line_height * 2) + 16));
+      return exec({ cmd: "edit-text", id: layerId(), box_width: w, box_height: h, label: "Convert to Paragraph Text" });
+    },
+  },
+  "type.to-point": {
+    label: "Convert to Point Text",
+    enabled: () => {
+      const t = activeTextInfo();
+      return t !== null && t.path === null && t.boxWidth !== null;
+    },
+    run: () => exec({ cmd: "edit-text", id: layerId(), box_width: null, box_height: null, label: "Convert to Point Text" }),
+  },
+  "type.on-path": {
+    label: "Put Text on Active Path",
+    enabled: () => {
+      const d = activeDoc();
+      return textLayer() && !!d && activeTarget(d) !== null;
+    },
+    run: async () => {
+      const d = doc();
+      const target = activeTarget(d);
+      if (!target) return;
+      const vp = await loadPath(d, target);
+      if (!vp || vp.commands.length < 2) {
+        useUi.getState().notify("warning", "The active path has no segments.");
+        return;
+      }
+      await exec({ cmd: "edit-text", id: layerId(), path: { path: vp, offset: 0, flip: false }, box_width: null, box_height: null, warp: null, label: "Type on a Path" });
+    },
+  },
+  "type.release-path": {
+    label: "Release Text from Path",
+    enabled: () => {
+      const t = activeTextInfo();
+      return t !== null && t.path !== null;
+    },
+    run: () => exec({ cmd: "edit-text", id: layerId(), path: null, label: "Release Text from Path" }),
+  },
+  "type.work-path": {
+    label: "Create Work Path",
+    enabled: textLayer,
+    run: async () => {
+      const d = doc();
+      const r = await runOn(d.id, { cmd: "text-to-work-path", id: layerId() });
+      if (r && typeof r.value === "number") setActivePath(d.id, { doc: r.value });
+    },
+  },
+  "type.to-shape": {
+    label: "Convert to Shape",
+    enabled: textLayer,
+    run: () => exec({ cmd: "text-to-shape", id: layerId() }),
+  },
+  "type.rasterize": {
+    label: "Rasterize Type Layer",
+    enabled: textLayer,
+    run: () => exec({ cmd: "rasterize", id: layerId() }),
+  },
+  "type.load-font": {
+    label: "Load Font…",
+    run: () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".ttf,.otf,.ttc,font/ttf,font/otf,font/collection";
+      input.onchange = () => {
+        const f = input.files?.[0];
+        if (f) void loadUserFont(f);
+      };
+      input.click();
+    },
+  },
+
   // ---- select
   "select.all": { label: "All", shortcut: "Mod+A", enabled: idle, run: () => exec({ cmd: "select-all" }) },
   "select.deselect": { label: "Deselect", shortcut: "Mod+D", enabled: hasSelection, run: () => exec({ cmd: "deselect" }) },
@@ -494,6 +604,8 @@ export const ACTIONS = {
   "window.brush-settings": { label: "Brush Settings", shortcut: "F5", checked: () => useUi.getState().panels["brush-settings"], run: () => useUi.getState().togglePanel("brush-settings") },
   "window.history": { label: "History", checked: () => useUi.getState().panels.history, run: () => useUi.getState().togglePanel("history") },
   "window.properties": { label: "Properties", checked: () => useUi.getState().panels.properties, run: () => useUi.getState().togglePanel("properties") },
+  "window.character": { label: "Character", checked: () => useUi.getState().panels.character, run: () => useUi.getState().togglePanel("character") },
+  "window.paragraph": { label: "Paragraph", checked: () => useUi.getState().panels.paragraph, run: () => useUi.getState().togglePanel("paragraph") },
   "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
   "window.histogram": { label: "Histogram", checked: () => useUi.getState().panels.histogram, run: () => useUi.getState().togglePanel("histogram") },
   "window.navigator": { label: "Navigator", checked: () => useUi.getState().panels.navigator, run: () => useUi.getState().togglePanel("navigator") },

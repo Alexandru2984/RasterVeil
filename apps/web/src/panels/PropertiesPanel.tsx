@@ -1,46 +1,18 @@
-import type { Adjustment, Artboard, Command, FillContent, LayerInfo, Rgba, StrokeStyle, TextStyle } from "@rasterveil/wasm-bridge";
-import { useEffect, useRef, useState } from "react";
+import type { Adjustment, Artboard, FillContent, LayerInfo, Rgba, StrokeStyle } from "@rasterveil/wasm-bridge";
+import { AlertTriangle } from "lucide-react";
+import { useEffect, useState } from "react";
 import { adjustmentDef } from "../menus/catalog";
-import { Preview, run } from "../state/actions";
+import { run } from "../state/actions";
 import { layerById, useActiveDoc, type DocEntry } from "../state/docs";
+import { setActivePath } from "../state/paths";
 import { useUi } from "../state/ui";
 import { AdjustmentEditor } from "../dialogs/editors";
 import { ArtboardBackground, RectFields } from "../dialogs/ArtboardDialogs";
 import { ColorPicker } from "../ui/ColorPicker";
 import { Button, Check, NumberInput, Section, Segmented, Select, Slider } from "../ui/controls";
 import { colorSpaceLabel, toCss } from "../lib/color";
-
-/**
- * Live editing: intermediate changes go through a preview session and the
- * final value is committed as one history step.
- */
-function useLiveEdit(label: string) {
-  const ref = useRef<Preview | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      // Panel unmounted mid-drag: keep the edit.
-      void ref.current?.commit();
-    },
-    [],
-  );
-  return (cmd: Command, final: boolean) => {
-    if (timer.current) clearTimeout(timer.current);
-    if (!ref.current) {
-      const p = new Preview(label);
-      ref.current = p;
-      void p.begin().then((ok) => ok && p.update(cmd));
-    } else ref.current.update(cmd);
-    if (final) {
-      // Commit after the latest update is applied.
-      timer.current = setTimeout(() => {
-        const p = ref.current;
-        ref.current = null;
-        void p?.commit();
-      }, 0);
-    }
-  };
-}
+import { applyStylePatch, spliceRuns, WARP_LABELS, type TextStylePatch } from "../lib/textRuns";
+import { useLiveEdit } from "./textControl";
 
 function AdjustmentProps({ layer }: { layer: LayerInfo }) {
   const adj = layer.adjustment;
@@ -98,13 +70,27 @@ function FillProps({ layer }: { layer: LayerInfo }) {
 }
 
 function TextProps({ layer }: { layer: LayerInfo }) {
+  const d = useActiveDoc();
   const t = layer.text;
   const [text, setText] = useState(t?.text ?? "");
   useEffect(() => setText(t?.text ?? ""), [t?.text]);
   const live = useLiveEdit("Edit Type");
   if (!t) return null;
   const style = t.style;
-  const setStyle = (p: Partial<TextStyle>, final = true) => live({ cmd: "edit-text", id: layer.id, style: { ...style, ...p } }, final);
+  const setStyle = (p: TextStylePatch, final = true) => {
+    const next = applyStylePatch(t.text, style, t.runs ?? [], p, null);
+    live({ cmd: "edit-text", id: layer.id, style: next.style, runs: next.runs }, final);
+  };
+  const commitContent = () => {
+    if (text === t.text || !text.trim()) return;
+    const runs = spliceRuns(t.runs ?? [], t.text, text, style);
+    void run({ cmd: "edit-text", id: layer.id, text, runs });
+  };
+  const createWorkPath = () => {
+    void run({ cmd: "text-to-work-path", id: layer.id }).then((r) => {
+      if (d && r && typeof r.value === "number") setActivePath(d.id, { doc: r.value });
+    });
+  };
   return (
     <div className="grid gap-2 p-3">
       <textarea
@@ -112,35 +98,96 @@ function TextProps({ layer }: { layer: LayerInfo }) {
         rows={3}
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}
-        onBlur={() => text !== t.text && text.trim() && void run({ cmd: "edit-text", id: layer.id, text })}
+        onBlur={commitContent}
         onKeyDown={(e) => e.stopPropagation()}
         className="w-full resize-y rounded border border-line bg-input px-2 py-1 text-xs text-fg outline-none focus:border-accent"
       />
       <div className="grid grid-cols-2 gap-2 text-[11px] text-muted">
         <label className="flex items-center gap-1">
           Size
-          <NumberInput ariaLabel="Font size" value={style.font_size} min={1} max={2000} decimals={1} unit="px" onChange={(font_size) => setStyle({ font_size })} />
+          <NumberInput ariaLabel="Font size" value={style.font_size} min={0.5} max={5000} decimals={1} unit="px" onChange={(font_size) => setStyle({ font_size })} />
         </label>
         <label className="flex items-center gap-1">
           Leading
-          <NumberInput ariaLabel="Line height" value={style.line_height} min={0.5} max={4} step={0.05} decimals={2} onChange={(line_height) => setStyle({ line_height })} />
+          <NumberInput ariaLabel="Line height" value={style.line_height} min={0.1} max={10} step={0.05} decimals={2} onChange={(line_height) => setStyle({ line_height })} />
         </label>
         <label className="flex items-center gap-1">
           Tracking
-          <NumberInput ariaLabel="Letter spacing" value={style.letter_spacing} min={-50} max={200} decimals={1} unit="px" onChange={(letter_spacing) => setStyle({ letter_spacing })} />
+          <NumberInput ariaLabel="Tracking" value={style.tracking} min={-1000} max={10000} step={10} decimals={0} onChange={(tracking) => setStyle({ tracking })} />
         </label>
         <label className="flex items-center gap-1">
           Shift
-          <NumberInput ariaLabel="Baseline shift" value={style.baseline_shift} min={-500} max={500} decimals={1} unit="px" onChange={(baseline_shift) => setStyle({ baseline_shift })} />
+          <NumberInput ariaLabel="Baseline shift" value={style.baseline_shift} min={-10000} max={10000} decimals={1} unit="px" onChange={(baseline_shift) => setStyle({ baseline_shift })} />
         </label>
       </div>
       <div className="flex items-center gap-2">
-        <Segmented ariaLabel="Alignment" value={style.align} onChange={(align) => setStyle({ align })} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} />
+        <Segmented
+          ariaLabel="Alignment"
+          value={style.align}
+          onChange={(align) => setStyle({ align })}
+          options={[
+            { value: "left", label: "Left" },
+            { value: "center", label: "Center" },
+            { value: "right", label: "Right" },
+          ]}
+        />
         <Check label="Bold" checked={style.bold} onChange={(bold) => setStyle({ bold })} />
         <Check label="Italic" checked={style.italic} onChange={(italic) => setStyle({ italic })} />
       </div>
       <div className="text-[11px] text-muted">
-        Font: <span className="text-fg">{style.font_family}</span> · {t.boxWidth ? `paragraph box ${Math.round(t.boxWidth)} px` : "point text"}
+        Font: <span className="text-fg">{style.font_family}</span> ·{" "}
+        {t.path
+          ? "type on a path"
+          : t.boxWidth !== null
+            ? `paragraph ${Math.round(t.boxWidth)}${t.boxHeight !== null ? ` × ${Math.round(t.boxHeight)}` : ""} px`
+            : "point text"}
+        {t.warp && ` · ${WARP_LABELS[t.warp.style]}`}
+        {(t.runs?.length ?? 0) > 0 && ` · ${t.runs.length} styled ${t.runs.length === 1 ? "run" : "runs"}`}
+      </div>
+      {t.layout?.overset && (
+        <div className="flex items-center gap-1.5 rounded bg-danger/15 px-2 py-1 text-[11px] text-fg" role="status">
+          <AlertTriangle size={12} className="shrink-0 text-danger" />
+          <span>Overset text: hidden lines below the box.</span>
+        </div>
+      )}
+      {t.path && (
+        <div className="grid gap-2 rounded border border-line bg-panel-2 p-2 text-[11px] text-muted">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5">
+              Path offset
+              <NumberInput
+                ariaLabel="Path offset"
+                className="w-16"
+                value={t.path.offset}
+                min={-100000}
+                max={100000}
+                step={5}
+                decimals={0}
+                unit="px"
+                onChange={(offset) => t.path && live({ cmd: "edit-text", id: layer.id, path: { ...t.path, offset }, label: "Text Path Offset" }, true)}
+              />
+            </label>
+            <Check
+              label="Flip"
+              checked={t.path.flip}
+              onChange={(flip) => t.path && void run({ cmd: "edit-text", id: layer.id, path: { ...t.path, flip }, label: "Flip Text on Path" })}
+            />
+          </div>
+          <Button onClick={() => void run({ cmd: "edit-text", id: layer.id, path: null, label: "Release Text from Path" })}>
+            Release from path
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {!t.path && (
+          <Button onClick={() => useUi.getState().openDialog({ kind: "warp-text", layer: layer.id })}>
+            {t.warp ? `Warp: ${WARP_LABELS[t.warp.style]}…` : "Warp Text…"}
+          </Button>
+        )}
+        <Button onClick={() => !useUi.getState().panels.character && useUi.getState().togglePanel("character")}>Character</Button>
+        <Button onClick={() => !useUi.getState().panels.paragraph && useUi.getState().togglePanel("paragraph")}>Paragraph</Button>
+        <Button onClick={createWorkPath}>Create Work Path</Button>
+        <Button onClick={() => void run({ cmd: "text-to-shape", id: layer.id })}>Convert to Shape</Button>
       </div>
       <ColorPicker value={style.color} onChange={(color, final) => setStyle({ color }, final)} />
     </div>

@@ -16,6 +16,7 @@ import { LayerCompsPanel } from "../panels/LayerCompsPanel";
 import { LayersPanel } from "../panels/LayersPanel";
 import { ColorPanel, HistogramPanel, HistoryPanel, InfoPanel, NavigatorPanel } from "../panels/Panels";
 import { PropertiesPanel } from "../panels/PropertiesPanel";
+import { CharacterPanel, ParagraphPanel } from "../panels/TypePanels";
 import { cx } from "../ui/controls";
 
 export function DocTabs() {
@@ -126,6 +127,8 @@ const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "color", render: () => <ColorPanel /> },
   { id: "histogram", render: () => <HistogramPanel /> },
   { id: "properties", render: () => <PropertiesPanel /> },
+  { id: "character", render: () => <CharacterPanel /> },
+  { id: "paragraph", render: () => <ParagraphPanel /> },
   { id: "info", render: () => <InfoPanel /> },
   { id: "history", render: () => <HistoryPanel /> },
   { id: "actions", render: () => <ActionsPanel /> },

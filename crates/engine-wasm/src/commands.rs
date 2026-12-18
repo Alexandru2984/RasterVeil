@@ -9,7 +9,9 @@ use engine_core::geom::{IRect, Point};
 use engine_core::ids::LayerId;
 use engine_core::pixel::{BitDepth, Rgba};
 use engine_document::effects::LayerEffect;
-use engine_document::layer::{FillContent, Locks, PathCmd, SmartFilter, StrokeStyle, TextStyle};
+use engine_document::layer::{
+    FillContent, Locks, PathCmd, SmartFilter, StrokeStyle, TextPath, TextRun, TextStyle, TextWarp,
+};
 use engine_document::paths::VectorPath;
 use engine_filters::resample::Filter as Resample;
 use engine_filters::tonal::AutoOptions;
@@ -566,18 +568,49 @@ pub enum Command {
         text: String,
         style: TextStyle,
         origin: (f32, f32),
+        #[serde(default)]
         box_width: Option<f32>,
+        #[serde(default)]
+        box_height: Option<f32>,
+        #[serde(default)]
+        runs: Vec<TextRun>,
+        #[serde(default)]
+        path: Option<TextPath>,
+        #[serde(default)]
+        warp: Option<TextWarp>,
+        #[serde(default)]
         above: Option<LayerId>,
     },
     EditText {
         id: LayerId,
+        #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
         style: Option<TextStyle>,
+        #[serde(default)]
         origin: Option<(f32, f32)>,
         /// Absent: keep; `null`: point text; number: box text.
         #[serde(default, deserialize_with = "double_option")]
         box_width: Option<Option<f32>>,
+        /// Absent: keep; `null`: auto height; number: fixed height (overset).
+        #[serde(default, deserialize_with = "double_option")]
+        box_height: Option<Option<f32>>,
+        #[serde(default)]
+        runs: Option<Vec<TextRun>>,
+        /// Absent: keep; `null`: release from path; value: type on a path.
+        #[serde(default, deserialize_with = "double_option")]
+        path: Option<Option<TextPath>>,
+        /// Absent: keep; `null`: remove warp; value: set warp.
+        #[serde(default, deserialize_with = "double_option")]
+        warp: Option<Option<TextWarp>>,
+        /// Optional history label (defaults to "Edit Type").
+        #[serde(default)]
+        label: Option<String>,
     },
+    /// Type ▸ Create Work Path: turns glyph outlines into the work path; returns its id.
+    TextToWorkPath { id: LayerId },
+    /// Type ▸ Convert to Shape: replaces a text layer with a shape layer of its outlines.
+    TextToShape { id: LayerId },
     AddShape {
         name: Option<String>,
         shape: ShapeSpec,

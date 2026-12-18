@@ -38,6 +38,11 @@ Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradie
 - **Edit ▸ Define Brush Preset / Define Pattern** from the selection. Patterns fill (Edit ▸ Fill, the paint bucket), stamp and texture brushes.
 - Tips and patterns are stored in the browser on this device (IndexedDB) and never uploaded.
 
+### Type
+- **Character and Paragraph panels:** bundled Roboto/Lato or local TTF/OTF/TTC fonts, per-range character styling, tracking, kerning, horizontal/vertical scaling, baseline shift, All/Small Caps, superscript/subscript, underline/strikethrough, OpenType features (`liga`, `calt`, `dlig`, `swsh`, `salt`, `titl`, `ordn`, `frac`, `onum`, `tnum`, `ss01`–`ss20`), paragraph indents, paragraph spacing and justified alignment.
+- **Paragraph boxes:** drag to size, resize with canvas handles, convert between point and paragraph text, with overset detection.
+- **Type on a Path and Warp Text:** set type along any active path (offset, flip, release), deform text with 15 Warp Text styles previewed live, and convert text to a Work Path or vector Shape layer. See [docs/algorithms/type.md](docs/algorithms/type.md).
+
 ### Adjustments
 Brightness/contrast, levels, curves, exposure, vibrance, hue/saturation, color balance, white balance, black & white, photo filter, channel mixer, selective color, invert, threshold, posterize, gradient map, and 3D LUTs (`.cube`).
 

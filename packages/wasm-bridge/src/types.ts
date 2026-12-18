@@ -405,7 +405,26 @@ export type EffectType = LayerEffect["type"];
 
 export type FillContent = { type: "solid"; color: Rgba } | ({ type: "gradient" } & GradientFill);
 
-export type TextAlign = "left" | "center" | "right";
+export type TextAlign = "left" | "center" | "right" | "justify-left" | "justify-center" | "justify-right" | "justify-all";
+
+export type TextKerning = "metrics" | "none";
+export type TextCaps = "normal" | "all" | "small";
+export type TextPosition = "normal" | "superscript" | "subscript";
+
+export interface OpenTypeFeatures {
+  ligatures: boolean;
+  contextual: boolean;
+  discretionary: boolean;
+  swash: boolean;
+  stylistic: boolean;
+  titling: boolean;
+  ordinals: boolean;
+  fractions: boolean;
+  oldstyle: boolean;
+  tabular: boolean;
+  /** Bitmask of stylistic sets `ss01`–`ss20` (bit 0 is `ss01`). */
+  stylistic_sets: number;
+}
 
 export interface TextStyle {
   font_family: string;
@@ -417,6 +436,85 @@ export interface TextStyle {
   bold: boolean;
   italic: boolean;
   baseline_shift: number;
+  /** Tracking in thousandths of an em, added to `letter_spacing`. */
+  tracking: number;
+  horizontal_scale: number;
+  vertical_scale: number;
+  kerning: TextKerning;
+  caps: TextCaps;
+  position: TextPosition;
+  underline: boolean;
+  strikethrough: boolean;
+  features: OpenTypeFeatures;
+  indent_left: number;
+  indent_right: number;
+  indent_first: number;
+  space_before: number;
+  space_after: number;
+}
+
+export interface TextRun {
+  /** UTF-16 code unit offsets into `text`, `start < end`. */
+  start: number;
+  end: number;
+  style: TextStyle;
+}
+
+export interface TextPath {
+  path: VectorPath;
+  /** Start offset in pixels along the path. */
+  offset: number;
+  /** Runs the other way, on the other side of the path. */
+  flip: boolean;
+}
+
+export const WARP_STYLES = [
+  "arc",
+  "arc-lower",
+  "arc-upper",
+  "arch",
+  "bulge",
+  "shell-lower",
+  "shell-upper",
+  "flag",
+  "wave",
+  "fish",
+  "rise",
+  "fisheye",
+  "inflate",
+  "squeeze",
+  "twist",
+] as const;
+
+export type WarpStyle = (typeof WARP_STYLES)[number];
+
+export interface TextWarp {
+  style: WarpStyle;
+  vertical: boolean;
+  /** −1 to 1 (−100% to 100%). */
+  bend: number;
+  horizontal_distortion: number;
+  vertical_distortion: number;
+}
+
+export interface TextLayout {
+  /** Layout box `[x, y, w, h]` in document space. */
+  bounds: [number, number, number, number];
+  lines: number;
+  /** Lines are hidden below the paragraph box. */
+  overset: boolean;
+}
+
+export interface LayerTextInfo {
+  text: string;
+  style: TextStyle;
+  origin: [number, number];
+  boxWidth: number | null;
+  boxHeight: number | null;
+  runs: TextRun[];
+  path: TextPath | null;
+  warp: TextWarp | null;
+  layout: TextLayout | null;
 }
 
 export type PathCmd =
@@ -525,7 +623,7 @@ export interface LayerInfo {
   expanded?: boolean;
   adjustment?: Adjustment;
   fill?: FillContent;
-  text?: { text: string; style: TextStyle; origin: [number, number]; boxWidth: number | null };
+  text?: LayerTextInfo;
   shape?: { path: PathCmd[]; fill: Rgba | null; fillRule: "non-zero" | "even-odd"; stroke: StrokeStyle | null };
   smart?: {
     sourceName: string;

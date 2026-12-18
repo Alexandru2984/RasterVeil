@@ -1832,4 +1832,180 @@ mod tests {
             assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
         }
     }
+
+    #[test]
+    fn type_commands_paragraph_runs_path_warp_and_outlines() {
+        let mut h = EngineHost::new();
+        for f in ["Roboto-Regular", "Roboto-Bold"] {
+            let path = format!(
+                "{}/../../apps/web/public/fonts/{f}.ttf",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            h.register_font(std::fs::read(path).expect("bundled font"))
+                .expect("register font");
+        }
+        let doc = h.create_document("Type", 400, 300, None, None).expect("doc");
+        let base_style = json!({
+            "font_family": "Roboto",
+            "font_size": 28.0,
+            "color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0},
+            "line_height": 1.2,
+            "letter_spacing": 0.0,
+            "align": "justify-left",
+            "bold": false,
+            "italic": false,
+            "baseline_shift": 0.0,
+            "tracking": 20.0,
+            "horizontal_scale": 1.0,
+            "vertical_scale": 1.0,
+            "kerning": "metrics",
+            "caps": "normal",
+            "position": "normal",
+            "underline": false,
+            "strikethrough": false,
+            "features": {"ligatures": true, "contextual": true, "discretionary": false, "swash": false, "stylistic": false, "titling": false, "ordinals": false, "fractions": false, "oldstyle": false, "tabular": false, "stylistic_sets": 0},
+            "indent_left": 0.0,
+            "indent_right": 0.0,
+            "indent_first": 10.0,
+            "space_before": 0.0,
+            "space_after": 6.0
+        });
+        let mut red_bold = base_style.clone();
+        red_bold["bold"] = json!(true);
+        red_bold["color"] = json!({"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0});
+        red_bold["caps"] = json!("all");
+
+        let tid = exec(
+            &mut h,
+            doc,
+            json!({
+                "cmd": "add-text",
+                "text": "The quick brown fox jumps over the lazy dog",
+                "style": base_style,
+                "origin": [20.0, 20.0],
+                "box_width": 180.0,
+                "box_height": 42.0,
+                "runs": [{"start": 4, "end": 9, "style": red_bold}],
+            }),
+        )["value"]
+            .clone();
+
+        let text_of = |info: &serde_json::Value| {
+            info["layers"]
+                .as_array()
+                .and_then(|ls| ls.iter().find(|l| l["id"] == tid))
+                .expect("text layer")["text"]
+                .clone()
+        };
+        let info = h.info(doc).expect("info");
+        let t = text_of(&info);
+        assert_eq!(t["boxWidth"], json!(180.0));
+        assert_eq!(t["boxHeight"], json!(42.0));
+        assert_eq!(t["runs"].as_array().map(|a| a.len()), Some(1));
+        assert_eq!(t["layout"]["overset"], json!(true));
+
+        // Warp Text preserves box_width/box_height when omitted and records label.
+        exec(
+            &mut h,
+            doc,
+            json!({
+                "cmd": "edit-text",
+                "id": tid,
+                "warp": {"style": "arc", "vertical": false, "bend": 0.5, "horizontal_distortion": 0.0, "vertical_distortion": 0.0},
+                "label": "Warp Text"
+            }),
+        );
+        let info = h.info(doc).expect("info");
+        let t = text_of(&info);
+        assert_eq!(t["warp"]["style"], json!("arc"));
+        assert_eq!(t["boxHeight"], json!(42.0));
+        assert_eq!(info["history"]["labels"].as_array().and_then(|a| a.last()), Some(&json!("Warp Text")));
+
+        // Clearing box_height removes overset; null warp removes warp.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "edit-text", "id": tid, "box_height": null, "warp": null}),
+        );
+        let t = text_of(&h.info(doc).expect("info"));
+        assert!(t["boxHeight"].is_null());
+        assert!(t["warp"].is_null());
+        assert_eq!(t["layout"]["overset"], json!(false));
+
+        // Put text on a path, then release it.
+        exec(
+            &mut h,
+            doc,
+            json!({
+                "cmd": "edit-text",
+                "id": tid,
+                "path": {
+                    "path": {
+                        "commands": [
+                            {"op": "move-to", "x": 20.0, "y": 150.0},
+                            {"op": "line-to", "x": 380.0, "y": 150.0}
+                        ],
+                        "ops": ["combine"]
+                    },
+                    "offset": 12.0,
+                    "flip": true
+                }
+            }),
+        );
+        let t = text_of(&h.info(doc).expect("info"));
+        assert_eq!(t["path"]["offset"], json!(12.0));
+        assert_eq!(t["path"]["flip"], json!(true));
+        exec(&mut h, doc, json!({"cmd": "edit-text", "id": tid, "path": null}));
+        assert!(text_of(&h.info(doc).expect("info"))["path"].is_null());
+
+        // Create Work Path from glyph outlines.
+        let pid = exec(&mut h, doc, json!({"cmd": "text-to-work-path", "id": tid}))["value"].clone();
+        let info = h.info(doc).expect("info");
+        let work = info["paths"]
+            .as_array()
+            .and_then(|ps| ps.iter().find(|p| p["id"] == pid))
+            .expect("work path");
+        assert_eq!(work["work"], json!(true));
+        assert!(work["subpaths"].as_u64().unwrap_or(0) > 10);
+
+        // Convert to Shape replaces the text layer with a shape layer; undo restores it.
+        exec(&mut h, doc, json!({"cmd": "text-to-shape", "id": tid}));
+        let info = h.info(doc).expect("info");
+        let converted = info["layers"]
+            .as_array()
+            .and_then(|ls| ls.iter().find(|l| l["id"] == tid))
+            .expect("shape layer");
+        assert_eq!(converted["kind"], json!("shape"));
+        assert!(converted["shape"]["path"].as_array().map_or(0, |a| a.len()) > 20);
+        exec(&mut h, doc, json!({"cmd": "undo"}));
+        let restored = h.info(doc).expect("info")["layers"]
+            .as_array()
+            .and_then(|ls| ls.iter().find(|l| l["id"] == tid))
+            .expect("restored text layer")
+            .clone();
+        assert_eq!(restored["kind"], json!("text"));
+
+        // Invalid warp / run / box_height without box_width are rejected.
+        for bad in [
+            json!({"cmd": "edit-text", "id": tid, "warp": {"style": "arc", "vertical": false, "bend": 2.0, "horizontal_distortion": 0.0, "vertical_distortion": 0.0}}),
+            json!({"cmd": "edit-text", "id": tid, "box_width": null, "box_height": 50.0}),
+            json!({"cmd": "edit-text", "id": tid, "runs": [{"start": 10, "end": 5, "style": base_style}]}),
+        ] {
+            let c: super::commands::Command = serde_json::from_value(bad.clone()).expect("cmd");
+            // Note: box_width: null clears box_height in edit_text; test add-text for box_height without box_width.
+            if bad["box_height"] == json!(50.0) {
+                let add_bad: super::commands::Command = serde_json::from_value(json!({
+                    "cmd": "add-text",
+                    "text": "Hi",
+                    "style": base_style,
+                    "origin": [0.0, 0.0],
+                    "box_width": null,
+                    "box_height": 50.0
+                })).expect("cmd");
+                assert!(h.execute(doc, add_bad).is_err());
+            } else {
+                assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
+            }
+        }
+    }
 }

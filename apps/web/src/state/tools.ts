@@ -1,7 +1,27 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AngleControl, BlendMode, CombineMode, DualMode, GradientShape, LiquifyTool, PathOp, ReplaceMode, Rgba, Sampling, SpotHealMode, TextAlign, TextureMode, ToneRange } from "@rasterveil/wasm-bridge";
+import type {
+  AngleControl,
+  BlendMode,
+  CombineMode,
+  DualMode,
+  GradientShape,
+  LiquifyTool,
+  OpenTypeFeatures,
+  PathOp,
+  ReplaceMode,
+  Rgba,
+  Sampling,
+  SpotHealMode,
+  TextAlign,
+  TextCaps,
+  TextKerning,
+  TextPosition,
+  TextureMode,
+  ToneRange,
+} from "@rasterveil/wasm-bridge";
 import { BLACK, WHITE } from "../lib/color";
+import { DEFAULT_OPENTYPE } from "../lib/textRuns";
 
 export type ToolId =
   | "move"
@@ -128,7 +148,30 @@ export interface ToolOptions {
   quick: { mode: CombineMode; size: number; sampleAllLayers: boolean; autoEnhance: boolean };
   bucket: { tolerance: number; contiguous: boolean; antiAlias: boolean; sampleMerged: boolean; opacity: number; blendMode: BlendMode; fill: "foreground" | "pattern"; pattern: string | null; patternName: string };
   gradient: { shape: GradientShape; reverse: boolean; dither: boolean; opacity: number; blendMode: BlendMode; preset: "fg-bg" | "fg-transparent" | "black-white" | "spectrum" };
-  text: { family: string; size: number; align: TextAlign; bold: boolean; italic: boolean; lineHeight: number; tracking: number };
+  text: {
+    family: string;
+    size: number;
+    align: TextAlign;
+    bold: boolean;
+    italic: boolean;
+    lineHeight: number;
+    /** Tracking in thousandths of an em (1000 = 1 em). */
+    tracking: number;
+    horizontalScale: number;
+    verticalScale: number;
+    baselineShift: number;
+    kerning: TextKerning;
+    caps: TextCaps;
+    position: TextPosition;
+    underline: boolean;
+    strikethrough: boolean;
+    features: OpenTypeFeatures;
+    indentLeft: number;
+    indentRight: number;
+    indentFirst: number;
+    spaceBefore: number;
+    spaceAfter: number;
+  };
   shape: { fill: boolean; stroke: boolean; strokeWidth: number; radius: number; sides: number; star: boolean; lineWidth: number };
   crop: { deleteCropped: boolean; ratio: number | null };
   eyedropper: { radius: number; merged: boolean };
@@ -177,7 +220,29 @@ const DEFAULT_OPTIONS: ToolOptions = {
   quick: { mode: "replace", size: 30, sampleAllLayers: false, autoEnhance: false },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleMerged: false, opacity: 1, blendMode: "normal", fill: "foreground", pattern: null, patternName: "" },
   gradient: { shape: "linear", reverse: false, dither: true, opacity: 1, blendMode: "normal", preset: "fg-bg" },
-  text: { family: "Roboto", size: 48, align: "left", bold: false, italic: false, lineHeight: 1.2, tracking: 0 },
+  text: {
+    family: "Roboto",
+    size: 48,
+    align: "left",
+    bold: false,
+    italic: false,
+    lineHeight: 1.2,
+    tracking: 0,
+    horizontalScale: 1,
+    verticalScale: 1,
+    baselineShift: 0,
+    kerning: "metrics",
+    caps: "normal",
+    position: "normal",
+    underline: false,
+    strikethrough: false,
+    features: { ...DEFAULT_OPENTYPE },
+    indentLeft: 0,
+    indentRight: 0,
+    indentFirst: 0,
+    spaceBefore: 0,
+    spaceAfter: 0,
+  },
   shape: { fill: true, stroke: false, strokeWidth: 4, radius: 0, sides: 5, star: false, lineWidth: 4 },
   crop: { deleteCropped: true, ratio: null },
   eyedropper: { radius: 0, merged: true },
@@ -247,6 +312,9 @@ export const useTools = create<ToolState>()(
               e.scattering.on = (b.scatter ?? 0) > 0;
             }
             merged.engine = e;
+          }
+          if ("features" in DEFAULT_OPTIONS[k]) {
+            merged.features = { ...DEFAULT_OPENTYPE, ...(saved as Partial<ToolOptions["text"]>).features };
           }
           (options as Record<string, unknown>)[k] = merged;
         }

@@ -415,6 +415,7 @@ impl EngineHost {
                     let _ = st.doc.update_derived(t, |l| {
                         if let LayerKind::Text(tc) = &mut l.kind {
                             tc.cache_valid = false;
+                            tc.layout = None;
                         }
                     });
                 }
@@ -656,12 +657,13 @@ impl EngineHost {
             _ => {}
         }
         self.check_session(doc_id, &cmd)?;
+        let fonts = &self.fonts;
         let st = self
             .docs
             .get_mut(&doc_id)
             .ok_or(EngineError::DocumentNotFound(doc_id))?;
         let mut warnings = Vec::new();
-        let value = run(st, cmd, resolved, &mut warnings);
+        let value = run(st, cmd, resolved, fonts, &mut warnings);
         self.finish_command(doc_id, value, warnings)
     }
 
@@ -1410,6 +1412,7 @@ fn run(
     st: &mut DocState,
     cmd: Command,
     resolved: Resolved,
+    fonts: &FontRegistry,
     warnings: &mut Vec<String>,
 ) -> EngineResult<Value> {
     use engine_tools::*;
@@ -2217,11 +2220,26 @@ fn run(
             style,
             origin,
             box_width,
+            box_height,
+            runs,
+            path,
+            warp,
             above,
         } => {
             let above = above.or(doc.active_layer);
             json!(vector::add_text_layer(
-                doc, &text, style, origin, box_width, above
+                doc,
+                vector::NewText {
+                    text,
+                    style,
+                    origin,
+                    box_width,
+                    box_height,
+                    runs,
+                    path,
+                    warp,
+                },
+                above,
             )?)
         }
         Command::EditText {
@@ -2230,8 +2248,43 @@ fn run(
             style,
             origin,
             box_width,
+            box_height,
+            runs,
+            path,
+            warp,
+            label,
         } => {
-            vector::edit_text(doc, id, text.as_deref(), style, origin, box_width)?;
+            let label = label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 80)
+                .unwrap_or("Edit Type");
+            vector::edit_text(
+                doc,
+                id,
+                vector::TextEdit {
+                    text,
+                    style,
+                    origin,
+                    box_width,
+                    box_height,
+                    runs,
+                    path,
+                    warp,
+                },
+                label,
+            )?;
+            Value::Null
+        }
+        Command::TextToWorkPath { id } => {
+            let (path, w) = vector::text_outlines(doc, id, fonts)?;
+            warnings.extend(w);
+            let pid = doc.transact("Create Work Path", |d| d.add_path("Work Path", path, true))?;
+            json!(pid)
+        }
+        Command::TextToShape { id } => {
+            let w = vector::text_to_shape(doc, id, fonts)?;
+            warnings.extend(w);
             Value::Null
         }
         Command::AddShape {
@@ -2421,7 +2474,7 @@ fn run(
             let Some(command) = command else {
                 return Ok(Value::Null);
             };
-            match run(st, *command, resolved, warnings) {
+            match run(st, *command, resolved, fonts, warnings) {
                 Ok(v) => v,
                 Err(e) => {
                     preview_restart(st)?;

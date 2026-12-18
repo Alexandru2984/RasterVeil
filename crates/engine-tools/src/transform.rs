@@ -371,18 +371,26 @@ pub fn transform_layer(
                 let a = affine.ok_or(EngineError::Noop("unreachable"))?;
                 let p = a.apply(Point::new(t.origin.0 as f64, t.origin.1 as f64));
                 t.origin = (p.x as f32, p.y as f32);
+                if let Some(tp) = t.path.as_mut() {
+                    tp.path.map_points(|x, y| {
+                        let q = a.apply(Point::new(x as f64, y as f64));
+                        (q.x as f32, q.y as f32)
+                    });
+                }
                 if (a.a - 1.0).abs() > 1e-9 {
-                    t.style.font_size *= a.a as f32;
-                    t.style.letter_spacing *= a.a as f32;
-                    if let Some(w) = t.box_width.as_mut() {
-                        *w *= a.a as f32;
-                    }
+                    crate::vector::scale_text(t, a.a as f32);
                     t.cache_valid = false;
+                    t.layout = None;
                 } else if let Some((dx, dy)) = a.integer_translation() {
                     t.cache.offset.0 += dx;
                     t.cache.offset.1 += dy;
+                    if let Some(l) = t.layout.as_mut() {
+                        l.bounds[0] += dx as f32;
+                        l.bounds[1] += dy as f32;
+                    }
                 } else {
                     t.cache_valid = false;
+                    t.layout = None;
                 }
             }
             LayerKind::Fill(FillContent::Gradient(g)) => {

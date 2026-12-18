@@ -1285,6 +1285,9 @@ impl Document {
                 LayerKind::Raster(r) => convert_grid(&mut r.pixels, conv)?,
                 LayerKind::Text(t) => {
                     rgba(&mut t.style.color)?;
+                    for r in &mut t.runs {
+                        rgba(&mut r.style.color)?;
+                    }
                     t.cache_valid = false;
                 }
                 LayerKind::Shape(s) => {
@@ -1381,7 +1384,7 @@ impl Document {
             .layers
             .values()
             .filter(|l| match &l.kind {
-                LayerKind::Text(t) => !t.cache_valid,
+                LayerKind::Text(t) => !t.cache_valid || t.layout.is_none(),
                 LayerKind::Shape(s) => !s.cache_valid,
                 LayerKind::SmartObject(s) => !s.cache_valid,
                 _ => false,

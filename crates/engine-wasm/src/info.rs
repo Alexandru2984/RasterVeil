@@ -67,6 +67,11 @@ fn layer_json(doc: &Document, l: &Layer) -> Value {
                 "style": t.style,
                 "origin": t.origin,
                 "boxWidth": t.box_width,
+                "boxHeight": t.box_height,
+                "runs": t.runs,
+                "path": t.path,
+                "warp": t.warp,
+                "layout": t.layout,
             });
         }
         LayerKind::Shape(s) => {

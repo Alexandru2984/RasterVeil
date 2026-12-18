@@ -1,11 +1,12 @@
-import type { DocInfo, LayerId, LayerInfo, PathCmd, Rgba, ShapeSpec, TextStyle } from "@rasterveil/wasm-bridge";
+import type { DocInfo, LayerId, LayerInfo, PathCmd, Rgba, ShapeSpec, TextPath, TextRun, TextStyle, TextWarp, VectorPath } from "@rasterveil/wasm-bridge";
 import { create } from "zustand";
 import { constrainAngle, constrainSquare, distance, rectFrom, type Vec } from "../lib/geometry";
 import { Preview, run } from "../state/actions";
 import { layerById, useDocs } from "../state/docs";
 import { deleteKnot, splitSegment } from "../lib/pathModel";
-import { addSubpaths } from "../state/paths";
-import { drawActivePath, loadAsSelection, penCommit, penPick } from "./pathTools";
+import { applyStylePatch, normalizeStyle, pickPathOffset, spliceRuns, type TextStylePatch } from "../lib/textRuns";
+import { addSubpaths, cachedPath, loadPath } from "../state/paths";
+import { drawActivePath, editTarget, loadAsSelection, penCommit, penPick } from "./pathTools";
 import { useTools } from "../state/tools";
 import { contrastPath, docEllipse, docPoly, docRectPoints, handle, label, polyPath } from "./draw";
 import type { Tool, ToolContext } from "./types";
@@ -284,8 +285,15 @@ export interface TextSession {
   layer: LayerId | null;
   origin: Vec;
   boxWidth: number | null;
+  boxHeight: number | null;
   text: string;
-  color: Rgba;
+  style: TextStyle;
+  runs: TextRun[];
+  path: TextPath | null;
+  warp: TextWarp | null;
+  /** UTF-16 selection range in the floating editor textarea. */
+  selStart: number;
+  selEnd: number;
   preview: Preview;
   ready: Promise<boolean>;
 }
@@ -294,40 +302,168 @@ export const useTextEdit = create<{ session: TextSession | null }>(() => ({ sess
 
 export function textStyle(color: Rgba): TextStyle {
   const o = useTools.getState().options.text;
-  return { font_family: o.family, font_size: o.size, color, line_height: o.lineHeight, letter_spacing: o.tracking, align: o.align, bold: o.bold, italic: o.italic, baseline_shift: 0 };
+  return {
+    font_family: o.family,
+    font_size: o.size,
+    color: { ...color },
+    line_height: o.lineHeight,
+    letter_spacing: 0,
+    align: o.align,
+    bold: o.bold,
+    italic: o.italic,
+    baseline_shift: o.baselineShift,
+    tracking: o.tracking,
+    horizontal_scale: o.horizontalScale,
+    vertical_scale: o.verticalScale,
+    kerning: o.kerning,
+    caps: o.caps,
+    position: o.position,
+    underline: o.underline,
+    strikethrough: o.strikethrough,
+    features: { ...o.features },
+    indent_left: o.indentLeft,
+    indent_right: o.indentRight,
+    indent_first: o.indentFirst,
+    space_before: o.spaceBefore,
+    space_after: o.spaceAfter,
+  };
 }
 
-/** Re-renders the session preview with the current text and options. */
+export function syncToolOptionsFromStyle(st: TextStyle): void {
+  useTools.getState().setOptions("text", {
+    family: st.font_family,
+    size: st.font_size,
+    align: st.align,
+    bold: st.bold,
+    italic: st.italic,
+    lineHeight: st.line_height,
+    tracking: st.tracking,
+    horizontalScale: st.horizontal_scale,
+    verticalScale: st.vertical_scale,
+    baselineShift: st.baseline_shift,
+    kerning: st.kerning,
+    caps: st.caps,
+    position: st.position,
+    underline: st.underline,
+    strikethrough: st.strikethrough,
+    features: { ...st.features },
+    indentLeft: st.indent_left,
+    indentRight: st.indent_right,
+    indentFirst: st.indent_first,
+    spaceBefore: st.space_before,
+    spaceAfter: st.space_after,
+  });
+}
+
+/** Re-renders the session preview with the current text, runs, box, path and warp. */
 export function updateTextPreview(): void {
   const s = useTextEdit.getState().session;
   if (!s) return;
   void s.ready.then((ok) => {
-    if (!ok || useTextEdit.getState().session !== s) return;
-    if (s.text.length === 0) {
-      // Nothing to show yet: hide the layer being edited, or show nothing.
-      if (s.layer !== null) s.preview.update({ cmd: "set-layer-props", id: s.layer, props: { visible: false } });
-      else s.preview.reset();
+    const cur = useTextEdit.getState().session;
+    if (!ok || !cur || cur.preview !== s.preview) return;
+    if (cur.text.length === 0) {
+      if (cur.layer !== null) cur.preview.update({ cmd: "set-layer-props", id: cur.layer, props: { visible: false } });
+      else cur.preview.reset();
       return;
     }
-    const style = textStyle(s.color);
-    const origin: [number, number] = [s.origin.x, s.origin.y];
-    if (s.layer === null) s.preview.update({ cmd: "add-text", text: s.text, style, origin, box_width: s.boxWidth, above: useDocs.getState().docs[s.doc]?.info.activeLayer ?? null });
-    else s.preview.update({ cmd: "edit-text", id: s.layer, text: s.text, style, origin });
+    const origin: [number, number] = [cur.origin.x, cur.origin.y];
+    if (cur.layer === null) {
+      cur.preview.update({
+        cmd: "add-text",
+        text: cur.text,
+        style: cur.style,
+        origin,
+        box_width: cur.path ? null : cur.boxWidth,
+        box_height: cur.path ? null : cur.boxHeight,
+        runs: cur.runs,
+        path: cur.path,
+        warp: cur.path ? null : cur.warp,
+        above: useDocs.getState().docs[cur.doc]?.info.activeLayer ?? null,
+      });
+    } else {
+      cur.preview.update({
+        cmd: "edit-text",
+        id: cur.layer,
+        text: cur.text,
+        style: cur.style,
+        origin,
+        box_width: cur.path ? null : cur.boxWidth,
+        box_height: cur.path ? null : cur.boxHeight,
+        runs: cur.runs,
+        path: cur.path,
+        warp: cur.path ? null : cur.warp,
+      });
+    }
   });
+}
+
+function updateSession(patch: Partial<TextSession>, redrawPreview = true): void {
+  const s = useTextEdit.getState().session;
+  if (!s) return;
+  useTextEdit.setState({ session: { ...s, ...patch } });
+  if (redrawPreview) {
+    updateTextPreview();
+    window.dispatchEvent(new Event("rv-redraw"));
+  }
 }
 
 export function setSessionText(text: string): void {
   const s = useTextEdit.getState().session;
   if (!s) return;
-  useTextEdit.setState({ session: { ...s, text } });
-  s.text = text;
-  updateTextPreview();
+  const runs = spliceRuns(s.runs, s.text, text, s.style);
+  const len = text.length;
+  updateSession({
+    text,
+    runs,
+    selStart: Math.min(s.selStart, len),
+    selEnd: Math.min(s.selEnd, len),
+  });
+}
+
+export function setSessionSelection(selStart: number, selEnd: number): void {
+  const s = useTextEdit.getState().session;
+  if (!s) return;
+  const a = Math.max(0, Math.min(s.text.length, Math.min(selStart, selEnd)));
+  const b = Math.max(0, Math.min(s.text.length, Math.max(selStart, selEnd)));
+  if (s.selStart === a && s.selEnd === b) return;
+  updateSession({ selStart: a, selEnd: b }, false);
+}
+
+export function patchSessionStyle(patch: TextStylePatch): void {
+  const s = useTextEdit.getState().session;
+  if (!s) return;
+  const { style, runs } = applyStylePatch(s.text, s.style, s.runs, patch, { start: s.selStart, end: s.selEnd });
+  if (s.selStart === s.selEnd) syncToolOptionsFromStyle(style);
+  updateSession({ style, runs });
+}
+
+export function setSessionBox(boxWidth: number | null, boxHeight: number | null): void {
+  const s = useTextEdit.getState().session;
+  if (!s) return;
+  updateSession({ boxWidth, boxHeight: boxWidth === null ? null : boxHeight });
+}
+
+export function setSessionPath(path: TextPath | null): void {
+  const s = useTextEdit.getState().session;
+  if (!s) return;
+  updateSession({
+    path,
+    ...(path ? { boxWidth: null, boxHeight: null, warp: null } : {}),
+  });
+}
+
+export function setSessionWarp(warp: TextWarp | null): void {
+  const s = useTextEdit.getState().session;
+  if (!s || s.path) return;
+  updateSession({ warp });
 }
 
 export async function commitText(): Promise<void> {
   const s = useTextEdit.getState().session;
   if (!s) return;
   useTextEdit.setState({ session: null });
+  window.dispatchEvent(new Event("rv-redraw"));
   if (!(await s.ready)) return;
   if (s.text.trim().length === 0) await s.preview.cancel();
   else await s.preview.commit();
@@ -337,6 +473,7 @@ export async function cancelText(): Promise<void> {
   const s = useTextEdit.getState().session;
   if (!s) return;
   useTextEdit.setState({ session: null });
+  window.dispatchEvent(new Event("rv-redraw"));
   if (await s.ready) await s.preview.cancel();
 }
 
@@ -359,67 +496,257 @@ function textLayerAt(info: DocInfo, p: Vec): LayerInfo | null {
   return walk(info.root);
 }
 
-function startText(ctx: ToolContext, at: Vec, boxWidth: number | null): void {
+/** Starts editing an existing text layer, or creates a new point/paragraph/path text layer. */
+function startText(ctx: ToolContext, at: Vec, box: { w: number; h: number | null } | null, onPath?: { path: VectorPath; offset: number } | null): void {
   const t = useTools.getState();
-  const existing = boxWidth === null ? textLayerAt(ctx.info, at) : null;
-  if (existing?.text) {
-    const st = existing.text.style;
-    t.setOptions("text", { family: st.font_family, size: st.font_size, align: st.align, bold: st.bold, italic: st.italic, lineHeight: st.line_height, tracking: st.letter_spacing });
-  }
+  const info = useDocs.getState().docs[ctx.doc]?.info ?? ctx.info;
+  const existing = !box && !onPath ? textLayerAt(info, at) : null;
+  const style = existing?.text ? normalizeStyle(existing.text.style) : textStyle(t.foreground);
+  if (existing?.text) syncToolOptionsFromStyle(style);
   const preview = new Preview(existing ? "Edit Type" : "Type Tool");
+  const text = existing?.text?.text ?? "";
   const session: TextSession = {
     doc: ctx.doc,
     layer: existing?.id ?? null,
     origin: existing?.text ? { x: existing.text.origin[0], y: existing.text.origin[1] } : at,
-    boxWidth: existing?.text ? existing.text.boxWidth : boxWidth,
-    text: existing?.text?.text ?? "",
-    color: existing?.text?.style.color ?? t.foreground,
+    boxWidth: existing?.text ? existing.text.boxWidth : (box?.w ?? null),
+    boxHeight: existing?.text ? existing.text.boxHeight : (box?.h ?? null),
+    text,
+    style,
+    runs: existing?.text?.runs ? existing.text.runs.map((r) => ({ ...r, style: normalizeStyle(r.style, style) })) : [],
+    path: existing?.text ? (existing.text.path ?? null) : onPath ? { path: onPath.path, offset: onPath.offset, flip: false } : null,
+    warp: existing?.text ? (existing.text.warp ?? null) : null,
+    selStart: text.length,
+    selEnd: text.length,
     preview,
     ready: preview.begin(),
   };
   useTextEdit.setState({ session });
   if (existing) updateTextPreview();
+  ctx.redraw();
 }
 
+type BoxHandle = "right" | "bottom" | "corner";
 let textDrag: { start: Vec; end: Vec } | null = null;
+let boxResize: {
+  doc: number;
+  /** Layer id when resizing outside a text session, null when resizing the active session. */
+  layer: LayerId | null;
+  handle: BoxHandle;
+  origin: Vec;
+  w: number;
+  h: number | null;
+} | null = null;
+let pathHover: { path: VectorPath; offset: number; point: Vec } | null = null;
+
+/** Active paragraph box (from the current text session, or the active text layer). */
+function activeParagraphBox(ctx: ToolContext): {
+  layer: LayerId | null;
+  origin: Vec;
+  w: number;
+  h: number | null;
+  displayH: number;
+  overset: boolean;
+} | null {
+  const s = useTextEdit.getState().session;
+  if (s && s.doc === ctx.doc) {
+    if (s.path || s.boxWidth === null) return null;
+    const previewLayer = s.layer !== null ? layerById(ctx.info, s.layer) : layerById(ctx.info, ctx.info.activeLayer);
+    const layout = previewLayer?.kind === "text" ? previewLayer.text?.layout : null;
+    const estH = Math.max(s.style.font_size * s.style.line_height, layout?.bounds[3] ?? s.style.font_size * s.style.line_height);
+    return {
+      layer: null,
+      origin: s.origin,
+      w: s.boxWidth,
+      h: s.boxHeight,
+      displayH: s.boxHeight ?? estH,
+      overset: !!layout?.overset,
+    };
+  }
+  const active = layerById(ctx.info, ctx.info.activeLayer);
+  const t = active?.kind === "text" ? active.text : undefined;
+  if (!active || !t || t.path || t.boxWidth === null) return null;
+  const estH = Math.max(t.style.font_size * t.style.line_height, t.layout?.bounds[3] ?? t.style.font_size * t.style.line_height);
+  return {
+    layer: active.id,
+    origin: { x: t.origin[0], y: t.origin[1] },
+    w: t.boxWidth,
+    h: t.boxHeight,
+    displayH: t.boxHeight ?? estH,
+    overset: !!t.layout?.overset,
+  };
+}
+
+function hitBoxHandle(ctx: ToolContext, screen: Vec): { box: NonNullable<ReturnType<typeof activeParagraphBox>>; handle: BoxHandle } | null {
+  const box = activeParagraphBox(ctx);
+  if (!box) return null;
+  const right = ctx.toScreen({ x: box.origin.x + box.w, y: box.origin.y + box.displayH / 2 });
+  const bottom = ctx.toScreen({ x: box.origin.x + box.w / 2, y: box.origin.y + box.displayH });
+  const corner = ctx.toScreen({ x: box.origin.x + box.w, y: box.origin.y + box.displayH });
+  if (distance(corner, screen) <= 8) return { box, handle: "corner" };
+  if (distance(right, screen) <= 8) return { box, handle: "right" };
+  if (distance(bottom, screen) <= 8) return { box, handle: "bottom" };
+  return null;
+}
+
+/** Loads or reads the document's active path if available (for Type on a Path). */
+function activeDocPath(ctx: ToolContext): VectorPath | null {
+  const d = useDocs.getState().docs[ctx.doc];
+  if (!d) return null;
+  const target = editTarget(d);
+  if (!target) return null;
+  const cached = cachedPath(d, target);
+  if (cached) return cached;
+  void loadPath(d, target).then((p) => p && ctx.redraw());
+  return null;
+}
 
 export const textTool: Tool = {
   id: "text",
-  cursor: () => "text",
-  down(e) {
+  cursor: () => (pathHover ? "pointer" : "text"),
+  hover(e, ctx) {
+    const vp = activeDocPath(ctx);
+    const next = vp ? pickPathOffset(vp, e.screen, ctx.toScreen, 10) : null;
+    const changed = (next === null) !== (pathHover === null) || (next && pathHover && distance(next.point, pathHover.point) > 0.5);
+    pathHover = next ? { path: next.path, offset: next.offset, point: next.point } : null;
+    if (changed) ctx.redraw();
+  },
+  down(e, ctx) {
+    const hit = hitBoxHandle(ctx, e.screen);
+    if (hit) {
+      boxResize = { doc: ctx.doc, layer: hit.box.layer, handle: hit.handle, origin: hit.box.origin, w: hit.box.w, h: hit.box.h };
+      return;
+    }
     textDrag = { start: e.doc, end: e.doc };
   },
   drag(e, ctx) {
+    if (boxResize) {
+      if (boxResize.handle === "right" || boxResize.handle === "corner") {
+        boxResize.w = Math.max(16, Math.round(e.doc.x - boxResize.origin.x));
+      }
+      if (boxResize.handle === "bottom" || boxResize.handle === "corner") {
+        boxResize.h = Math.max(16, Math.round(e.doc.y - boxResize.origin.y));
+      }
+      if (boxResize.layer === null) setSessionBox(boxResize.w, boxResize.h);
+      ctx.redraw();
+      return;
+    }
     if (textDrag) {
       textDrag.end = e.doc;
       ctx.redraw();
     }
   },
-  up(_e, ctx) {
+  up(e, ctx) {
+    if (boxResize) {
+      const r = boxResize;
+      boxResize = null;
+      ctx.redraw();
+      if (r.layer !== null) {
+        void run({ cmd: "edit-text", id: r.layer, box_width: r.w, box_height: r.h, label: "Resize Paragraph Box" });
+      }
+      return;
+    }
     const d = textDrag;
     textDrag = null;
     ctx.redraw();
     if (!d) return;
-    const run = async () => {
+    const go = async () => {
       if (useTextEdit.getState().session) await commitText();
-      // Dragging defines a paragraph box; clicking places point text.
+      // Dragging defines a paragraph box; clicking edits an existing text layer,
+      // puts text on the active path if clicked near it, or places point text.
       const w = Math.abs(d.end.x - d.start.x);
-      const box = w * ctx.view.zoom > 8 ? { x: Math.min(d.start.x, d.end.x), y: Math.min(d.start.y, d.end.y), w } : null;
-      startText(ctx, box ? { x: box.x, y: box.y } : d.start, box ? box.w : null);
+      const h = Math.abs(d.end.y - d.start.y);
+      if (w * ctx.view.zoom > 8) {
+        const origin = { x: Math.min(d.start.x, d.end.x), y: Math.min(d.start.y, d.end.y) };
+        startText(ctx, origin, { w: Math.round(w), h: h * ctx.view.zoom > 8 ? Math.round(h) : null });
+        return;
+      }
+      const existing = textLayerAt(ctx.info, d.start);
+      if (existing) {
+        startText(ctx, d.start, null);
+        return;
+      }
+      const vp = activeDocPath(ctx);
+      const pathHit = vp ? pickPathOffset(vp, e.screen, ctx.toScreen, 10) : null;
+      if (pathHit) {
+        startText(ctx, pathHit.point, null, { path: pathHit.path, offset: pathHit.offset });
+        return;
+      }
+      startText(ctx, d.start, null);
     };
-    void run();
+    void go();
   },
   deactivate() {
+    pathHover = null;
+    boxResize = null;
     void commitText();
   },
   overlay(g, ctx) {
-    if (textDrag) contrastPath(g, docPoly(ctx, docRectPoints(Math.min(textDrag.start.x, textDrag.end.x), Math.min(textDrag.start.y, textDrag.end.y), Math.abs(textDrag.end.x - textDrag.start.x), Math.abs(textDrag.end.y - textDrag.start.y)), true));
+    // Active path outline (Type on a Path target).
+    drawActivePath(g, ctx, "outline");
+    if (pathHover) {
+      const sp = ctx.toScreen(pathHover.point);
+      handle(g, sp, 7, "#5b9cf6");
+      label(g, sp, "Type on path");
+    }
+
+    // Text-on-path curve for the current session or active text layer.
     const s = useTextEdit.getState().session;
-    if (s && s.doc === ctx.doc) {
-      const size = useTools.getState().options.text.size;
-      const w = s.boxWidth ?? Math.max(size * 2, s.text.length * size * 0.5);
+    const active = layerById(ctx.info, ctx.info.activeLayer);
+    const tp = s && s.doc === ctx.doc ? s.path : active?.kind === "text" ? (active.text?.path ?? null) : null;
+    if (tp && tp.path.commands.length > 0) {
+      g.save();
+      g.strokeStyle = "#5b9cf6";
+      g.lineWidth = 1;
+      g.setLineDash([4, 3]);
+      g.stroke(pathToScreen(ctx, tp.path.commands));
+      g.restore();
+    }
+
+    // Dragging a new paragraph box.
+    if (textDrag) {
+      const x = Math.min(textDrag.start.x, textDrag.end.x);
+      const y = Math.min(textDrag.start.y, textDrag.end.y);
+      const w = Math.abs(textDrag.end.x - textDrag.start.x);
+      const h = Math.abs(textDrag.end.y - textDrag.start.y);
+      contrastPath(g, docPoly(ctx, docRectPoints(x, y, w, h), true));
+      if (w * ctx.view.zoom > 8) label(g, ctx.toScreen({ x: x + w, y: y + h }), `${Math.round(w)} × ${Math.round(h)} px`);
+    }
+
+    // Paragraph box outline, resize handles, and overset "+" indicator.
+    const box = boxResize && boxResize.doc === ctx.doc
+      ? { origin: boxResize.origin, w: boxResize.w, h: boxResize.h, displayH: boxResize.h ?? 60, overset: false }
+      : activeParagraphBox(ctx);
+    if (box) {
+      contrastPath(g, docPoly(ctx, docRectPoints(box.origin.x, box.origin.y, box.w, box.displayH), true));
+      const right = ctx.toScreen({ x: box.origin.x + box.w, y: box.origin.y + box.displayH / 2 });
+      const bottom = ctx.toScreen({ x: box.origin.x + box.w / 2, y: box.origin.y + box.displayH });
+      const corner = ctx.toScreen({ x: box.origin.x + box.w, y: box.origin.y + box.displayH });
+      handle(g, right, 6, "#ffffff");
+      handle(g, bottom, 6, "#ffffff");
+      if (box.overset) {
+        // Photoshop-style overset "+" marker at the bottom-right corner.
+        g.save();
+        g.fillStyle = "#ffffff";
+        g.strokeStyle = "#ef4444";
+        g.lineWidth = 1.5;
+        g.fillRect(corner.x - 5, corner.y - 5, 10, 10);
+        g.strokeRect(corner.x - 5, corner.y - 5, 10, 10);
+        g.beginPath();
+        g.moveTo(corner.x - 3, corner.y);
+        g.lineTo(corner.x + 3, corner.y);
+        g.moveTo(corner.x, corner.y - 3);
+        g.lineTo(corner.x, corner.y + 3);
+        g.stroke();
+        g.restore();
+      } else {
+        handle(g, corner, 6, "#ffffff");
+      }
+    } else if (s && s.doc === ctx.doc && !s.path) {
+      const size = s.style.font_size;
+      const w = Math.max(size * 2, s.text.length * size * 0.5);
       const lines = Math.max(1, s.text.split("\n").length);
-      contrastPath(g, docPoly(ctx, docRectPoints(s.origin.x, s.origin.y, w, lines * size * useTools.getState().options.text.lineHeight), true));
+      contrastPath(g, docPoly(ctx, docRectPoints(s.origin.x, s.origin.y, w, lines * size * s.style.line_height), true));
     }
   },
 };

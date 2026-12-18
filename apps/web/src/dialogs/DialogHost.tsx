@@ -15,6 +15,7 @@ import { FillPathDialog, MakeSelectionDialog, MakeWorkPathDialog, SavePathDialog
 import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
+import { WarpTextDialog } from "./WarpTextDialog";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -130,5 +131,7 @@ export function DialogHost() {
       return <DefineAssetDialog key={key} kind={d.asset} />;
     case "rename-asset":
       return <RenameAssetDialog key={key} kind={d.asset} id={d.id} />;
+    case "warp-text":
+      return <WarpTextDialog key={key} layer={d.layer} />;
   }
 }

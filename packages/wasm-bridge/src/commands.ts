@@ -22,7 +22,10 @@ import type {
   Rgba,
   SmartFilter,
   StrokeStyle,
+  TextPath,
+  TextRun,
   TextStyle,
+  TextWarp,
 } from "./types";
 
 /**
@@ -470,7 +473,18 @@ export type Command =
   | { cmd: "flip-canvas"; horizontal: boolean }
   | { cmd: "reveal-all" }
   // vector, text, smart objects
-  | { cmd: "add-text"; text: string; style: TextStyle; origin: [number, number]; box_width: number | null; above?: LayerId | null }
+  | {
+      cmd: "add-text";
+      text: string;
+      style: TextStyle;
+      origin: [number, number];
+      box_width: number | null;
+      box_height?: number | null;
+      runs?: TextRun[];
+      path?: TextPath | null;
+      warp?: TextWarp | null;
+      above?: LayerId | null;
+    }
   | {
       cmd: "edit-text";
       id: LayerId;
@@ -479,7 +493,18 @@ export type Command =
       origin?: [number, number] | null;
       /** Omit to keep; `null` to make point text; a number for box text. */
       box_width?: number | null;
+      /** Omit to keep; `null` for auto height; a number for fixed height. */
+      box_height?: number | null;
+      runs?: TextRun[];
+      /** Omit to keep; `null` to release from path; value for type on a path. */
+      path?: TextPath | null;
+      /** Omit to keep; `null` to remove warp; value for Warp Text. */
+      warp?: TextWarp | null;
+      /** Optional history label. */
+      label?: string | null;
     }
+  | { cmd: "text-to-work-path"; id: LayerId }
+  | { cmd: "text-to-shape"; id: LayerId }
   | { cmd: "add-shape"; name?: string | null; shape: ShapeSpec; fill: Rgba | null; stroke: StrokeStyle | null; above?: LayerId | null }
   /** Layer ▸ Align: `to` defaults to the layers' combined bounds (two or more layers). */
   /** Empty, or holding top-level `ids`; the canvas grows to fit. Returns the group id. */

@@ -10,7 +10,8 @@ use engine_core::ids::LayerId;
 use engine_document::Document;
 use engine_document::layer::{
     FillRule, Interpolation, Layer, LayerKind, PathCmd, RasterContent, ShapeContent, SmartFilter,
-    SmartObjectContent, SmartSource, StrokeStyle, TextContent, TextStyle,
+    MAX_TEXT_RUNS, SmartObjectContent, SmartSource, StrokeStyle, TextContent, TextLayout, TextPath,
+    TextRun, TextStyle, TextWarp,
 };
 use engine_filters::Halo;
 use engine_filters::resample::Filter;
@@ -139,6 +140,14 @@ pub fn render_smart(
     Ok(rc)
 }
 
+fn text_layout(m: &engine_text::TextMetrics) -> TextLayout {
+    TextLayout {
+        bounds: m.bounds,
+        lines: m.lines as u32,
+        overset: m.overset,
+    }
+}
+
 /// Rebuilds stale text/shape/smart-object caches. Returns warnings (e.g.
 /// font substitutions) keyed by layer.
 pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId, String)> {
@@ -148,10 +157,25 @@ pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId
     let mut warnings = Vec::new();
     for id in doc.stale_layers() {
         let Some(layer) = doc.layer(id) else { continue };
+        let mut layout = TextLayout::default();
         let result: EngineResult<RasterContent> = match &layer.kind {
+            // A loaded cache stays (it may show fonts that are missing
+            // here); only the layout facts are computed.
+            LayerKind::Text(t) if t.cache_valid => {
+                let layout = engine_text::text_metrics(t, fonts)
+                    .map(|m| text_layout(&m))
+                    .unwrap_or_default();
+                let _ = doc.update_derived(id, |l| {
+                    if let LayerKind::Text(t) = &mut l.kind {
+                        t.layout = Some(layout);
+                    }
+                });
+                continue;
+            }
             LayerKind::Text(t) => match engine_text::render_text(t, fonts, depth, clip) {
                 Ok(r) => {
                     warnings.extend(r.warnings.into_iter().map(|w| (id, w)));
+                    layout = text_layout(&r.metrics);
                     Ok(r.content)
                 }
                 Err(e) => Err(e),
@@ -171,6 +195,7 @@ pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId
             LayerKind::Text(t) => {
                 t.cache = content;
                 t.cache_valid = true;
+                t.layout = Some(layout);
             }
             LayerKind::Shape(s) => {
                 s.cache = content;
@@ -186,14 +211,27 @@ pub fn refresh_derived(doc: &mut Document, fonts: &FontRegistry) -> Vec<(LayerId
     warnings
 }
 
+/// Most a paragraph box, indent or spacing may measure, in pixels.
+const MAX_TEXT_EXTENT: f32 = 1.0e6;
+
 fn validate_style(st: &TextStyle) -> EngineResult<()> {
-    let ok = st.font_size.is_finite()
-        && (0.5..=5000.0).contains(&st.font_size)
-        && st.line_height.is_finite()
-        && (0.1..=10.0).contains(&st.line_height)
-        && st.letter_spacing.is_finite()
-        && st.letter_spacing.abs() <= 1000.0
-        && st.baseline_shift.is_finite()
+    let within = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+    let c = &st.color;
+    let ok = within(st.font_size, 0.5, 5000.0)
+        && within(st.line_height, 0.1, 10.0)
+        && within(st.letter_spacing, -1000.0, 1000.0)
+        && within(st.baseline_shift, -10_000.0, 10_000.0)
+        && within(st.tracking, -1000.0, 10_000.0)
+        && within(st.horizontal_scale, 0.01, 10.0)
+        && within(st.vertical_scale, 0.01, 10.0)
+        && [st.indent_left, st.indent_right, st.indent_first]
+            .iter()
+            .all(|v| within(*v, -MAX_TEXT_EXTENT, MAX_TEXT_EXTENT))
+        && [st.space_before, st.space_after]
+            .iter()
+            .all(|v| within(*v, 0.0, MAX_TEXT_EXTENT))
+        && [c.r, c.g, c.b, c.a].iter().all(|v| within(*v, 0.0, 1.0))
+        && st.features.stylistic_sets < 1 << 20
         && st.font_family.len() <= 256;
     if ok {
         Ok(())
@@ -204,36 +242,141 @@ fn validate_style(st: &TextStyle) -> EngineResult<()> {
     }
 }
 
+/// Checks a text layer's source; merges adjacent runs with equal styles.
+fn validate_text(t: &mut TextContent) -> EngineResult<()> {
+    let bad = |m: &str| Err(EngineError::InvalidParameter(m.into()));
+    if t.text.chars().count() > engine_text::MAX_TEXT_CHARS {
+        return bad("text is too long");
+    }
+    validate_style(&t.style)?;
+    if !(t.origin.0.is_finite() && t.origin.1.is_finite())
+        || t.origin.0.abs() > 1.0e7
+        || t.origin.1.abs() > 1.0e7
+    {
+        return bad("text position out of range");
+    }
+    let dim = |v: Option<f32>| v.is_none_or(|v| v.is_finite() && v > 0.0 && v <= MAX_TEXT_EXTENT);
+    if !dim(t.box_width) || !dim(t.box_height) {
+        return bad("paragraph box out of range");
+    }
+    if t.box_height.is_some() && t.box_width.is_none() {
+        return bad("a paragraph box height needs a width");
+    }
+    if t.runs.len() > MAX_TEXT_RUNS {
+        return bad("too many text runs");
+    }
+    let len = t.text.encode_utf16().count() as u32;
+    let mut at = 0u32;
+    for r in &t.runs {
+        if r.start < at || r.end <= r.start || r.end > len {
+            return bad("text runs must be sorted, disjoint and inside the text");
+        }
+        validate_style(&r.style)?;
+        at = r.end;
+    }
+    let mut runs: Vec<TextRun> = Vec::with_capacity(t.runs.len());
+    for r in t.runs.drain(..) {
+        match runs.last_mut() {
+            Some(p) if p.end == r.start && p.style == r.style => p.end = r.end,
+            _ => runs.push(r),
+        }
+    }
+    t.runs = runs;
+    if let Some(p) = &t.path {
+        p.path.validate(engine_vector::MAX_PATH_COMMANDS)?;
+        if !matches!(p.path.commands.first(), Some(PathCmd::MoveTo { .. })) || p.path.commands.len() < 2 {
+            return bad("type on a path needs a path with a segment");
+        }
+        if !(p.offset.is_finite() && p.offset.abs() <= 1.0e7) {
+            return bad("path offset out of range");
+        }
+    }
+    if let Some(w) = &t.warp {
+        let ok = [w.bend, w.horizontal_distortion, w.vertical_distortion]
+            .iter()
+            .all(|v| v.is_finite() && (-1.0..=1.0).contains(v));
+        if !ok {
+            return bad("warp values must be between -100% and 100%");
+        }
+    }
+    Ok(())
+}
+
+/// Keeps runs inside a text of `len` UTF-16 units.
+fn clamp_runs(runs: &mut Vec<TextRun>, len: u32) {
+    runs.retain_mut(|r| {
+        r.end = r.end.min(len);
+        r.start < r.end
+    });
+}
+
+/// Scales a text layer's measurements (a uniform transform).
+pub(crate) fn scale_text(t: &mut TextContent, k: f32) {
+    let scale = |st: &mut TextStyle| {
+        st.font_size *= k;
+        st.letter_spacing *= k;
+        st.baseline_shift *= k;
+        st.indent_left *= k;
+        st.indent_right *= k;
+        st.indent_first *= k;
+        st.space_before *= k;
+        st.space_after *= k;
+    };
+    scale(&mut t.style);
+    for r in &mut t.runs {
+        scale(&mut r.style);
+    }
+    for v in [&mut t.box_width, &mut t.box_height].into_iter().flatten() {
+        *v *= k;
+    }
+    if let Some(p) = &mut t.path {
+        p.offset *= k;
+    }
+}
+
+/// A new text layer's source.
+#[derive(Clone, Debug)]
+pub struct NewText {
+    pub text: String,
+    pub style: TextStyle,
+    pub origin: (f32, f32),
+    pub box_width: Option<f32>,
+    pub box_height: Option<f32>,
+    pub runs: Vec<TextRun>,
+    pub path: Option<TextPath>,
+    pub warp: Option<TextWarp>,
+}
+
 pub fn add_text_layer(
     doc: &mut Document,
-    text: &str,
-    style: TextStyle,
-    origin: (f32, f32),
-    box_width: Option<f32>,
+    spec: NewText,
     above: Option<LayerId>,
 ) -> EngineResult<LayerId> {
-    validate_style(&style)?;
-    if text.chars().count() > engine_text::MAX_TEXT_CHARS {
-        return Err(EngineError::InvalidParameter("text is too long".into()));
-    }
-    let name: String = text
+    let depth = doc.depth();
+    let mut content = TextContent {
+        style: spec.style,
+        text: spec.text,
+        origin: spec.origin,
+        box_width: spec.box_width,
+        box_height: spec.box_height,
+        runs: spec.runs,
+        path: spec.path,
+        warp: spec.warp,
+        cache: RasterContent::new(depth),
+        cache_valid: false,
+        layout: None,
+    };
+    validate_text(&mut content)?;
+    let name: String = content
+        .text
         .lines()
         .next()
         .unwrap_or("Text")
         .chars()
         .take(40)
         .collect();
-    let depth = doc.depth();
     doc.transact("Type Tool", |d| {
         let id = d.alloc_id();
-        let content = TextContent {
-            style,
-            text: text.to_string(),
-            origin,
-            box_width,
-            cache: RasterContent::new(depth),
-            cache_valid: false,
-        };
         let name = if name.trim().is_empty() {
             "Text".to_string()
         } else {
@@ -245,44 +388,111 @@ pub fn add_text_layer(
     })
 }
 
-/// Edits a text layer's content and style (one undo step).
-pub fn edit_text(
-    doc: &mut Document,
-    id: LayerId,
-    text: Option<&str>,
-    style: Option<TextStyle>,
-    origin: Option<(f32, f32)>,
-    box_width: Option<Option<f32>>,
-) -> EngineResult<()> {
-    if let Some(st) = &style {
-        validate_style(st)?;
+/// Changes to a text layer; `None` keeps a field.
+#[derive(Clone, Debug, Default)]
+pub struct TextEdit {
+    pub text: Option<String>,
+    pub style: Option<TextStyle>,
+    pub origin: Option<(f32, f32)>,
+    pub box_width: Option<Option<f32>>,
+    pub box_height: Option<Option<f32>>,
+    pub runs: Option<Vec<TextRun>>,
+    pub path: Option<Option<TextPath>>,
+    pub warp: Option<Option<TextWarp>>,
+}
+
+/// Edits a text layer (one undo step). When the text changes without new
+/// runs, the runs are cut to the new length.
+pub fn edit_text(doc: &mut Document, id: LayerId, edit: TextEdit, label: &str) -> EngineResult<()> {
+    let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
+    if l.locks.pixels_locked() {
+        return Err(EngineError::LayerLocked);
     }
-    if text.is_some_and(|t| t.chars().count() > engine_text::MAX_TEXT_CHARS) {
-        return Err(EngineError::InvalidParameter("text is too long".into()));
+    let LayerKind::Text(t) = &l.kind else {
+        return Err(EngineError::UnsupportedLayerKind("not a text layer"));
+    };
+    let mut t = t.clone();
+    let text_changed = edit.text.is_some();
+    if let Some(s) = edit.text {
+        t.text = s;
     }
-    doc.transact("Edit Type", |d| {
+    if let Some(s) = edit.style {
+        t.style = s;
+    }
+    if let Some(o) = edit.origin {
+        t.origin = o;
+    }
+    if let Some(b) = edit.box_width {
+        t.box_width = b;
+    }
+    if let Some(b) = edit.box_height {
+        t.box_height = b;
+    }
+    if t.box_width.is_none() {
+        t.box_height = None;
+    }
+    match edit.runs {
+        Some(r) => t.runs = r,
+        None if text_changed => clamp_runs(&mut t.runs, t.text.encode_utf16().count() as u32),
+        None => {}
+    }
+    if let Some(p) = edit.path {
+        t.path = p;
+    }
+    if let Some(w) = edit.warp {
+        t.warp = w;
+    }
+    validate_text(&mut t)?;
+    t.cache_valid = false;
+    t.layout = None;
+    doc.transact(label, |d| {
         let l = d.layer_mut(id)?;
-        if l.locks.pixels_locked() {
-            return Err(EngineError::LayerLocked);
-        }
-        let LayerKind::Text(t) = &mut l.kind else {
-            return Err(EngineError::UnsupportedLayerKind("not a text layer"));
-        };
-        if let Some(s) = text {
-            t.text = s.to_string();
-        }
-        if let Some(s) = style {
-            t.style = s;
-        }
-        if let Some(o) = origin {
-            t.origin = o;
-        }
-        if let Some(b) = box_width {
-            t.box_width = b;
-        }
-        t.cache_valid = false;
+        l.kind = LayerKind::Text(t);
         Ok(())
     })
+}
+
+/// Replaces a text layer with a shape layer of its outlines, filled with
+/// the text's color (Convert to Shape). Other layer settings stay.
+pub fn text_to_shape(doc: &mut Document, id: LayerId, fonts: &FontRegistry) -> EngineResult<Vec<String>> {
+    let (path, warnings) = text_outlines(doc, id, fonts)?;
+    let color = match &doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?.kind {
+        LayerKind::Text(t) => t.style.color,
+        _ => return Err(EngineError::UnsupportedLayerKind("not a text layer")),
+    };
+    if doc.layer(id).is_some_and(|l| l.locks.pixels_locked()) {
+        return Err(EngineError::LayerLocked);
+    }
+    let depth = doc.depth();
+    doc.transact("Convert to Shape", |d| {
+        let l = d.layer_mut(id)?;
+        l.kind = LayerKind::Shape(ShapeContent {
+            path: path.commands,
+            fill: Some(color),
+            fill_rule: FillRule::NonZero,
+            stroke: None,
+            cache: RasterContent::new(depth),
+            cache_valid: false,
+        });
+        Ok(())
+    })?;
+    Ok(warnings)
+}
+
+/// Turns a text layer's glyph outlines into a path (Create Work Path).
+pub fn text_outlines(doc: &Document, id: LayerId, fonts: &FontRegistry) -> EngineResult<(engine_document::VectorPath, Vec<String>)> {
+    let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
+    let LayerKind::Text(t) = &l.kind else {
+        return Err(EngineError::UnsupportedLayerKind("not a text layer"));
+    };
+    let (path, warnings) = engine_text::text_outlines(t, fonts)?;
+    if path.commands.is_empty() {
+        return Err(EngineError::InvalidParameter("the text has no outlines".into()));
+    }
+    if path.commands.len() > engine_vector::MAX_PATH_COMMANDS {
+        return Err(EngineError::InvalidParameter("the text has too many outlines".into()));
+    }
+    Ok((path, warnings))
 }
 
 pub fn add_shape_layer(

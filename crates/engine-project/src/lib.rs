@@ -29,8 +29,9 @@ use engine_document::document::MAX_ALPHA_CHANNELS;
 use engine_document::effects::LayerEffect;
 use engine_document::layer::{
     Artboard, FillContent, FillRule, Interpolation, Layer, LayerKind, LayerMask, Locks,
-    MAX_ARTBOARDS, PathCmd, RasterContent, ShapeContent, SmartFilter, SmartObjectContent,
-    SmartSource, StrokeStyle, TextContent, TextStyle,
+    MAX_ARTBOARDS, MAX_TEXT_RUNS, PathCmd, RasterContent, ShapeContent, SmartFilter,
+    SmartObjectContent, SmartSource, StrokeStyle, TextContent, TextPath, TextRun, TextStyle,
+    TextWarp,
 };
 use engine_document::paths::{
     DocPath, MAX_DOC_PATHS, MAX_PATH_COMMANDS, VectorMask, VectorPath, validate_path_name,
@@ -96,6 +97,14 @@ pub enum KindManifest {
         text: String,
         origin: (f32, f32),
         box_width: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_height: Option<f32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<TextRun>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<TextPath>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warp: Option<TextWarp>,
         cache: Option<GridRef>,
     },
     Shape {
@@ -346,6 +355,10 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
                 text: t.text.clone(),
                 origin: t.origin,
                 box_width: t.box_width,
+                box_height: t.box_height,
+                runs: t.runs.clone(),
+                path: t.path.clone(),
+                warp: t.warp,
                 cache: t
                     .cache_valid
                     .then(|| s.grid(&t.cache.pixels, t.cache.offset)),
@@ -671,8 +684,20 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
                     text,
                     origin,
                     box_width,
+                    box_height,
+                    runs,
+                    path,
+                    warp,
                     cache,
                 } => {
+                    if runs.len() > MAX_TEXT_RUNS {
+                        return Err(err(format!("layer {} has too many text runs", lm.id)));
+                    }
+                    if let Some(p) = &path {
+                        p.path
+                            .validate(MAX_PATH_COMMANDS)
+                            .map_err(|e| err(format!("layer {}: {e}", lm.id)))?;
+                    }
                     let (cache, valid) = match cache {
                         Some(g) => (
                             RasterContent {
@@ -688,8 +713,13 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
                         text,
                         origin,
                         box_width,
+                        box_height,
+                        runs,
+                        path,
+                        warp,
                         cache,
                         cache_valid: valid,
+                        layout: None,
                     })
                 }
                 KindManifest::Shape {
@@ -1182,6 +1212,100 @@ mod tests {
         let loaded = load(&out).expect("load");
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("hologram"));
+    }
+
+    #[test]
+    fn roundtrip_preserves_rich_text_layer() {
+        use engine_document::layer::{
+            OpenTypeFeatures, TextAlign, TextCaps, TextKerning, TextPosition, WarpStyle,
+        };
+        let mut doc = Document::new("RichType", 400, 300, BitDepth::U8).expect("doc");
+        let mut style = TextStyle::new("Roboto", 36.0);
+        style.tracking = 40.0;
+        style.horizontal_scale = 1.1;
+        style.vertical_scale = 0.9;
+        style.kerning = TextKerning::None;
+        style.caps = TextCaps::Small;
+        style.position = TextPosition::Superscript;
+        style.underline = true;
+        style.strikethrough = true;
+        style.align = TextAlign::JustifyCenter;
+        style.indent_left = 12.0;
+        style.indent_right = 8.0;
+        style.indent_first = 16.0;
+        style.space_before = 4.0;
+        style.space_after = 10.0;
+        style.features = OpenTypeFeatures {
+            ligatures: false,
+            discretionary: true,
+            fractions: true,
+            stylistic_sets: 0b101,
+            ..OpenTypeFeatures::default()
+        };
+        let mut run_style = style.clone();
+        run_style.color = Rgba::new(1.0, 0.2, 0.0, 1.0);
+        run_style.bold = true;
+        let tp = TextPath {
+            path: VectorPath::new(vec![
+                PathCmd::MoveTo { x: 10.0, y: 100.0 },
+                PathCmd::LineTo { x: 300.0, y: 100.0 },
+            ]),
+            offset: 15.0,
+            flip: true,
+        };
+        let tw = TextWarp {
+            style: WarpStyle::Flag,
+            vertical: true,
+            bend: 0.4,
+            horizontal_distortion: -0.2,
+            vertical_distortion: 0.1,
+        };
+        let tid = doc
+            .transact("text", |d| {
+                let id = d.alloc_id();
+                d.insert_above(
+                    Layer::new(
+                        id,
+                        "Headline",
+                        LayerKind::Text(TextContent {
+                            style: style.clone(),
+                            text: "Hello world".into(),
+                            origin: (25.0, 40.0),
+                            box_width: Some(240.0),
+                            box_height: Some(120.0),
+                            runs: vec![TextRun {
+                                start: 6,
+                                end: 11,
+                                style: run_style.clone(),
+                            }],
+                            path: Some(tp.clone()),
+                            warp: Some(tw),
+                            cache: RasterContent::new(BitDepth::U8),
+                            cache_valid: false,
+                            layout: None,
+                        }),
+                    ),
+                    None,
+                )?;
+                Ok(id)
+            })
+            .expect("add text");
+        let bytes = save(&doc, None).expect("save");
+        let r = Reader::open(&bytes).expect("open");
+        assert_eq!((r.major, r.minor), (1, 3));
+        let loaded = load(&bytes).expect("load");
+        assert!(loaded.warnings.is_empty());
+        let LayerKind::Text(t2) = &loaded.document.layer(tid).expect("layer").kind else {
+            panic!("expected text layer");
+        };
+        assert_eq!(t2.text, "Hello world");
+        assert_eq!(t2.style, style);
+        assert_eq!(t2.origin, (25.0, 40.0));
+        assert_eq!(t2.box_width, Some(240.0));
+        assert_eq!(t2.box_height, Some(120.0));
+        assert_eq!(t2.runs, vec![TextRun { start: 6, end: 11, style: run_style }]);
+        assert_eq!(t2.path, Some(tp));
+        assert_eq!(t2.warp, Some(tw));
     }
 
     #[test]

@@ -11,10 +11,10 @@ import { endLiquify, resetLiquify, useLiquifyUi } from "../tools/retouch";
 import { toolLabel } from "../tools";
 import { TOOL_ICONS } from "./Toolbar";
 import { Button, Check, IconButton, NumberInput, Segmented, Select } from "../ui/controls";
-import { useEffect, useState } from "react";
-import { engine } from "../engine/client";
-import { loadUserFont, useFonts } from "../lib/fonts";
+import { useState } from "react";
 import { ACTIONS, isEnabled, runAction, type ActionId } from "../menus/actions";
+import { FontPicker, useActiveText } from "./textControl";
+import { WARP_LABELS } from "../lib/textRuns";
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -33,7 +33,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useDocs } from "../state/docs";
-import type { FaceInfo, PathOp } from "@rasterveil/wasm-bridge";
+import type { PathOp } from "@rasterveil/wasm-bridge";
 import { setSelectedOp } from "../tools/pathTools";
 
 const PATH_OPS: [PathOp, string][] = [
@@ -133,38 +133,44 @@ function SelectAndMaskButton() {
   );
 }
 
-function FontSelect() {
-  const family = useTools((s) => s.options.text.family);
-  const revision = useFonts((s) => s.revision);
-  const [faces, setFaces] = useState<FaceInfo[]>([]);
-  useEffect(() => {
-    void engine()
-      .call("fonts", {})
-      .then(setFaces)
-      .catch(() => setFaces([]));
-  }, [revision]);
-  const families = [...new Set(faces.map((f) => f.family))].sort();
-  if (!families.includes(family)) families.unshift(family);
+function TextOptions() {
+  const ctrl = useActiveText();
+  const st = ctrl.style;
+  const charOpen = useUi((s) => s.panels.character);
+  const paraOpen = useUi((s) => s.panels.paragraph);
+  const canWarp = ctrl.textInfo !== null && !ctrl.textInfo.path;
   return (
-    <span className="flex items-center gap-1">
-      <Select ariaLabel="Font family" value={family} onChange={(v) => useTools.getState().setOptions("text", { family: v })} options={families.map((f) => [f, f] as const)} className="w-36" />
-      <label className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-fg" title="Load a TTF/OTF font from your computer for this session">
-        Load font…
-        <input
-          type="file"
-          accept=".ttf,.otf,.ttc,font/ttf,font/otf,font/collection"
-          className="sr-only"
-          onChange={(e) => {
-            const f = e.currentTarget.files?.[0];
-            e.currentTarget.value = "";
-            if (f)
-              void loadUserFont(f).then((fam) => {
-                if (fam) useTools.getState().setOptions("text", { family: fam });
-              });
-          }}
-        />
-      </label>
-    </span>
+    <Group>
+      <FontPicker compact value={st.font_family} onChange={(font_family) => ctrl.applyStyle({ font_family })} />
+      <Num label="Size" value={st.font_size} onChange={(font_size) => ctrl.applyStyle({ font_size })} min={0.5} max={5000} decimals={1} step={0.5} unit="px" />
+      <Segmented
+        ariaLabel="Alignment"
+        value={st.align}
+        onChange={(align) => ctrl.applyStyle({ align })}
+        options={[
+          { value: "left", label: "L", title: "Align Left" },
+          { value: "center", label: "C", title: "Align Center" },
+          { value: "right", label: "R", title: "Align Right" },
+        ]}
+      />
+      <Check label="Bold" checked={st.bold} onChange={(bold) => ctrl.applyStyle({ bold })} />
+      <Check label="Italic" checked={st.italic} onChange={(italic) => ctrl.applyStyle({ italic })} />
+      <Num label="Leading" value={st.line_height} onChange={(line_height) => ctrl.applyStyle({ line_height })} min={0.1} max={10} step={0.05} decimals={2} />
+      <Num label="Tracking" value={st.tracking} onChange={(tracking) => ctrl.applyStyle({ tracking })} min={-1000} max={10000} step={10} decimals={0} />
+      <Button
+        disabled={!canWarp}
+        onClick={() => useUi.getState().openDialog({ kind: "warp-text", layer: ctrl.mode === "layer" ? ctrl.layer?.id : undefined })}
+        title="Warp Text"
+      >
+        {ctrl.textInfo?.warp ? `Warp: ${WARP_LABELS[ctrl.textInfo.warp.style]}` : "Warp Text…"}
+      </Button>
+      <Button aria-pressed={charOpen} onClick={() => useUi.getState().togglePanel("character")} title="Toggle Character panel">
+        Character
+      </Button>
+      <Button aria-pressed={paraOpen} onClick={() => useUi.getState().togglePanel("paragraph")} title="Toggle Paragraph panel">
+        Paragraph
+      </Button>
+    </Group>
   );
 }
 
@@ -486,17 +492,7 @@ function ToolSpecific() {
         </Group>
       );
     case "text":
-      return (
-        <Group>
-          <FontSelect />
-          <Num label="Size" value={o.text.size} onChange={(size) => set("text", { size })} min={1} max={2000} decimals={1} step={0.5} unit="px" />
-          <Segmented ariaLabel="Alignment" value={o.text.align} onChange={(align) => set("text", { align })} options={[{ value: "left", label: "L" }, { value: "center", label: "C" }, { value: "right", label: "R" }]} />
-          <Check label="Bold" checked={o.text.bold} onChange={(bold) => set("text", { bold })} />
-          <Check label="Italic" checked={o.text.italic} onChange={(italic) => set("text", { italic })} />
-          <Num label="Leading" value={o.text.lineHeight} onChange={(lineHeight) => set("text", { lineHeight })} min={0.5} max={4} step={0.05} decimals={2} />
-          <Num label="Tracking" value={o.text.tracking} onChange={(tracking) => set("text", { tracking })} min={-50} max={200} step={0.5} decimals={1} unit="px" />
-        </Group>
-      );
+      return <TextOptions />;
     case "shape-rect":
     case "shape-ellipse":
     case "shape-polygon":
