@@ -109,6 +109,7 @@ Every filter has a live preview.
   - optionally record brush strokes;
   - save and load action sets as files.
 - Batch (File ▸ Automate): play an action on chosen files, a folder or the open documents, and save the results as JPEG, PNG, WebP, TIFF or PSD. The results go into a ZIP download, a folder (Chromium-based browsers) or stay open.
+- Photomerge, Focus Stack and Merge to HDR (File ▸ Automate, plus Edit ▸ Auto-Align Layers / Auto-Blend Layers): feature-based RANSAC registration (`Auto`, `Perspective`, `Cylindrical`, `Reposition`, `Similarity`), multiband Laplacian panorama blending, modified-Laplacian focus stacking, 32-bit float linear HDR radiance reconstruction and Mertens exposure fusion. See [docs/algorithms/merge-and-stacking.md](docs/algorithms/merge-and-stacking.md).
 
 See [docs/architecture/actions.md](docs/architecture/actions.md).
 

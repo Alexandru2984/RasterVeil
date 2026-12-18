@@ -168,6 +168,32 @@ export async function placeFile(file: File, smart: boolean): Promise<void> {
   }
 }
 
+/**
+ * Opens multiple image files stacked as raster layers in a new document
+ * (used by Photomerge, Focus Stack and Merge to HDR).
+ */
+export async function openFilesAsStack(files: readonly File[], docName: string): Promise<{ doc: number; ids: number[] }> {
+  if (files.length < 2) throw new Error("Select at least two image files.");
+  const first = files[0]!;
+  const f0 = await readForEngine(first);
+  if (f0.project) throw new Error("Project (.rvl) files cannot be stacked; choose image files.");
+  const opened = await engine().call("open-image", { bytes: f0.bytes, name: docName, profiles: usePrefs.getState().colorProfiles }, [f0.bytes]);
+  addDoc(opened.doc, opened.info);
+  notifyWarnings([...f0.warnings, ...opened.warnings]);
+  const ids: number[] = opened.info.layers.filter((l) => l.kind === "raster").map((l) => l.id);
+  for (let i = 1; i < files.length; i++) {
+    const file = files[i]!;
+    const fi = await readForEngine(file);
+    if (fi.project) throw new Error(`${file.name} is a project file; choose image files.`);
+    const r = await engine().call("import-layer", { doc: opened.doc, bytes: fi.bytes, name: baseName(file.name), smart: false, profiles: usePrefs.getState().colorProfiles }, [fi.bytes]);
+    useDocs.getState().setInfo(opened.doc, r.info);
+    notifyWarnings([...fi.warnings, ...r.warnings]);
+    if (typeof r.layer === "number") ids.push(r.layer);
+    else if (r.info.activeLayer !== null) ids.push(r.info.activeLayer);
+  }
+  return { doc: opened.doc, ids };
+}
+
 export interface RunOptions {
   /** Skip the document snapshot (high-frequency commands). */
   quiet?: boolean;

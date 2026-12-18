@@ -655,6 +655,35 @@ export interface ContentAwareMoveOptions {
   seed?: number;
 }
 
+export type AlignProjection = "auto" | "perspective" | "cylindrical" | "reposition" | "similarity";
+
+export interface AutoAlignOptions {
+  projection?: AlignProjection;
+  expand_canvas?: boolean;
+}
+
+export type AutoBlendMode = "panorama" | "stack";
+
+export interface AutoBlendOptions {
+  mode?: AutoBlendMode;
+  seamless_tones?: boolean;
+}
+
+export interface PhotomergeOptions {
+  projection?: AlignProjection;
+  blend?: boolean;
+  seamless_tones?: boolean;
+}
+
+export type HdrMergeMode = "linear32-bit" | "exposure-fusion";
+
+export interface MergeHdrOptions {
+  mode?: HdrMergeMode;
+  auto_align?: boolean;
+  ev_offsets?: number[];
+  remove_ghosts?: boolean;
+}
+
 export interface MemoryStats {
   raster_tiles: number;
   mask_tiles: number;

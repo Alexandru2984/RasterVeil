@@ -17,6 +17,8 @@ use engine_filters::resample::Filter as Resample;
 use engine_filters::tonal::AutoOptions;
 use engine_filters::{Adjustment, Filter, GradientFill};
 use engine_selection::CombineMode;
+use engine_tools::align_layers::AutoAlignOptions;
+use engine_tools::blend_layers::{AutoBlendOptions, MergeHdrOptions, PhotomergeOptions};
 use engine_tools::brush::{StrokeParams, StrokePoint};
 use engine_tools::calc::{CalcOptions, CalcResult, SourceChannel, SourceSpec};
 use engine_tools::canvas::{Anchor, Rotation, TrimBasis, TrimSides};
@@ -802,6 +804,26 @@ pub enum Command {
         id: LayerId,
         #[serde(flatten)]
         options: PerspectiveWarpOptions,
+    },
+    AutoAlignLayers {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        options: AutoAlignOptions,
+    },
+    AutoBlendLayers {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        options: AutoBlendOptions,
+    },
+    Photomerge {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        options: PhotomergeOptions,
+    },
+    MergeHdr {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        options: MergeHdrOptions,
     },
     LiquifyBegin {
         layer: LayerId,

@@ -38,7 +38,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (no vertical type, optical kerning, hyphenation, or editable PSD `TySh` text) |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Done (raster layers only; Content-Aware Scale via live-preview dialog, 4 MP cap; Content-Aware Move without transform-on-drop) |
 | 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Done (presets/shortcuts/workspaces stored locally in browser; ASL maps effects supported by RasterVeil; tool-key group overrides stay fixed) |
-| 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Planned |
+| 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Done (up to 24 layers / 24 MP canvas; outputs non-destructive merged layer while keeping hidden source layers; no interactive ghost-brush editor) |
 | 15 | Frame animation and video timeline | P3 | Out of scope until the items above are done | Not planned |
 
 ## Done
@@ -153,3 +153,10 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Edit ▸ Keyboard Shortcuts…: live key-capture editor for all actions, conflict detection and reassignment, per-command and global reset, synced directly with menus and key handling.
 - Window ▸ Workspace: built-in layouts (Essentials, Photography, Painting, Typography, Design), saving/deleting custom panel layouts, resetting the active workspace and restoring it across reloads.
 - Details and tests: [algorithms/presets-and-workspaces.md](algorithms/presets-and-workspaces.md).
+
+### Photomerge, focus stacking, HDR merge, Auto-Align and Auto-Blend Layers
+
+- Edit ▸ Auto-Align Layers…: multi-scale Harris corners, exposure-invariant 256-bit rBRIEF descriptors, Lowe ratio + cross-check matching, deterministic RANSAC (`Auto`, `Perspective`, `Cylindrical`, `Reposition`, `Similarity`), NCC translational fallback, maximum-inlier spanning tree pose graph and automatic canvas expansion.
+- Edit ▸ Auto-Blend Layers…: Panorama mode (seam placement with color-difference relaxation, Seamless Tones and Colors gain compensation, 6-level Burt-Adelson Laplacian pyramid) and Stack Images mode (Nayar-Nakagawa Modified Laplacian focus stacking fused via Laplacian pyramid).
+- File ▸ Automate ▸ Photomerge…, Focus Stack… and Merge to HDR…: run either on open document layers or directly from multiple image files stacked into a new document. Merge to HDR supports both 32-bit floating-point linear irradiance reconstruction (converting to 32-bit float for HDR Toning) and Mertens Exposure Fusion, with automatic or manual EV offsets, auto-alignment and ghost removal.
+- Algorithms, differences from Photoshop and tests: [algorithms/merge-and-stacking.md](algorithms/merge-and-stacking.md).

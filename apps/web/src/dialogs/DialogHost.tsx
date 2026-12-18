@@ -17,6 +17,7 @@ import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
 import { WarpTextDialog } from "./WarpTextDialog";
 import { ContentAwareScaleDialog } from "./WarpDialogs";
+import { AutoAlignDialog, AutoBlendDialog, FocusStackDialog, MergeHdrDialog, PhotomergeDialog } from "./MergeDialogs";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -138,5 +139,15 @@ export function DialogHost() {
       return <ContentAwareScaleDialog key={key} />;
     case "new-workspace":
       return <NewWorkspaceDialog key={key} />;
+    case "auto-align":
+      return <AutoAlignDialog key={key} />;
+    case "auto-blend":
+      return <AutoBlendDialog key={key} />;
+    case "photomerge":
+      return <PhotomergeDialog key={key} />;
+    case "focus-stack":
+      return <FocusStackDialog key={key} />;
+    case "merge-hdr":
+      return <MergeHdrDialog key={key} />;
   }
 }

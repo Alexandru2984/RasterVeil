@@ -6,8 +6,10 @@
 //! tracking.
 
 pub mod align;
+pub mod align_layers;
 pub mod apply;
 pub mod artboards;
+pub mod blend_layers;
 pub mod brush;
 pub mod calc;
 pub mod canvas;

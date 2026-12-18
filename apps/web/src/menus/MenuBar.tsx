@@ -65,7 +65,7 @@ const filterItems: Entry[] = [
 ];
 
 const MENUS: { label: string; items: Entry[] }[] = [
-  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "file.export-artboards", "-", { label: "Automate", items: ["file.batch"] }, "-", "file.duplicate", "file.close"] },
+  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "file.export-artboards", "-", { label: "Automate", items: ["file.batch", "-", "file.photomerge", "file.focus-stack", "file.merge-hdr"] }, "-", "file.duplicate", "file.close"] },
   {
     label: "Edit",
     items: [
@@ -90,6 +90,8 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "edit.perspective-warp",
       "edit.free-transform",
       { label: "Transform", items: ["edit.flip-h", "edit.flip-v"] },
+      "edit.auto-align",
+      "edit.auto-blend",
       "-",
       "edit.define-brush",
       "edit.define-pattern",

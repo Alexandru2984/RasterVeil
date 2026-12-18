@@ -2396,6 +2396,22 @@ fn run(
             perspective_warp::perspective_warp(doc, id, &options)?;
             Value::Null
         }
+        Command::AutoAlignLayers { ids, options } => {
+            json!(engine_tools::align_layers::auto_align_layers(
+                doc, &ids, &options
+            )?)
+        }
+        Command::AutoBlendLayers { ids, options } => {
+            json!(engine_tools::blend_layers::auto_blend_layers(
+                doc, &ids, &options
+            )?)
+        }
+        Command::Photomerge { ids, options } => {
+            json!(engine_tools::blend_layers::photomerge(doc, &ids, &options)?)
+        }
+        Command::MergeHdr { ids, options } => {
+            json!(engine_tools::blend_layers::merge_hdr(doc, &ids, &options)?)
+        }
         Command::LiquifyBegin { layer } => {
             let s = liquify::LiquifySession::begin(doc, layer)?;
             doc.begin("Liquify");

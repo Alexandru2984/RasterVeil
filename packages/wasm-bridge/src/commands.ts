@@ -4,6 +4,8 @@
 import type {
   Artboard,
   Adjustment,
+  AutoAlignOptions,
+  AutoBlendOptions,
   AutoOptions,
   BitDepth,
   BlendMode,
@@ -17,8 +19,10 @@ import type {
   LayerEffect,
   LayerId,
   Locks,
+  MergeHdrOptions,
   PathCmd,
   PathRef,
+  PhotomergeOptions,
   PuppetDensity,
   PuppetMode,
   PuppetPin,
@@ -583,6 +587,10 @@ export type Command =
       quads: [number, number, number, number][];
       filter?: Resample;
     }
+  | { cmd: "auto-align-layers"; ids: LayerId[]; options?: AutoAlignOptions }
+  | { cmd: "auto-blend-layers"; ids: LayerId[]; options?: AutoBlendOptions }
+  | { cmd: "photomerge"; ids: LayerId[]; options?: PhotomergeOptions }
+  | { cmd: "merge-hdr"; ids: LayerId[]; options?: MergeHdrOptions }
   | { cmd: "liquify-begin"; layer: LayerId }
   | { cmd: "liquify-dab"; tool: LiquifyTool; x: number; y: number; brush: LiquifyBrush }
   | { cmd: "liquify-end-stroke" }

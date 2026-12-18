@@ -42,6 +42,10 @@ const rasterLayer = () => {
   const d = activeDoc();
   return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "raster";
 };
+const multiRasterLayers = () => {
+  const d = activeDoc();
+  return !!d && d.info.session === "none" && d.info.layers.filter((l) => l.kind === "raster").length >= 2;
+};
 const textLayer = () => {
   const d = activeDoc();
   return !!d && d.info.session === "none" && activeLayer(d.info)?.kind === "text";
@@ -242,6 +246,9 @@ export const ACTIONS = {
     run: open({ kind: "export-artboards" }),
   },
   "file.batch": { label: "Batch…", run: open({ kind: "batch" }) },
+  "file.photomerge": { label: "Photomerge…", run: open({ kind: "photomerge" }) },
+  "file.focus-stack": { label: "Focus Stack…", run: open({ kind: "focus-stack" }) },
+  "file.merge-hdr": { label: "Merge to HDR…", run: open({ kind: "merge-hdr" }) },
   "file.duplicate": { label: "Duplicate Document", enabled: idle, run: duplicateDocument },
   "file.close": { label: "Close", shortcut: "Alt+W", enabled: hasDoc, run: () => closeDocument(doc().id) },
 
@@ -280,6 +287,16 @@ export const ACTIONS = {
     label: "Perspective Warp",
     enabled: rasterLayer,
     run: () => useTools.getState().setTool("perspective-warp"),
+  },
+  "edit.auto-align": {
+    label: "Auto-Align Layers…",
+    enabled: multiRasterLayers,
+    run: open({ kind: "auto-align" }),
+  },
+  "edit.auto-blend": {
+    label: "Auto-Blend Layers…",
+    enabled: multiRasterLayers,
+    run: open({ kind: "auto-blend" }),
   },
   "edit.flip-h": { label: "Flip Layer Horizontal", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: true }) },
   "edit.flip-v": { label: "Flip Layer Vertical", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: false }) },

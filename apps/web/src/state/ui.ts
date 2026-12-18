@@ -68,7 +68,12 @@ export type DialogState =
   | { kind: "rename-asset"; asset: "preset" | "pattern"; id: string }
   | { kind: "warp-text"; layer?: number }
   | { kind: "content-aware-scale" }
-  | { kind: "new-workspace" };
+  | { kind: "new-workspace" }
+  | { kind: "auto-align" }
+  | { kind: "auto-blend" }
+  | { kind: "photomerge" }
+  | { kind: "focus-stack" }
+  | { kind: "merge-hdr" };
 
 export type PanelId =
   | "layers"

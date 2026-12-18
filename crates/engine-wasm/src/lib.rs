@@ -2095,4 +2095,86 @@ mod tests {
             Some(&json!("Perspective Warp"))
         );
     }
+
+    #[test]
+    fn align_blend_photomerge_and_hdr_commands() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("Merge", 120, 80, None, None).expect("doc");
+        let l1 = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "A"}))["value"].clone();
+        let l2 = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "B"}))["value"].clone();
+
+        // Paint matching landmarks on both layers, shifted by (+10, 0) on B.
+        for &(layer, dx, shade) in &[(&l1, 0.0, 0.8), (&l2, 10.0, 0.45)] {
+            exec(
+                &mut h,
+                doc,
+                json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.3 * shade, "g": 0.4 * shade, "b": 0.5 * shade, "a": 1.0}}}),
+            );
+            for (i, &(x, y)) in [(20.0, 18.0), (50.0, 22.0), (35.0, 48.0), (75.0, 45.0)]
+                .iter()
+                .enumerate()
+            {
+                let c = if i % 2 == 0 {
+                    json!({"r": shade, "g": 0.1 * shade, "b": 0.1 * shade, "a": 1.0})
+                } else {
+                    json!({"r": 0.1 * shade, "g": shade, "b": 0.2 * shade, "a": 1.0})
+                };
+                exec(
+                    &mut h,
+                    doc,
+                    json!({"cmd": "select", "shape": {"type": "rect", "x": x + dx, "y": y, "w": 16.0, "h": 16.0}}),
+                );
+                exec(
+                    &mut h,
+                    doc,
+                    json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": c}}),
+                );
+            }
+            exec(&mut h, doc, json!({"cmd": "deselect"}));
+        }
+
+        // Auto-Align Layers (Reposition)
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "auto-align-layers", "ids": [l1, l2], "options": {"projection": "reposition", "expand_canvas": true}}),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .and_then(|a| a.last()),
+            Some(&json!("Auto-Align Layers"))
+        );
+
+        // Auto-Blend Layers (Panorama)
+        let blended = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "auto-blend-layers", "ids": [l1, l2], "options": {"mode": "panorama", "seamless_tones": true}}),
+        )["value"]
+            .clone();
+        assert!(blended.is_u64());
+        exec(&mut h, doc, json!({"cmd": "undo"})); // undo blend
+        exec(&mut h, doc, json!({"cmd": "undo"})); // undo align
+
+        // Photomerge (single undo step)
+        let pano = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "photomerge", "ids": [l1, l2], "options": {"projection": "auto", "blend": true, "seamless_tones": true}}),
+        )["value"]
+            .clone();
+        assert!(pano.is_u64());
+        exec(&mut h, doc, json!({"cmd": "undo"}));
+
+        // Merge to HDR (32-bit float)
+        let hdr = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "merge-hdr", "ids": [l1, l2], "options": {"mode": "linear32-bit", "auto_align": false, "remove_ghosts": false}}),
+        )["value"]
+            .clone();
+        assert!(hdr.is_u64());
+        assert_eq!(h.info(doc).expect("info")["depth"], json!("f32"));
+    }
 }
