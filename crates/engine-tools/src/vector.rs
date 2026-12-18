@@ -9,8 +9,8 @@ use engine_core::geom::{Affine, Homography, IRect};
 use engine_core::ids::LayerId;
 use engine_document::Document;
 use engine_document::layer::{
-    FillRule, Interpolation, Layer, LayerKind, PathCmd, RasterContent, ShapeContent, SmartFilter,
-    MAX_TEXT_RUNS, SmartObjectContent, SmartSource, StrokeStyle, TextContent, TextLayout, TextPath,
+    FillRule, Interpolation, Layer, LayerKind, MAX_TEXT_RUNS, PathCmd, RasterContent, ShapeContent,
+    SmartFilter, SmartObjectContent, SmartSource, StrokeStyle, TextContent, TextLayout, TextPath,
     TextRun, TextStyle, TextWarp,
 };
 use engine_filters::Halo;
@@ -284,7 +284,9 @@ fn validate_text(t: &mut TextContent) -> EngineResult<()> {
     t.runs = runs;
     if let Some(p) = &t.path {
         p.path.validate(engine_vector::MAX_PATH_COMMANDS)?;
-        if !matches!(p.path.commands.first(), Some(PathCmd::MoveTo { .. })) || p.path.commands.len() < 2 {
+        if !matches!(p.path.commands.first(), Some(PathCmd::MoveTo { .. }))
+            || p.path.commands.len() < 2
+        {
             return bad("type on a path needs a path with a segment");
         }
         if !(p.offset.is_finite() && p.offset.abs() <= 1.0e7) {
@@ -454,7 +456,11 @@ pub fn edit_text(doc: &mut Document, id: LayerId, edit: TextEdit, label: &str) -
 
 /// Replaces a text layer with a shape layer of its outlines, filled with
 /// the text's color (Convert to Shape). Other layer settings stay.
-pub fn text_to_shape(doc: &mut Document, id: LayerId, fonts: &FontRegistry) -> EngineResult<Vec<String>> {
+pub fn text_to_shape(
+    doc: &mut Document,
+    id: LayerId,
+    fonts: &FontRegistry,
+) -> EngineResult<Vec<String>> {
     let (path, warnings) = text_outlines(doc, id, fonts)?;
     let color = match &doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?.kind {
         LayerKind::Text(t) => t.style.color,
@@ -480,17 +486,25 @@ pub fn text_to_shape(doc: &mut Document, id: LayerId, fonts: &FontRegistry) -> E
 }
 
 /// Turns a text layer's glyph outlines into a path (Create Work Path).
-pub fn text_outlines(doc: &Document, id: LayerId, fonts: &FontRegistry) -> EngineResult<(engine_document::VectorPath, Vec<String>)> {
+pub fn text_outlines(
+    doc: &Document,
+    id: LayerId,
+    fonts: &FontRegistry,
+) -> EngineResult<(engine_document::VectorPath, Vec<String>)> {
     let l = doc.layer(id).ok_or(EngineError::LayerNotFound(id.0))?;
     let LayerKind::Text(t) = &l.kind else {
         return Err(EngineError::UnsupportedLayerKind("not a text layer"));
     };
     let (path, warnings) = engine_text::text_outlines(t, fonts)?;
     if path.commands.is_empty() {
-        return Err(EngineError::InvalidParameter("the text has no outlines".into()));
+        return Err(EngineError::InvalidParameter(
+            "the text has no outlines".into(),
+        ));
     }
     if path.commands.len() > engine_vector::MAX_PATH_COMMANDS {
-        return Err(EngineError::InvalidParameter("the text has too many outlines".into()));
+        return Err(EngineError::InvalidParameter(
+            "the text has too many outlines".into(),
+        ));
     }
     Ok((path, warnings))
 }

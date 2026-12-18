@@ -86,7 +86,13 @@ struct Mesh {
 }
 
 /// Builds a triangular grid covering the opaque parts of `src` (expanded by `expansion` px).
-fn build_mesh(src: &ImageBuf, bounds: IRect, density: PuppetDensity, expansion: f32, pins: &[PuppetPin]) -> Mesh {
+fn build_mesh(
+    src: &ImageBuf,
+    bounds: IRect,
+    density: PuppetDensity,
+    expansion: f32,
+    pins: &[PuppetPin],
+) -> Mesh {
     let target_divs: usize = match density {
         PuppetDensity::Fewer => 12,
         PuppetDensity::Normal => 20,
@@ -324,9 +330,8 @@ fn solve_pcg(
             out[i] = sum;
         }
         for b in bindings {
-            let dot = b.bary[0] * v[b.verts[0]]
-                + b.bary[1] * v[b.verts[1]]
-                + b.bary[2] * v[b.verts[2]];
+            let dot =
+                b.bary[0] * v[b.verts[0]] + b.bary[1] * v[b.verts[1]] + b.bary[2] * v[b.verts[2]];
             let s = lambda * dot;
             for k in 0..3 {
                 out[b.verts[k]] += s * b.bary[k];
@@ -376,7 +381,12 @@ fn solve_pcg(
 }
 
 /// Solves ARAP deformation for the mesh vertices.
-fn solve_arap(mesh: &Mesh, pins: &[PuppetPin], bindings: &[PinBinding], mode: PuppetMode) -> Vec<[f64; 2]> {
+fn solve_arap(
+    mesh: &Mesh,
+    pins: &[PuppetPin],
+    bindings: &[PinBinding],
+    mode: PuppetMode,
+) -> Vec<[f64; 2]> {
     let n = mesh.rest.len();
     if n == 0 || pins.is_empty() {
         return mesh.rest.clone();
@@ -601,7 +611,9 @@ pub fn puppet_warp(doc: &mut Document, id: LayerId, opts: &PuppetWarpOptions) ->
             && p.rotation.is_finite()
             && p.depth.is_finite())
         {
-            return Err(EngineError::InvalidParameter("invalid Puppet Warp pin".into()));
+            return Err(EngineError::InvalidParameter(
+                "invalid Puppet Warp pin".into(),
+            ));
         }
     }
     if opts.pins.is_empty() {
@@ -754,7 +766,10 @@ mod tests {
             .transact("draw", |d| {
                 let id = d.new_raster_layer("L", None)?;
                 let l = d.layer_mut(id)?;
-                l.raster_mut().expect("raster").pixels.write_from(&buf, rect, (0, 0));
+                l.raster_mut()
+                    .expect("raster")
+                    .pixels
+                    .write_from(&buf, rect, (0, 0));
                 Ok(id)
             })
             .expect("draw");
@@ -764,14 +779,30 @@ mod tests {
     #[test]
     fn identity_pins_preserve_layer() {
         let (mut doc, id) = bar_doc();
-        let before = doc.layer(id).expect("l").raster().expect("r").pixels.pixel(80, 80);
+        let before = doc
+            .layer(id)
+            .expect("l")
+            .raster()
+            .expect("r")
+            .pixels
+            .pixel(80, 80);
         puppet_warp(
             &mut doc,
             id,
             &PuppetWarpOptions {
                 pins: vec![
-                    PuppetPin { src: [40.0, 80.0], dst: [40.0, 80.0], rotation: 0.0, depth: 0.0 },
-                    PuppetPin { src: [120.0, 80.0], dst: [120.0, 80.0], rotation: 0.0, depth: 0.0 },
+                    PuppetPin {
+                        src: [40.0, 80.0],
+                        dst: [40.0, 80.0],
+                        rotation: 0.0,
+                        depth: 0.0,
+                    },
+                    PuppetPin {
+                        src: [120.0, 80.0],
+                        dst: [120.0, 80.0],
+                        rotation: 0.0,
+                        depth: 0.0,
+                    },
                 ],
                 mode: PuppetMode::Normal,
                 density: PuppetDensity::Normal,
@@ -780,7 +811,13 @@ mod tests {
             },
         )
         .expect("warp");
-        let after = doc.layer(id).expect("l").raster().expect("r").pixels.pixel(80, 80);
+        let after = doc
+            .layer(id)
+            .expect("l")
+            .raster()
+            .expect("r")
+            .pixels
+            .pixel(80, 80);
         assert!((after.r - before.r).abs() < 0.02 && (after.a - 1.0).abs() < 0.02);
     }
 
@@ -792,8 +829,18 @@ mod tests {
             id,
             &PuppetWarpOptions {
                 pins: vec![
-                    PuppetPin { src: [40.0, 80.0], dst: [40.0, 80.0], rotation: 0.0, depth: 0.0 },
-                    PuppetPin { src: [120.0, 80.0], dst: [120.0, 40.0], rotation: 0.0, depth: 0.0 },
+                    PuppetPin {
+                        src: [40.0, 80.0],
+                        dst: [40.0, 80.0],
+                        rotation: 0.0,
+                        depth: 0.0,
+                    },
+                    PuppetPin {
+                        src: [120.0, 80.0],
+                        dst: [120.0, 40.0],
+                        rotation: 0.0,
+                        depth: 0.0,
+                    },
                 ],
                 mode: PuppetMode::Rigid,
                 density: PuppetDensity::Normal,
@@ -808,7 +855,16 @@ mod tests {
         assert!(rc.pixels.pixel(120, 40).a > 0.8);
         assert!(rc.pixels.pixel(120, 95).a < 0.1);
         assert!(doc.undo());
-        assert!(doc.layer(id).expect("l").raster().expect("r").pixels.pixel(120, 40).a < 0.1);
+        assert!(
+            doc.layer(id)
+                .expect("l")
+                .raster()
+                .expect("r")
+                .pixels
+                .pixel(120, 40)
+                .a
+                < 0.1
+        );
     }
 
     #[test]
@@ -830,7 +886,11 @@ mod tests {
         let id = doc
             .transact("draw", |d| {
                 let id = d.new_raster_layer("L", None)?;
-                d.layer_mut(id)?.raster_mut().expect("r").pixels.write_from(&buf, rect, (0, 0));
+                d.layer_mut(id)?
+                    .raster_mut()
+                    .expect("r")
+                    .pixels
+                    .write_from(&buf, rect, (0, 0));
                 Ok(id)
             })
             .expect("draw");
@@ -841,9 +901,24 @@ mod tests {
                 id,
                 &PuppetWarpOptions {
                     pins: vec![
-                        PuppetPin { src: [35.0, 50.0], dst: [35.0, 50.0], rotation: 0.0, depth: 0.0 },
-                        PuppetPin { src: [70.0, 50.0], dst: [70.0, 25.0], rotation: 0.0, depth: 0.0 },
-                        PuppetPin { src: [105.0, 50.0], dst: [35.0, 50.0], rotation: 160.0, depth: right_depth },
+                        PuppetPin {
+                            src: [35.0, 50.0],
+                            dst: [35.0, 50.0],
+                            rotation: 0.0,
+                            depth: 0.0,
+                        },
+                        PuppetPin {
+                            src: [70.0, 50.0],
+                            dst: [70.0, 25.0],
+                            rotation: 0.0,
+                            depth: 0.0,
+                        },
+                        PuppetPin {
+                            src: [105.0, 50.0],
+                            dst: [35.0, 50.0],
+                            rotation: 160.0,
+                            depth: right_depth,
+                        },
                     ],
                     mode: PuppetMode::Normal,
                     density: PuppetDensity::Normal,
@@ -852,13 +927,25 @@ mod tests {
                 },
             )
             .expect("fold");
-            let px = doc.layer(id).expect("l").raster().expect("r").pixels.pixel(35, 50);
+            let px = doc
+                .layer(id)
+                .expect("l")
+                .raster()
+                .expect("r")
+                .pixels
+                .pixel(35, 50);
             assert!(doc.undo());
             px
         };
         let blue_front = run_fold(2.0);
-        assert!(blue_front.b > 0.8 && blue_front.r < 0.2, "expected blue on top, got {blue_front:?}");
+        assert!(
+            blue_front.b > 0.8 && blue_front.r < 0.2,
+            "expected blue on top, got {blue_front:?}"
+        );
         let red_front = run_fold(-2.0);
-        assert!(red_front.r > 0.8 && red_front.b < 0.2, "expected red on top, got {red_front:?}");
+        assert!(
+            red_front.r > 0.8 && red_front.b < 0.2,
+            "expected red on top, got {red_front:?}"
+        );
     }
 }

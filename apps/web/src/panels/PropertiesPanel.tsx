@@ -250,15 +250,34 @@ function SmartProps({ layer }: { layer: LayerInfo }) {
 function MaskProps({ layer }: { layer: LayerInfo }) {
   const m = layer.mask;
   const live = useLiveEdit("Mask Properties");
+  const [enabled, setEnabled] = useState(m?.enabled ?? true);
+  const [linked, setLinked] = useState(m?.linked ?? true);
+  useEffect(() => {
+    if (!m) return;
+    setEnabled(m.enabled);
+    setLinked(m.linked);
+  }, [m]);
   if (!m) return null;
+  const toggleEnabled = (next: boolean) => {
+    setEnabled(next);
+    void run({ cmd: "set-mask-props", id: layer.id, props: { enabled: next } }).then((r) => {
+      if (!r) setEnabled(m.enabled);
+    });
+  };
+  const toggleLinked = (next: boolean) => {
+    setLinked(next);
+    void run({ cmd: "set-mask-props", id: layer.id, props: { linked: next } }).then((r) => {
+      if (!r) setLinked(m.linked);
+    });
+  };
   return (
     <Section title="Mask">
       <div className="grid gap-3 p-3">
         <Slider label="Density" value={m.density} min={0} max={1} step={0.01} display={{ to: (v) => v * 100, from: (v) => v / 100 }} unit="%" onChange={(density) => live({ cmd: "set-mask-props", id: layer.id, props: { density } }, false)} onCommit={(density) => live({ cmd: "set-mask-props", id: layer.id, props: { density } }, true)} />
         <Slider label="Feather" value={m.feather} min={0} max={250} step={0.5} decimals={1} unit="px" onChange={(feather) => live({ cmd: "set-mask-props", id: layer.id, props: { feather } }, false)} onCommit={(feather) => live({ cmd: "set-mask-props", id: layer.id, props: { feather } }, true)} />
         <div className="flex flex-wrap gap-2">
-          <Check label="Enabled" checked={m.enabled} onChange={(enabled) => void run({ cmd: "set-mask-props", id: layer.id, props: { enabled } })} />
-          <Check label="Linked" checked={m.linked} onChange={(linked) => void run({ cmd: "set-mask-props", id: layer.id, props: { linked } })} />
+          <Check label="Enabled" checked={enabled} onChange={toggleEnabled} />
+          <Check label="Linked" checked={linked} onChange={toggleLinked} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void run({ cmd: "load-selection", id: layer.id, from_mask: true })}>Load as selection</Button>
@@ -273,16 +292,43 @@ function MaskProps({ layer }: { layer: LayerInfo }) {
 function VectorMaskProps({ layer }: { layer: LayerInfo }) {
   const m = layer.vectorMask;
   const live = useLiveEdit("Vector Mask Properties");
+  const [enabled, setEnabled] = useState(m?.enabled ?? true);
+  const [linked, setLinked] = useState(m?.linked ?? true);
+  const [invert, setInvert] = useState(m?.invert ?? false);
+  useEffect(() => {
+    if (!m) return;
+    setEnabled(m.enabled);
+    setLinked(m.linked);
+    setInvert(m.invert);
+  }, [m]);
   if (!m) return null;
+  const toggleEnabled = (next: boolean) => {
+    setEnabled(next);
+    void run({ cmd: "set-vector-mask", id: layer.id, enabled: next }).then((r) => {
+      if (!r) setEnabled(m.enabled);
+    });
+  };
+  const toggleLinked = (next: boolean) => {
+    setLinked(next);
+    void run({ cmd: "set-vector-mask", id: layer.id, linked: next }).then((r) => {
+      if (!r) setLinked(m.linked);
+    });
+  };
+  const toggleInvert = (next: boolean) => {
+    setInvert(next);
+    void run({ cmd: "set-vector-mask", id: layer.id, invert: next }).then((r) => {
+      if (!r) setInvert(m.invert);
+    });
+  };
   return (
     <Section title="Vector Mask">
       <div className="grid gap-3 p-3">
         <Slider label="Density" value={m.density} min={0} max={1} step={0.01} display={{ to: (v) => v * 100, from: (v) => v / 100 }} unit="%" onChange={(density) => live({ cmd: "set-vector-mask", id: layer.id, density }, false)} onCommit={(density) => live({ cmd: "set-vector-mask", id: layer.id, density }, true)} />
         <Slider label="Feather" value={m.feather} min={0} max={250} step={0.5} decimals={1} unit="px" onChange={(feather) => live({ cmd: "set-vector-mask", id: layer.id, feather }, false)} onCommit={(feather) => live({ cmd: "set-vector-mask", id: layer.id, feather }, true)} />
         <div className="flex flex-wrap gap-2">
-          <Check label="Enabled" checked={m.enabled} onChange={(enabled) => void run({ cmd: "set-vector-mask", id: layer.id, enabled })} />
-          <Check label="Linked" checked={m.linked} onChange={(linked) => void run({ cmd: "set-vector-mask", id: layer.id, linked })} />
-          <Check label="Invert" checked={m.invert} onChange={(invert) => void run({ cmd: "set-vector-mask", id: layer.id, invert })} />
+          <Check label="Enabled" checked={enabled} onChange={toggleEnabled} />
+          <Check label="Linked" checked={linked} onChange={toggleLinked} />
+          <Check label="Invert" checked={invert} onChange={toggleInvert} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void run({ cmd: "path-to-selection", source: { "vector-mask": layer.id } })}>Load as selection</Button>

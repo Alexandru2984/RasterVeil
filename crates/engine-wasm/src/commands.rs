@@ -613,9 +613,13 @@ pub enum Command {
         label: Option<String>,
     },
     /// Type ▸ Create Work Path: turns glyph outlines into the work path; returns its id.
-    TextToWorkPath { id: LayerId },
+    TextToWorkPath {
+        id: LayerId,
+    },
     /// Type ▸ Convert to Shape: replaces a text layer with a shape layer of its outlines.
-    TextToShape { id: LayerId },
+    TextToShape {
+        id: LayerId,
+    },
     AddShape {
         name: Option<String>,
         shape: ShapeSpec,

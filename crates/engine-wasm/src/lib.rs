@@ -1844,7 +1844,9 @@ mod tests {
             h.register_font(std::fs::read(path).expect("bundled font"))
                 .expect("register font");
         }
-        let doc = h.create_document("Type", 400, 300, None, None).expect("doc");
+        let doc = h
+            .create_document("Type", 400, 300, None, None)
+            .expect("doc");
         let base_style = json!({
             "font_family": "Roboto",
             "font_size": 28.0,
@@ -1919,7 +1921,10 @@ mod tests {
         let t = text_of(&info);
         assert_eq!(t["warp"]["style"], json!("arc"));
         assert_eq!(t["boxHeight"], json!(42.0));
-        assert_eq!(info["history"]["labels"].as_array().and_then(|a| a.last()), Some(&json!("Warp Text")));
+        assert_eq!(
+            info["history"]["labels"].as_array().and_then(|a| a.last()),
+            Some(&json!("Warp Text"))
+        );
 
         // Clearing box_height removes overset; null warp removes warp.
         exec(
@@ -1955,11 +1960,16 @@ mod tests {
         let t = text_of(&h.info(doc).expect("info"));
         assert_eq!(t["path"]["offset"], json!(12.0));
         assert_eq!(t["path"]["flip"], json!(true));
-        exec(&mut h, doc, json!({"cmd": "edit-text", "id": tid, "path": null}));
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "edit-text", "id": tid, "path": null}),
+        );
         assert!(text_of(&h.info(doc).expect("info"))["path"].is_null());
 
         // Create Work Path from glyph outlines.
-        let pid = exec(&mut h, doc, json!({"cmd": "text-to-work-path", "id": tid}))["value"].clone();
+        let pid =
+            exec(&mut h, doc, json!({"cmd": "text-to-work-path", "id": tid}))["value"].clone();
         let info = h.info(doc).expect("info");
         let work = info["paths"]
             .as_array()
@@ -2001,7 +2011,8 @@ mod tests {
                     "origin": [0.0, 0.0],
                     "box_width": null,
                     "box_height": 50.0
-                })).expect("cmd");
+                }))
+                .expect("cmd");
                 assert!(h.execute(doc, add_bad).is_err());
             } else {
                 assert!(h.execute(doc, c).is_err(), "{bad} was accepted");
@@ -2012,7 +2023,9 @@ mod tests {
     #[test]
     fn warp_and_content_aware_commands() {
         let mut h = EngineHost::new();
-        let doc = h.create_document("Warp", 160, 120, None, None).expect("doc");
+        let doc = h
+            .create_document("Warp", 160, 120, None, None)
+            .expect("doc");
         let layer = exec(&mut h, doc, json!({"cmd": "new-layer"}))["value"].clone();
         // Fill layer with gray background + red block at (30, 30, 24, 24).
         exec(
@@ -2099,7 +2112,9 @@ mod tests {
     #[test]
     fn align_blend_photomerge_and_hdr_commands() {
         let mut h = EngineHost::new();
-        let doc = h.create_document("Merge", 120, 80, None, None).expect("doc");
+        let doc = h
+            .create_document("Merge", 120, 80, None, None)
+            .expect("doc");
         let l1 = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "A"}))["value"].clone();
         let l2 = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "B"}))["value"].clone();
 

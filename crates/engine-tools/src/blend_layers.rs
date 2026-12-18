@@ -217,74 +217,82 @@ impl Plane {
 fn blur5_rgb(src: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
     const K: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
     let mut tmp = vec![[0.0f32; 3]; w * h];
-    tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
-        let base = y * w;
-        for (x, dst) in row.iter_mut().enumerate() {
-            let mut acc = [0.0f32; 3];
-            for (t, &wt) in K.iter().enumerate() {
-                let xx = (x as isize + t as isize - 2).clamp(0, w as isize - 1) as usize;
-                let p = src[base + xx];
-                acc[0] += p[0] * wt;
-                acc[1] += p[1] * wt;
-                acc[2] += p[2] * wt;
+    tmp.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let base = y * w;
+            for (x, dst) in row.iter_mut().enumerate() {
+                let mut acc = [0.0f32; 3];
+                for (t, &wt) in K.iter().enumerate() {
+                    let xx = (x as isize + t as isize - 2).clamp(0, w as isize - 1) as usize;
+                    let p = src[base + xx];
+                    acc[0] += p[0] * wt;
+                    acc[1] += p[1] * wt;
+                    acc[2] += p[2] * wt;
+                }
+                *dst = acc;
             }
-            *dst = acc;
-        }
-    });
+        });
     let mut dst = vec![[0.0f32; 3]; w * h];
-    dst.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
-        let ys = [
-            (y as isize - 2).clamp(0, h as isize - 1) as usize * w,
-            (y as isize - 1).clamp(0, h as isize - 1) as usize * w,
-            y * w,
-            (y as isize + 1).clamp(0, h as isize - 1) as usize * w,
-            (y as isize + 2).clamp(0, h as isize - 1) as usize * w,
-        ];
-        for (x, out) in row.iter_mut().enumerate() {
-            let mut acc = [0.0f32; 3];
-            for (&yb, &wt) in ys.iter().zip(K.iter()) {
-                let p = tmp[yb + x];
-                acc[0] += p[0] * wt;
-                acc[1] += p[1] * wt;
-                acc[2] += p[2] * wt;
+    dst.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let ys = [
+                (y as isize - 2).clamp(0, h as isize - 1) as usize * w,
+                (y as isize - 1).clamp(0, h as isize - 1) as usize * w,
+                y * w,
+                (y as isize + 1).clamp(0, h as isize - 1) as usize * w,
+                (y as isize + 2).clamp(0, h as isize - 1) as usize * w,
+            ];
+            for (x, out) in row.iter_mut().enumerate() {
+                let mut acc = [0.0f32; 3];
+                for (&yb, &wt) in ys.iter().zip(K.iter()) {
+                    let p = tmp[yb + x];
+                    acc[0] += p[0] * wt;
+                    acc[1] += p[1] * wt;
+                    acc[2] += p[2] * wt;
+                }
+                *out = acc;
             }
-            *out = acc;
-        }
-    });
+        });
     dst
 }
 
 fn blur5_f32(src: &[f32], w: usize, h: usize) -> Vec<f32> {
     const K: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
     let mut tmp = vec![0.0f32; w * h];
-    tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
-        let base = y * w;
-        for (x, dst) in row.iter_mut().enumerate() {
-            let mut acc = 0.0f32;
-            for (t, &wt) in K.iter().enumerate() {
-                let xx = (x as isize + t as isize - 2).clamp(0, w as isize - 1) as usize;
-                acc += src[base + xx] * wt;
+    tmp.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let base = y * w;
+            for (x, dst) in row.iter_mut().enumerate() {
+                let mut acc = 0.0f32;
+                for (t, &wt) in K.iter().enumerate() {
+                    let xx = (x as isize + t as isize - 2).clamp(0, w as isize - 1) as usize;
+                    acc += src[base + xx] * wt;
+                }
+                *dst = acc;
             }
-            *dst = acc;
-        }
-    });
+        });
     let mut dst = vec![0.0f32; w * h];
-    dst.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
-        let ys = [
-            (y as isize - 2).clamp(0, h as isize - 1) as usize * w,
-            (y as isize - 1).clamp(0, h as isize - 1) as usize * w,
-            y * w,
-            (y as isize + 1).clamp(0, h as isize - 1) as usize * w,
-            (y as isize + 2).clamp(0, h as isize - 1) as usize * w,
-        ];
-        for (x, out) in row.iter_mut().enumerate() {
-            let mut acc = 0.0f32;
-            for (&yb, &wt) in ys.iter().zip(K.iter()) {
-                acc += tmp[yb + x] * wt;
+    dst.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let ys = [
+                (y as isize - 2).clamp(0, h as isize - 1) as usize * w,
+                (y as isize - 1).clamp(0, h as isize - 1) as usize * w,
+                y * w,
+                (y as isize + 1).clamp(0, h as isize - 1) as usize * w,
+                (y as isize + 2).clamp(0, h as isize - 1) as usize * w,
+            ];
+            for (x, out) in row.iter_mut().enumerate() {
+                let mut acc = 0.0f32;
+                for (&yb, &wt) in ys.iter().zip(K.iter()) {
+                    acc += tmp[yb + x] * wt;
+                }
+                *out = acc;
             }
-            *out = acc;
-        }
-    });
+        });
     dst
 }
 
@@ -320,27 +328,29 @@ fn downsample_f32(src: &[f32], w: usize, h: usize) -> (Vec<f32>, usize, usize) {
 
 fn upsample_rgb(src: &[[f32; 3]], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<[f32; 3]> {
     let mut out = vec![[0.0f32; 3]; dw * dh];
-    out.par_chunks_exact_mut(dw).enumerate().for_each(|(y, row)| {
-        let fy = y as f32 * 0.5;
-        let y0 = (fy.floor() as usize).min(sh - 1);
-        let y1 = (y0 + 1).min(sh - 1);
-        let wy = fy - y0 as f32;
-        for (x, dst) in row.iter_mut().enumerate() {
-            let fx = x as f32 * 0.5;
-            let x0 = (fx.floor() as usize).min(sw - 1);
-            let x1 = (x0 + 1).min(sw - 1);
-            let wx = fx - x0 as f32;
-            let a = src[y0 * sw + x0];
-            let b = src[y0 * sw + x1];
-            let c = src[y1 * sw + x0];
-            let d = src[y1 * sw + x1];
-            for ch in 0..3 {
-                let top = a[ch] * (1.0 - wx) + b[ch] * wx;
-                let bot = c[ch] * (1.0 - wx) + d[ch] * wx;
-                dst[ch] = top * (1.0 - wy) + bot * wy;
+    out.par_chunks_exact_mut(dw)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let fy = y as f32 * 0.5;
+            let y0 = (fy.floor() as usize).min(sh - 1);
+            let y1 = (y0 + 1).min(sh - 1);
+            let wy = fy - y0 as f32;
+            for (x, dst) in row.iter_mut().enumerate() {
+                let fx = x as f32 * 0.5;
+                let x0 = (fx.floor() as usize).min(sw - 1);
+                let x1 = (x0 + 1).min(sw - 1);
+                let wx = fx - x0 as f32;
+                let a = src[y0 * sw + x0];
+                let b = src[y0 * sw + x1];
+                let c = src[y1 * sw + x0];
+                let d = src[y1 * sw + x1];
+                for ch in 0..3 {
+                    let top = a[ch] * (1.0 - wx) + b[ch] * wx;
+                    let bot = c[ch] * (1.0 - wx) + d[ch] * wx;
+                    dst[ch] = top * (1.0 - wy) + bot * wy;
+                }
             }
-        }
-    });
+        });
     out
 }
 
@@ -739,7 +749,9 @@ pub(crate) fn auto_blend_in_tx(
         union = union.union(&b.rect);
     }
     if union.is_empty() {
-        return Err(EngineError::InvalidParameter("selected layers are empty".into()));
+        return Err(EngineError::InvalidParameter(
+            "selected layers are empty".into(),
+        ));
     }
     if (union.w as u64) * (union.h as u64) > MAX_BLEND_PIXELS {
         return Err(EngineError::InvalidParameter(
@@ -907,7 +919,11 @@ fn estimate_ev_offsets(planes: &[Plane]) -> (usize, Vec<f32>) {
             evs[k] = ratios[ratios.len() / 2].clamp(-8.0, 8.0);
         } else {
             // Fallback from overall medians when exposure gap is extreme.
-            let mk = medians.iter().find(|x| x.0 == k).map_or(0.5, |x| x.1).max(1e-4);
+            let mk = medians
+                .iter()
+                .find(|x| x.0 == k)
+                .map_or(0.5, |x| x.1)
+                .max(1e-4);
             let mr = medians
                 .iter()
                 .find(|x| x.0 == ref_idx)
@@ -1068,26 +1084,22 @@ fn merge_hdr_exposure_fusion(
                 let xm = x.saturating_sub(1);
                 let xp = (x + 1).min(w - 1);
                 // 1. Contrast: |Laplacian(luma)|
-                let contrast = (4.0 * luma[i]
-                    - luma[y0 + xm]
-                    - luma[y0 + xp]
-                    - luma[ym + x]
-                    - luma[yp + x])
-                    .abs()
-                    + 1e-3;
+                let contrast =
+                    (4.0 * luma[i] - luma[y0 + xm] - luma[y0 + xp] - luma[ym + x] - luma[yp + x])
+                        .abs()
+                        + 1e-3;
                 // 2. Saturation: RGB standard deviation
                 let c = p.rgb[i];
                 let mean = (c[0] + c[1] + c[2]) / 3.0;
-                let sat = (((c[0] - mean).powi(2)
-                    + (c[1] - mean).powi(2)
-                    + (c[2] - mean).powi(2))
+                let sat = (((c[0] - mean).powi(2) + (c[1] - mean).powi(2) + (c[2] - mean).powi(2))
                     / 3.0)
                     .sqrt()
                     + 1e-3;
                 // 3. Well-exposedness: Gaussian centered at 0.5, sigma = 0.2
-                let exposed = (-((c[0] - 0.5).powi(2) + (c[1] - 0.5).powi(2) + (c[2] - 0.5).powi(2))
-                    / (2.0 * 0.2 * 0.2))
-                    .exp();
+                let exposed =
+                    (-((c[0] - 0.5).powi(2) + (c[1] - 0.5).powi(2) + (c[2] - 0.5).powi(2))
+                        / (2.0 * 0.2 * 0.2))
+                        .exp();
                 let mut weight = contrast * sat * exposed + 1e-6;
 
                 if remove_ghosts && k != ref_idx && planes[ref_idx].alpha[i] > 0.5 {
@@ -1188,7 +1200,9 @@ pub fn merge_hdr(
             union = union.union(&b.rect);
         }
         if union.is_empty() {
-            return Err(EngineError::InvalidParameter("selected layers are empty".into()));
+            return Err(EngineError::InvalidParameter(
+                "selected layers are empty".into(),
+            ));
         }
         if (union.w as u64) * (union.h as u64) > MAX_BLEND_PIXELS {
             return Err(EngineError::InvalidParameter(
@@ -1258,8 +1272,16 @@ mod tests {
                 b1.fill([0.7, 0.6, 0.5, 1.0]);
                 let mut b2 = ImageBuf::new(IRect::new(60, 0, 100, 80))?;
                 b2.fill([0.7 * 0.65, 0.6 * 0.65, 0.5 * 0.65, 1.0]);
-                d.layer_mut(a)?.raster_mut().unwrap().pixels.write_from(&b1, b1.rect, (0, 0));
-                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(&b2, b2.rect, (0, 0));
+                d.layer_mut(a)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&b1, b1.rect, (0, 0));
+                d.layer_mut(b)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&b2, b2.rect, (0, 0));
                 Ok((a, b))
             })
             .unwrap();
@@ -1311,7 +1333,11 @@ mod tests {
                 let mut b2 = ImageBuf::new(IRect::new(0, 0, 120, 80))?;
                 for y in 0..80 {
                     for x in 0..120 {
-                        let checker = if ((x / 3) + (y / 3)) % 2 == 0 { 0.9 } else { 0.1 };
+                        let checker = if ((x / 3) + (y / 3)) % 2 == 0 {
+                            0.9
+                        } else {
+                            0.1
+                        };
                         // Layer 1 sharp on left (x < 60), flat on right.
                         let v1 = if x < 60 { checker } else { 0.5 };
                         // Layer 2 flat on left, sharp on right (x >= 60).
@@ -1320,8 +1346,16 @@ mod tests {
                         b2.set(x, y, [v2, v2, v2, 1.0]);
                     }
                 }
-                d.layer_mut(a)?.raster_mut().unwrap().pixels.write_from(&b1, b1.rect, (0, 0));
-                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(&b2, b2.rect, (0, 0));
+                d.layer_mut(a)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&b1, b1.rect, (0, 0));
+                d.layer_mut(b)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&b2, b2.rect, (0, 0));
                 Ok((a, b))
             })
             .unwrap();
@@ -1399,9 +1433,21 @@ mod tests {
                             b_bright.set(x, y, [s_bright, s_bright, s_bright, 1.0]);
                         }
                     }
-                    d.layer_mut(dark)?.raster_mut().unwrap().pixels.write_from(&b_dark, b_dark.rect, (0, 0));
-                    d.layer_mut(mid)?.raster_mut().unwrap().pixels.write_from(&b_mid, b_mid.rect, (0, 0));
-                    d.layer_mut(bright)?.raster_mut().unwrap().pixels.write_from(&b_bright, b_bright.rect, (0, 0));
+                    d.layer_mut(dark)?.raster_mut().unwrap().pixels.write_from(
+                        &b_dark,
+                        b_dark.rect,
+                        (0, 0),
+                    );
+                    d.layer_mut(mid)?.raster_mut().unwrap().pixels.write_from(
+                        &b_mid,
+                        b_mid.rect,
+                        (0, 0),
+                    );
+                    d.layer_mut(bright)?
+                        .raster_mut()
+                        .unwrap()
+                        .pixels
+                        .write_from(&b_bright, b_bright.rect, (0, 0));
                     Ok((dark, mid, bright))
                 })
                 .unwrap();
@@ -1470,7 +1516,10 @@ mod tests {
             hi_min = hi_min.min(v);
             hi_max = hi_max.max(v);
         }
-        assert!(hi_max - hi_min > 0.02, "highlight detail lost in exposure fusion");
+        assert!(
+            hi_max - hi_min > 0.02,
+            "highlight detail lost in exposure fusion"
+        );
     }
 
     #[test]
@@ -1515,8 +1564,16 @@ mod tests {
             .transact("Setup", |d| {
                 let a = d.new_raster_layer("Frame 1", None)?;
                 let b = d.new_raster_layer("Frame 2", None)?;
-                d.layer_mut(a)?.raster_mut().unwrap().pixels.write_from(&left, left.rect, (0, 0));
-                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(&right, right.rect, (0, 0));
+                d.layer_mut(a)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&left, left.rect, (0, 0));
+                d.layer_mut(b)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&right, right.rect, (0, 0));
                 Ok((a, b))
             })
             .unwrap();
@@ -1533,7 +1590,11 @@ mod tests {
         .unwrap();
 
         let pano_id = pano.expect("panorama layer");
-        assert!((doc.width() as i32 - 220).abs() <= 4, "width = {}", doc.width());
+        assert!(
+            (doc.width() as i32 - 220).abs() <= 4,
+            "width = {}",
+            doc.width()
+        );
         assert!(doc.layer(pano_id).unwrap().visible);
         assert!(!doc.layer(l1).unwrap().visible);
         assert!(!doc.layer(l2).unwrap().visible);

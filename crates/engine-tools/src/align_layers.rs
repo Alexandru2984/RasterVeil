@@ -41,9 +41,8 @@ fn h_mul(a: &Homography, b: &Homography) -> Homography {
     let mut m = [0.0f64; 9];
     for r in 0..3 {
         for c in 0..3 {
-            m[r * 3 + c] = a.m[r * 3] * b.m[c]
-                + a.m[r * 3 + 1] * b.m[3 + c]
-                + a.m[r * 3 + 2] * b.m[6 + c];
+            m[r * 3 + c] =
+                a.m[r * 3] * b.m[c] + a.m[r * 3 + 1] * b.m[3 + c] + a.m[r * 3 + 2] * b.m[6 + c];
         }
     }
     Homography { m }
@@ -174,7 +173,12 @@ impl GrayImage {
             for x in 0..nw {
                 let x0 = (x * 2).min(self.w - 1);
                 let x1 = (x * 2 + 1).min(self.w - 1);
-                let idxs = [y0 * self.w + x0, y0 * self.w + x1, y1 * self.w + x0, y1 * self.w + x1];
+                let idxs = [
+                    y0 * self.w + x0,
+                    y0 * self.w + x1,
+                    y1 * self.w + x0,
+                    y1 * self.w + x1,
+                ];
                 let mut sum = 0.0f32;
                 let mut cnt = 0u32;
                 for &k in &idxs {
@@ -318,8 +322,11 @@ fn detect_scale_keypoints(
         for y in 0..h {
             let row = y * w;
             for x in 2..w - 2 {
-                tmp[row + x] =
-                    src[row + x - 2] + src[row + x - 1] + src[row + x] + src[row + x + 1] + src[row + x + 2];
+                tmp[row + x] = src[row + x - 2]
+                    + src[row + x - 1]
+                    + src[row + x]
+                    + src[row + x + 1]
+                    + src[row + x + 2];
             }
         }
         let mut dst = vec![0.0f32; w * h];
@@ -417,7 +424,16 @@ fn detect_scale_keypoints(
     for (x, y, score) in selected {
         // Skip keypoints whose BRIEF disk touches transparent pixels.
         let mut all_valid = true;
-        for &(ox, oy) in &[(-10isize, 0), (10, 0), (0, -10), (0, 10), (-7, -7), (7, 7), (-7, 7), (7, -7)] {
+        for &(ox, oy) in &[
+            (-10isize, 0),
+            (10, 0),
+            (0, -10),
+            (0, 10),
+            (-7, -7),
+            (7, 7),
+            (-7, 7),
+            (7, -7),
+        ] {
             let xx = (x as isize + ox) as usize;
             let yy = (y as isize + oy) as usize;
             if !gray.valid[yy * w + xx] {
@@ -493,10 +509,12 @@ fn detect_scale_keypoints(
 
 fn extract_keypoints(gray: &GrayImage, rotation_invariant: bool) -> Vec<Keypoint> {
     let pattern = brief_pattern();
-    let mut kps = detect_scale_keypoints(gray, &pattern, rotation_invariant, (MAX_KEYPOINTS * 2) / 3);
+    let mut kps =
+        detect_scale_keypoints(gray, &pattern, rotation_invariant, (MAX_KEYPOINTS * 2) / 3);
     if gray.w >= 80 && gray.h >= 80 {
         let half = gray.downsample_half();
-        let half_kps = detect_scale_keypoints(&half, &pattern, rotation_invariant, MAX_KEYPOINTS / 3);
+        let half_kps =
+            detect_scale_keypoints(&half, &pattern, rotation_invariant, MAX_KEYPOINTS / 3);
         kps.extend(half_kps);
     }
     kps.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -828,8 +846,18 @@ fn ransac_fit(
                 if !ok {
                     continue;
                 }
-                let s4 = [pairs[idx[0]].0, pairs[idx[1]].0, pairs[idx[2]].0, pairs[idx[3]].0];
-                let d4 = [pairs[idx[0]].1, pairs[idx[1]].1, pairs[idx[2]].1, pairs[idx[3]].1];
+                let s4 = [
+                    pairs[idx[0]].0,
+                    pairs[idx[1]].0,
+                    pairs[idx[2]].0,
+                    pairs[idx[3]].0,
+                ];
+                let d4 = [
+                    pairs[idx[0]].1,
+                    pairs[idx[1]].1,
+                    pairs[idx[2]].1,
+                    pairs[idx[3]].1,
+                ];
                 quad_homography(s4, d4).ok()
             }
         };
@@ -1084,7 +1112,10 @@ fn solve_pose_graph(
     let mut best_ref = mid;
     let mut best_weight = 0usize;
     for (i, row) in edges.iter().enumerate() {
-        let weight: usize = row.iter().filter_map(|e| e.as_ref().map(|m| m.inliers)).sum();
+        let weight: usize = row
+            .iter()
+            .filter_map(|e| e.as_ref().map(|m| m.inliers))
+            .sum();
         if weight > best_weight
             || (weight == best_weight && i.abs_diff(mid) < best_ref.abs_diff(mid))
         {
@@ -1114,9 +1145,7 @@ fn solve_pose_graph(
                 }
                 // Edge v -> u maps layer v into layer u's coordinates.
                 if let Some(m) = &edges[v][u]
-                    && best_edge
-                        .as_ref()
-                        .is_none_or(|b| m.inliers > b.2)
+                    && best_edge.as_ref().is_none_or(|b| m.inliers > b.2)
                 {
                     best_edge = Some((u, v, m.inliers, m.h));
                 }
@@ -1226,7 +1255,10 @@ pub(crate) fn collect_raster_layers(
             .layer(id)
             .and_then(|l| l.raster())
             .ok_or(EngineError::LayerNotFound(id.0))?;
-        let bounds = rc.pixels.content_bounds().translate(rc.offset.0, rc.offset.1);
+        let bounds = rc
+            .pixels
+            .content_bounds()
+            .translate(rc.offset.0, rc.offset.1);
         if bounds.is_empty() {
             return Err(EngineError::InvalidParameter(
                 "one of the selected layers is empty".into(),
@@ -1284,27 +1316,32 @@ pub(crate) fn align_layers_in_tx(
             // Try perspective first; fall back to cylindrical if perspective is wide/distorted,
             // or translation if perspective fails.
             let p_edges = build_edges(&raw_bufs, FitModel::Perspective, true);
-            let persp_ok = solve_pose_graph(raw_bufs.len(), &p_edges).ok().and_then(|(r, poses)| {
-                let ref_w = raw_bufs[r].rect.w.max(1) as f64;
-                let mut u = IRect::EMPTY;
-                let mut aligned_count = 0usize;
-                for (b, pose) in raw_bufs.iter().zip(poses.iter()) {
-                    if let Some(h) = pose {
-                        let mb = map_bounds(h, b.rect).ok()?;
-                        // Reject perspective if any single frame stretches > 2.2x its width.
-                        if mb.w as f64 > b.rect.w as f64 * 2.2 || mb.h as f64 > b.rect.h as f64 * 2.2 {
+            let persp_ok =
+                solve_pose_graph(raw_bufs.len(), &p_edges)
+                    .ok()
+                    .and_then(|(r, poses)| {
+                        let ref_w = raw_bufs[r].rect.w.max(1) as f64;
+                        let mut u = IRect::EMPTY;
+                        let mut aligned_count = 0usize;
+                        for (b, pose) in raw_bufs.iter().zip(poses.iter()) {
+                            if let Some(h) = pose {
+                                let mb = map_bounds(h, b.rect).ok()?;
+                                // Reject perspective if any single frame stretches > 2.2x its width.
+                                if mb.w as f64 > b.rect.w as f64 * 2.2
+                                    || mb.h as f64 > b.rect.h as f64 * 2.2
+                                {
+                                    return None;
+                                }
+                                u = u.union(&mb);
+                                aligned_count += 1;
+                            }
+                        }
+                        // Wide panoramas (> 2.2x reference width with 3+ frames) look better on a cylinder.
+                        if raw_bufs.len() >= 3 && u.w as f64 > ref_w * 2.2 {
                             return None;
                         }
-                        u = u.union(&mb);
-                        aligned_count += 1;
-                    }
-                }
-                // Wide panoramas (> 2.2x reference width with 3+ frames) look better on a cylinder.
-                if raw_bufs.len() >= 3 && u.w as f64 > ref_w * 2.2 {
-                    return None;
-                }
-                (aligned_count >= 2).then_some(poses)
-            });
+                        (aligned_count >= 2).then_some(poses)
+                    });
 
             if let Some(poses) = persp_ok {
                 (raw_bufs, poses)
@@ -1336,7 +1373,9 @@ pub(crate) fn align_layers_in_tx(
         union = union.union(&r);
     }
     if union.is_empty() {
-        return Err(EngineError::InvalidParameter("aligned bounds are empty".into()));
+        return Err(EngineError::InvalidParameter(
+            "aligned bounds are empty".into(),
+        ));
     }
 
     let shift_x = if opts.expand_canvas { -union.x } else { 0 };
@@ -1377,11 +1416,7 @@ pub(crate) fn align_layers_in_tx(
         }
     }
 
-    for ((&id, buf), (h, raw_rect)) in layer_ids
-        .iter()
-        .zip(work_bufs.iter())
-        .zip(mapped_rects)
-    {
+    for ((&id, buf), (h, raw_rect)) in layer_ids.iter().zip(work_bufs.iter()).zip(mapped_rects) {
         let total_h = h_mul(&shift, &h);
         let dst_rect = raw_rect.translate(shift_x, shift_y);
         let warped = warp_buffer(buf, &total_h, dst_rect)?;
@@ -1449,7 +1484,11 @@ mod tests {
         let mut out = ImageBuf::new(IRect::new(place_at.0, place_at.1, rect.w, rect.h)).unwrap();
         for y in 0..rect.h {
             for x in 0..rect.w {
-                out.set(place_at.0 + x, place_at.1 + y, scene.get(rect.x + x, rect.y + y));
+                out.set(
+                    place_at.0 + x,
+                    place_at.1 + y,
+                    scene.get(rect.x + x, rect.y + y),
+                );
             }
         }
         out
@@ -1467,8 +1506,16 @@ mod tests {
             .transact("Setup", |d| {
                 let a = d.new_raster_layer("Left", None)?;
                 let b = d.new_raster_layer("Right", None)?;
-                d.layer_mut(a)?.raster_mut().unwrap().pixels.write_from(&left, left.rect, (0, 0));
-                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(&right, right.rect, (0, 0));
+                d.layer_mut(a)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&left, left.rect, (0, 0));
+                d.layer_mut(b)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&right, right.rect, (0, 0));
                 Ok((a, b))
             })
             .unwrap();
@@ -1484,18 +1531,48 @@ mod tests {
         .unwrap();
 
         // Expanded canvas width should recover ~240 px (within 2 px).
-        assert!((doc.width() as i32 - 240).abs() <= 2, "width = {}", doc.width());
-        assert!((doc.height() as i32 - 140).abs() <= 2, "height = {}", doc.height());
+        assert!(
+            (doc.width() as i32 - 240).abs() <= 2,
+            "width = {}",
+            doc.width()
+        );
+        assert!(
+            (doc.height() as i32 - 140).abs() <= 2,
+            "height = {}",
+            doc.height()
+        );
 
         // Overlapping region pixels should agree closely.
-        let b1 = doc.layer(l1).unwrap().raster().unwrap().pixels.content_bounds();
-        let b2 = doc.layer(l2).unwrap().raster().unwrap().pixels.content_bounds();
+        let b1 = doc
+            .layer(l1)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .content_bounds();
+        let b2 = doc
+            .layer(l2)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .content_bounds();
         let ov = b1.intersect(&b2);
         assert!(ov.w >= 70, "overlap = {ov:?}");
         let mut i1 = ImageBuf::new(ov).unwrap();
         let mut i2 = ImageBuf::new(ov).unwrap();
-        doc.layer(l1).unwrap().raster().unwrap().pixels.read_into(&mut i1, (0, 0));
-        doc.layer(l2).unwrap().raster().unwrap().pixels.read_into(&mut i2, (0, 0));
+        doc.layer(l1)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .read_into(&mut i1, (0, 0));
+        doc.layer(l2)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .read_into(&mut i2, (0, 0));
         let mut diff = 0.0f64;
         for (a, b) in i1.data.chunks_exact(4).zip(i2.data.chunks_exact(4)) {
             diff += ((a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()) as f64;
@@ -1536,8 +1613,16 @@ mod tests {
             .transact("Setup", |d| {
                 let a = d.new_raster_layer("Ref", None)?;
                 let b = d.new_raster_layer("Moved", None)?;
-                d.layer_mut(a)?.raster_mut().unwrap().pixels.write_from(&scene, scene.rect, (0, 0));
-                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(&warped, warped.rect, (0, 0));
+                d.layer_mut(a)?
+                    .raster_mut()
+                    .unwrap()
+                    .pixels
+                    .write_from(&scene, scene.rect, (0, 0));
+                d.layer_mut(b)?.raster_mut().unwrap().pixels.write_from(
+                    &warped,
+                    warped.rect,
+                    (0, 0),
+                );
                 Ok((a, b))
             })
             .unwrap();
@@ -1553,14 +1638,36 @@ mod tests {
         .unwrap();
 
         // Both layers should now agree in the interior (accounting for 0.55 exposure scale).
-        let b1 = doc.layer(l1).unwrap().raster().unwrap().pixels.content_bounds();
-        let b2 = doc.layer(l2).unwrap().raster().unwrap().pixels.content_bounds();
+        let b1 = doc
+            .layer(l1)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .content_bounds();
+        let b2 = doc
+            .layer(l2)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .content_bounds();
         let ov = b1.intersect(&b2).inflate(-20);
         assert!(!ov.is_empty());
         let mut i1 = ImageBuf::new(ov).unwrap();
         let mut i2 = ImageBuf::new(ov).unwrap();
-        doc.layer(l1).unwrap().raster().unwrap().pixels.read_into(&mut i1, (0, 0));
-        doc.layer(l2).unwrap().raster().unwrap().pixels.read_into(&mut i2, (0, 0));
+        doc.layer(l1)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .read_into(&mut i1, (0, 0));
+        doc.layer(l2)
+            .unwrap()
+            .raster()
+            .unwrap()
+            .pixels
+            .read_into(&mut i2, (0, 0));
         let mut err = 0.0f64;
         let mut cnt = 0usize;
         for (a, b) in i1.data.chunks_exact(4).zip(i2.data.chunks_exact(4)) {

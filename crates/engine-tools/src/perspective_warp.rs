@@ -395,7 +395,11 @@ mod tests {
         let id = doc
             .transact("draw", |d| {
                 let id = d.new_raster_layer("L", None)?;
-                d.layer_mut(id)?.raster_mut().expect("r").pixels.write_from(&buf, rect, (0, 0));
+                d.layer_mut(id)?
+                    .raster_mut()
+                    .expect("r")
+                    .pixels
+                    .write_from(&buf, rect, (0, 0));
                 Ok(id)
             })
             .expect("draw");
@@ -436,7 +440,16 @@ mod tests {
         let q = rc.pixels.pixel(110, 60);
         assert!(q.g > 0.8 && q.r < 0.2, "expected green at 110,60 got {q:?}");
         assert!(doc.undo());
-        assert!(doc.layer(id).expect("l").raster().expect("r").pixels.pixel(88, 60).g > 0.8);
+        assert!(
+            doc.layer(id)
+                .expect("l")
+                .raster()
+                .expect("r")
+                .pixels
+                .pixel(88, 60)
+                .g
+                > 0.8
+        );
     }
 
     #[test]
@@ -447,7 +460,11 @@ mod tests {
         let id = doc
             .transact("fill", |d| {
                 let id = d.new_raster_layer("L", None)?;
-                d.layer_mut(id)?.raster_mut().expect("r").pixels.write_from(&buf, IRect::new(0, 0, 64, 64), (0, 0));
+                d.layer_mut(id)?.raster_mut().expect("r").pixels.write_from(
+                    &buf,
+                    IRect::new(0, 0, 64, 64),
+                    (0, 0),
+                );
                 Ok(id)
             })
             .expect("fill");

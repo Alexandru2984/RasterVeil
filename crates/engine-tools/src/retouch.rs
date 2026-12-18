@@ -870,9 +870,15 @@ mod tests {
         )
         .expect("move");
         let old_center = rgba(&doc, id, 29, 39);
-        assert_eq!(old_center[0], old_center[1], "old spot healed: {old_center:?}");
+        assert_eq!(
+            old_center[0], old_center[1],
+            "old spot healed: {old_center:?}"
+        );
         let new_center = rgba(&doc, id, 74, 39);
-        assert!(new_center[0] > 200 && new_center[1] < 40, "moved spot is red: {new_center:?}");
+        assert!(
+            new_center[0] > 200 && new_center[1] < 40,
+            "moved spot is red: {new_center:?}"
+        );
         // Selection moved with the object.
         let sb = doc.selection().bounds(doc.canvas_rect());
         assert_eq!((sb.x, sb.y), (65, 30));

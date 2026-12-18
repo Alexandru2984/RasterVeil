@@ -90,16 +90,25 @@ test("Proof Setup, Proof Colors, Gamut Warning, CMYK readouts and CMYK export", 
   await (await chooser).setFiles({ name: "test-press.icc", mimeType: "application/vnd.iccprofile", buffer: testCmykProfile() });
   await expect(setup.getByText("RasterVeil test press")).toBeVisible();
   await setup.getByRole("button", { name: "Done" }).click();
+  await expect(setup).toBeHidden();
 
   // Proof Colors: the red the press cannot print is shown duller; the gray is kept.
   await page.keyboard.press("Control+y");
   await expect(page.getByText("Proof: RasterVeil test press")).toBeVisible();
-  await expect.poll(async () => (await shown(page, -60, 0))[1], { message: "red is proofed" }).toBeGreaterThan(20);
-  expect(near(await shown(page, 60, 0), [150, 160, 170])).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        const [r, g] = await shown(page, -60, 0);
+        return r > g + 30 && g > 20;
+      },
+      { message: "red is proofed" },
+    )
+    .toBe(true);
+  await expect.poll(async () => near(await shown(page, 60, 0), [150, 160, 170]), { message: "gray is kept" }).toBe(true);
   // Gamut Warning paints out-of-gamut colors gray.
   await page.keyboard.press("Control+Shift+y");
   await expect.poll(async () => near(await shown(page, -60, 0), [128, 128, 128]), { message: "red is out of gamut" }).toBe(true);
-  expect(near(await shown(page, 60, 0), [150, 160, 170])).toBe(true);
+  await expect.poll(async () => near(await shown(page, 60, 0), [150, 160, 170]), { message: "gray stays in gamut" }).toBe(true);
   await page.keyboard.press("Control+Shift+y");
   await page.keyboard.press("Control+y");
   await expect(page.getByText("Proof: RasterVeil test press")).toBeHidden();

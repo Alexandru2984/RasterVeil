@@ -225,6 +225,11 @@ export function ActionStopDialog({ message, allowContinue }: { message: string; 
 const BATCH_FORMATS = EXPORT_FORMATS.filter((f) => ["jpeg", "png", "webp", "tiff", "psd"].includes(f.value));
 const hasFolderPicker = () => typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === "function";
 
+/** Directory pickers return files in OS filesystem order; sort deterministically by path/name. */
+function sortBatchFiles(picked: File[]): File[] {
+  return [...picked].sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, "en"));
+}
+
 export function BatchDialog() {
   const sets = useActions((s) => s.sets);
   const sel = useActions((s) => s.selection);
@@ -345,8 +350,8 @@ export function BatchDialog() {
           </Field>
           {source === "files" ? (
             <div className="flex items-center gap-2">
-              <Button onClick={() => pickFiles({ multiple: true, accept: IMAGE_ACCEPT }, setFiles)}>Choose Files…</Button>
-              <Button onClick={() => pickFiles({ directory: true }, setFiles)}>Choose Folder…</Button>
+              <Button onClick={() => pickFiles({ multiple: true, accept: IMAGE_ACCEPT }, (picked) => setFiles(sortBatchFiles(picked)))}>Choose Files…</Button>
+              <Button onClick={() => pickFiles({ directory: true }, (picked) => setFiles(sortBatchFiles(picked)))}>Choose Folder…</Button>
               <span className="text-muted">{imageFiles.length ? `${imageFiles.length} image${imageFiles.length === 1 ? "" : "s"}` : "None chosen"}</span>
             </div>
           ) : (

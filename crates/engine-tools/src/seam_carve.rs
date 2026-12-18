@@ -73,11 +73,7 @@ fn skin_likelihood(px: [f32; 4]) -> f32 {
     let dcb = (cb - 102.0) / 22.0;
     let dcr = (cr - 153.0) / 20.0;
     let d2 = dcb * dcb + dcr * dcr;
-    if d2 > 6.0 {
-        0.0
-    } else {
-        (-0.5 * d2).exp() * a
-    }
+    if d2 > 6.0 { 0.0 } else { (-0.5 * d2).exp() * a }
 }
 
 struct Plane {
@@ -108,7 +104,12 @@ impl Plane {
     }
 
     /// Finds one lowest forward-energy vertical seam (one column index per row).
-    fn find_vertical_seam(&self, luma_buf: &mut [f32], dp: &mut [f32], back: &mut [i8]) -> Vec<usize> {
+    fn find_vertical_seam(
+        &self,
+        luma_buf: &mut [f32],
+        dp: &mut [f32],
+        back: &mut [i8],
+    ) -> Vec<usize> {
         let w = self.w;
         let h = self.h;
         for i in 0..w * h {
@@ -235,7 +236,8 @@ impl Plane {
                     break;
                 }
                 let n = work.w * h;
-                let seam = work.find_vertical_seam(&mut luma_buf[..n], &mut dp[..n], &mut back[..n]);
+                let seam =
+                    work.find_vertical_seam(&mut luma_buf[..n], &mut dp[..n], &mut back[..n]);
                 let old_w = work.w;
                 let new_w = old_w - 1;
                 for y in 0..h {
@@ -322,7 +324,10 @@ pub fn content_aware_scale(
     id: LayerId,
     opts: &ContentAwareScaleOptions,
 ) -> EngineResult<()> {
-    if opts.width == 0 || opts.height == 0 || opts.width > MAX_SEAM_DIM || opts.height > MAX_SEAM_DIM
+    if opts.width == 0
+        || opts.height == 0
+        || opts.width > MAX_SEAM_DIM
+        || opts.height > MAX_SEAM_DIM
     {
         return Err(EngineError::InvalidParameter(format!(
             "target size must be between 1 and {MAX_SEAM_DIM} px"
@@ -468,7 +473,11 @@ mod tests {
         let id = doc
             .transact("draw", |d| {
                 let id = d.new_raster_layer("L", None)?;
-                d.layer_mut(id)?.raster_mut().expect("r").pixels.write_from(&buf, rect, (0, 0));
+                d.layer_mut(id)?
+                    .raster_mut()
+                    .expect("r")
+                    .pixels
+                    .write_from(&buf, rect, (0, 0));
                 Ok(id)
             })
             .expect("draw");

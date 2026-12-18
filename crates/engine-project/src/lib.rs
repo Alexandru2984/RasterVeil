@@ -1303,7 +1303,14 @@ mod tests {
         assert_eq!(t2.origin, (25.0, 40.0));
         assert_eq!(t2.box_width, Some(240.0));
         assert_eq!(t2.box_height, Some(120.0));
-        assert_eq!(t2.runs, vec![TextRun { start: 6, end: 11, style: run_style }]);
+        assert_eq!(
+            t2.runs,
+            vec![TextRun {
+                start: 6,
+                end: 11,
+                style: run_style
+            }]
+        );
         assert_eq!(t2.path, Some(tp));
         assert_eq!(t2.warp, Some(tw));
     }
