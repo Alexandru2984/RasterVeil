@@ -360,6 +360,302 @@ fn sampling_rect(bounds: IRect, canvas: IRect, area: SamplingArea) -> EngineResu
     }
 }
 
+/// Mode of the Content-Aware Move tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContentAwareMoveMode {
+    #[default]
+    Move,
+    Extend,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContentAwareMoveOptions {
+    pub mode: ContentAwareMoveMode,
+    /// Structure adherence (1–7; higher preserves the moved selection's edge strictly).
+    pub structure: u8,
+    /// Color adaptation strength (0–10; 0 keeps original color, 10 full Poisson adaptation).
+    pub color: u8,
+    /// Sample all visible layers when filling the vacated hole.
+    pub sample_all_layers: bool,
+    pub seed: u64,
+}
+
+impl Default for ContentAwareMoveOptions {
+    fn default() -> Self {
+        Self {
+            mode: ContentAwareMoveMode::Move,
+            structure: 4,
+            color: 4,
+            sample_all_layers: false,
+            seed: 0,
+        }
+    }
+}
+
+/// Content-Aware Move / Extend tool.
+///
+/// Moves (or extends/copies) the selected region by `(dx, dy)`. In `Move`
+/// mode the vacated source hole is completed with multiscale PatchMatch
+/// (`content_aware::complete`); in both modes the placed object is adapted
+/// into its new surroundings with gradient-domain Poisson blending weighted
+/// by `color / 10` and edge feathering controlled by `structure`.
+pub fn content_aware_move(
+    doc: &mut Document,
+    id: LayerId,
+    dx: i32,
+    dy: i32,
+    opts: &ContentAwareMoveOptions,
+) -> EngineResult<()> {
+    if dx == 0 && dy == 0 {
+        return Err(EngineError::Noop("move offset is zero"));
+    }
+    if !(1..=7).contains(&opts.structure) {
+        return Err(EngineError::InvalidParameter(
+            "structure must be between 1 and 7".into(),
+        ));
+    }
+    if opts.color > 10 {
+        return Err(EngineError::InvalidParameter(
+            "color adaptation must be between 0 and 10".into(),
+        ));
+    }
+    let canvas = doc.canvas_rect();
+    let sel_mask = doc
+        .selection()
+        .mask
+        .clone()
+        .ok_or(EngineError::Noop("select an object to move"))?;
+    let sel = engine_selection::bounded(&sel_mask, canvas);
+    let src_bounds = sel
+        .nonzero_bounds()
+        .ok_or(EngineError::Noop("empty selection"))?;
+    let dst_bounds = src_bounds.translate(dx, dy).intersect(&canvas);
+    if dst_bounds.is_empty() {
+        return Err(EngineError::InvalidParameter(
+            "destination lies outside the canvas".into(),
+        ));
+    }
+    let rc = editable_raster(doc, id)?.clone();
+
+    // Capture the selected object and its mask at source coordinates before filling.
+    let mut obj_px = ImageBuf::new(src_bounds)?;
+    rc.pixels.read_into(&mut obj_px, rc.offset);
+    let mut obj_mask = MaskBuf::new(src_bounds, 0.0)?;
+    sel.read_into(&mut obj_mask, (0, 0));
+
+    // Work region covering both source and destination plus context margin.
+    let both = src_bounds.union(&dst_bounds);
+    let work = sampling_rect(both, canvas, SamplingArea::Around)?;
+    let w = work.w as usize;
+    let h = work.h as usize;
+    let mut layer_buf = ImageBuf::new(work)?;
+    rc.pixels.read_into(&mut layer_buf, rc.offset);
+
+    // 1. In Move mode, fill the vacated source hole using PatchMatch.
+    if opts.mode == ContentAwareMoveMode::Move {
+        let mut fill_src = if opts.sample_all_layers {
+            engine_render::composite_region(doc, work, &engine_render::CompositeOptions::default())?
+        } else {
+            layer_buf.clone()
+        };
+        let mut px: Vec<[f32; 4]> = fill_src
+            .data
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
+        let mut hole = vec![false; w * h];
+        let mut dst_footprint = vec![false; w * h];
+        for y in src_bounds.y..src_bounds.bottom() {
+            for x in src_bounds.x..src_bounds.right() {
+                let m = obj_mask.get(x, y);
+                if m > 0.0 {
+                    let wx = (x - work.x) as usize;
+                    let wy = (y - work.y) as usize;
+                    hole[wy * w + wx] = true;
+                    let tx = x + dx;
+                    let ty = y + dy;
+                    if work.contains(tx, ty) {
+                        dst_footprint[((ty - work.y) as usize) * w + ((tx - work.x) as usize)] =
+                            true;
+                    }
+                }
+            }
+        }
+        // Dilate hole by 1 px so the fringe around the moved object heals cleanly.
+        let mut dilated = hole.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if !hole[y * w + x] {
+                    continue;
+                }
+                for (ox, oy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + ox;
+                    let ny = y as isize + oy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                        dilated[ny as usize * w + nx as usize] = true;
+                    }
+                }
+            }
+        }
+        let source_avoid_dst: Vec<bool> = dilated
+            .iter()
+            .zip(&dst_footprint)
+            .map(|(&hl, &df)| !hl && !df)
+            .collect();
+        let source = if source_avoid_dst.iter().filter(|&&s| s).count() >= 64 {
+            source_avoid_dst
+        } else {
+            dilated.iter().map(|&hl| !hl).collect()
+        };
+        content_aware::complete(&mut px, w, h, &dilated, &source, opts.seed)?;
+        for (dst, c) in fill_src.data.chunks_exact_mut(4).zip(&px) {
+            dst.copy_from_slice(c);
+        }
+        // Copy healed pixels back into layer_buf where the hole was (softly at selection edge).
+        for y in work.y..work.bottom() {
+            for x in work.x..work.right() {
+                let idx = ((y - work.y) as usize) * w + ((x - work.x) as usize);
+                if dilated[idx] {
+                    let a = if src_bounds.contains(x, y) {
+                        obj_mask.get(x, y).max(if hole[idx] { 1.0 } else { 0.5 })
+                    } else {
+                        0.5
+                    };
+                    let o = layer_buf.get(x, y);
+                    let f = fill_src.get(x, y);
+                    layer_buf.set(
+                        x,
+                        y,
+                        [
+                            o[0] + (f[0] - o[0]) * a,
+                            o[1] + (f[1] - o[1]) * a,
+                            o[2] + (f[2] - o[2]) * a,
+                            o[3] + (f[3] - o[3]) * a,
+                        ],
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Place and seamlessly adapt the moved object at `dst_bounds`.
+    let place_rect = dst_bounds.inflate(2).intersect(&work);
+    if place_rect.area() > MAX_POISSON_PIXELS {
+        return Err(EngineError::InvalidParameter(
+            "selected object is too large for Content-Aware Move (4 MP max)".into(),
+        ));
+    }
+    let pw = place_rect.w as usize;
+    let ph = place_rect.h as usize;
+    let mut bg = ImageBuf::new(place_rect)?;
+    let mut fg = ImageBuf::new(place_rect)?;
+    let mut alpha_map = vec![0.0f32; pw * ph];
+    let mut inside = vec![false; pw * ph];
+
+    for y in place_rect.y..place_rect.bottom() {
+        for x in place_rect.x..place_rect.right() {
+            let b = layer_buf.get(x, y);
+            bg.set(x, y, b);
+            let sx = x - dx;
+            let sy = y - dy;
+            if src_bounds.contains(sx, sy) {
+                let m = obj_mask.get(sx, sy);
+                if m > 0.0 {
+                    fg.set(x, y, obj_px.get(sx, sy));
+                    let pi = ((y - place_rect.y) as usize) * pw + ((x - place_rect.x) as usize);
+                    alpha_map[pi] = m;
+                    inside[pi] = true;
+                    continue;
+                }
+            }
+            fg.set(x, y, b);
+        }
+    }
+
+    let mut adapted = bg.clone();
+    let color_t = opts.color as f32 / 10.0;
+    if color_t > 0.0 {
+        poisson_blend(&mut adapted, &fg, &inside, 1500, 1e-4);
+    }
+
+    // Structure (1..=7) softens the outer boundary slightly when lower, keeps crisp when 7.
+    let feather_passes = (7 - opts.structure) as usize;
+    if feather_passes > 0 {
+        let mut tmp = alpha_map.clone();
+        for _ in 0..feather_passes {
+            for y in 1..ph.saturating_sub(1) {
+                for x in 1..pw.saturating_sub(1) {
+                    let i = y * pw + x;
+                    if !inside[i] {
+                        continue;
+                    }
+                    let avg = (alpha_map[i] * 4.0
+                        + alpha_map[i - 1]
+                        + alpha_map[i + 1]
+                        + alpha_map[i - pw]
+                        + alpha_map[i + pw])
+                        / 8.0;
+                    tmp[i] = avg;
+                }
+            }
+            alpha_map.copy_from_slice(&tmp);
+        }
+    }
+
+    for y in place_rect.y..place_rect.bottom() {
+        for x in place_rect.x..place_rect.right() {
+            let pi = ((y - place_rect.y) as usize) * pw + ((x - place_rect.x) as usize);
+            let m = alpha_map[pi];
+            if m <= 0.0 {
+                continue;
+            }
+            let b = bg.get(x, y);
+            let d = fg.get(x, y);
+            let a = adapted.get(x, y);
+            let mut blended = [0.0f32; 4];
+            for k in 0..4 {
+                let placed = d[k] + (a[k] - d[k]) * color_t;
+                blended[k] = b[k] + (placed - b[k]) * m;
+            }
+            layer_buf.set(x, y, blended);
+        }
+    }
+
+    // Shift the active selection mask by `(dx, dy)` to follow the moved/extended object.
+    let mut new_sel_buf = MaskBuf::new(dst_bounds, 0.0)?;
+    for y in dst_bounds.y..dst_bounds.bottom() {
+        for x in dst_bounds.x..dst_bounds.right() {
+            let sx = x - dx;
+            let sy = y - dy;
+            if src_bounds.contains(sx, sy) {
+                new_sel_buf.set(x, y, obj_mask.get(sx, sy));
+            }
+        }
+    }
+    let mut new_sel = engine_core::mask::MaskGrid::new(0);
+    new_sel.write_from(&new_sel_buf, dst_bounds, (0, 0));
+
+    let label = match opts.mode {
+        ContentAwareMoveMode::Move => "Content-Aware Move",
+        ContentAwareMoveMode::Extend => "Content-Aware Extend",
+    };
+    doc.transact(label, |d| {
+        let l = d.layer_mut(id)?;
+        let r = l
+            .raster_mut()
+            .ok_or(EngineError::UnsupportedLayerKind("layer has no pixels"))?;
+        let off = r.offset;
+        r.pixels.write_from(&layer_buf, work, off);
+        d.set_selection(Selection {
+            mask: Some(new_sel),
+        })?;
+        d.mark_dirty(work);
+        Ok(())
+    })
+}
+
 /// Clears the selection after a destructive retouch if requested.
 pub fn deselect(doc: &mut Document) -> EngineResult<()> {
     doc.transact("Deselect", |d| d.set_selection(Selection::none()))
@@ -552,5 +848,55 @@ mod tests {
             (p.r - 0.5).abs() < 0.01 && (p.g - 0.5).abs() < 0.01,
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn content_aware_move_and_extend_relocate_and_heal_in_one_step() {
+        let sel = IRect::new(20, 30, 18, 18);
+        let (mut doc, id) = striped(sel);
+        // Move the red square 45 px to the right; source heals with stripes, dest gets red.
+        content_aware_move(
+            &mut doc,
+            id,
+            45,
+            0,
+            &ContentAwareMoveOptions {
+                mode: ContentAwareMoveMode::Move,
+                structure: 6,
+                color: 0,
+                sample_all_layers: false,
+                seed: 7,
+            },
+        )
+        .expect("move");
+        let old_center = rgba(&doc, id, 29, 39);
+        assert_eq!(old_center[0], old_center[1], "old spot healed: {old_center:?}");
+        let new_center = rgba(&doc, id, 74, 39);
+        assert!(new_center[0] > 200 && new_center[1] < 40, "moved spot is red: {new_center:?}");
+        // Selection moved with the object.
+        let sb = doc.selection().bounds(doc.canvas_rect());
+        assert_eq!((sb.x, sb.y), (65, 30));
+
+        // Undo restores the original red square and selection.
+        assert!(doc.undo());
+        assert_eq!(rgba(&doc, id, 29, 39), [255, 0, 0, 255]);
+
+        // Extend keeps the original square and duplicates it at the destination.
+        content_aware_move(
+            &mut doc,
+            id,
+            45,
+            0,
+            &ContentAwareMoveOptions {
+                mode: ContentAwareMoveMode::Extend,
+                structure: 6,
+                color: 2,
+                sample_all_layers: false,
+                seed: 7,
+            },
+        )
+        .expect("extend");
+        assert_eq!(rgba(&doc, id, 29, 39), [255, 0, 0, 255]);
+        assert!(rgba(&doc, id, 74, 39)[0] > 180);
     }
 }

@@ -8,6 +8,18 @@ import { useUi } from "../state/ui";
 import { cancelTransform, commitTransform, setTransformParams, useTransformUi } from "../tools/move";
 import { cancelCrop, commitCrop, useCropUi } from "../tools/crop";
 import { endLiquify, resetLiquify, useLiquifyUi } from "../tools/retouch";
+import {
+  endPerspectiveWarp,
+  endPuppetWarp,
+  resetPerspectiveWarp,
+  resetPuppetPins,
+  setPerspectiveMode,
+  setPuppetOptions,
+  setSelectedPinProp,
+  straightenPerspectiveWarp,
+  usePerspectiveUi,
+  usePuppetUi,
+} from "../tools/warpTools";
 import { toolLabel } from "../tools";
 import { TOOL_ICONS } from "./Toolbar";
 import { Button, Check, IconButton, NumberInput, Segmented, Select } from "../ui/controls";
@@ -218,6 +230,8 @@ function ToolSpecific() {
   const tf = useTransformUi();
   const crop = useCropUi();
   const liquify = useLiquifyUi((s) => s.active);
+  const puppet = usePuppetUi();
+  const persp = usePerspectiveUi();
   const redraw = () => window.dispatchEvent(new Event("rv-redraw"));
   const doc = useDocs((s) => s.active);
   const [pathOp, setPathOp] = useState<PathOp>("combine");
@@ -586,6 +600,99 @@ function ToolSpecific() {
       );
     case "patch":
       return <span className="text-[11px] text-muted">Draw around the area to repair, then drag the selection onto clean texture.</span>;
+    case "content-aware-move":
+      return (
+        <Group>
+          <Segmented
+            ariaLabel="Content-Aware Move mode"
+            value={o.contentAwareMove.mode}
+            onChange={(mode) => set("contentAwareMove", { mode })}
+            options={[
+              { value: "move", label: "Move" },
+              { value: "extend", label: "Extend" },
+            ]}
+          />
+          <Num label="Structure" value={o.contentAwareMove.structure} onChange={(structure) => set("contentAwareMove", { structure: Math.round(structure) })} min={1} max={7} />
+          <Num label="Color" value={o.contentAwareMove.color} onChange={(color) => set("contentAwareMove", { color: Math.round(color) })} min={0} max={10} />
+          <Check label="Sample All Layers" checked={o.contentAwareMove.sampleAllLayers} onChange={(sampleAllLayers) => set("contentAwareMove", { sampleAllLayers })} />
+          <span className="text-[11px] text-muted">Draw around an object, then drag it to a new place</span>
+        </Group>
+      );
+    case "puppet-warp":
+      return (
+        <Group>
+          <Select
+            ariaLabel="Puppet mode"
+            value={puppet.mode}
+            onChange={(mode) => setPuppetOptions({ mode })}
+            options={[
+              ["rigid", "Rigid"],
+              ["normal", "Normal"],
+              ["distort", "Distort"],
+            ]}
+          />
+          <Select
+            ariaLabel="Mesh density"
+            value={puppet.density}
+            onChange={(density) => setPuppetOptions({ density })}
+            options={[
+              ["fewer", "Density: Fewer"],
+              ["normal", "Density: Normal"],
+              ["more", "Density: More"],
+            ]}
+          />
+          <Check label="Show Mesh" checked={puppet.showMesh} onChange={(showMesh) => setPuppetOptions({ showMesh })} />
+          {puppet.selected !== null && (
+            <>
+              <Num label="Rotate" value={puppet.rotation} onChange={(rotation) => setSelectedPinProp({ rotation })} min={-180} max={180} decimals={1} unit="°" />
+              <Button onClick={() => setSelectedPinProp({ depth: puppet.depth - 1 })} title="Send pin backward">
+                Depth −
+              </Button>
+              <Button onClick={() => setSelectedPinProp({ depth: puppet.depth + 1 })} title="Bring pin forward">
+                Depth +
+              </Button>
+            </>
+          )}
+          <span className="text-[11px] text-muted">{puppet.pinCount} {puppet.pinCount === 1 ? "pin" : "pins"} · Click to add, drag to deform, Delete removes</span>
+          <Button onClick={() => resetPuppetPins()}>Reset</Button>
+          <Button onClick={() => void endPuppetWarp(false).then(() => useTools.getState().setTool("move"))}>
+            <X size={13} /> Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void endPuppetWarp(true).then(() => useTools.getState().setTool("move"))}>
+            <CheckIcon size={13} /> Apply
+          </Button>
+        </Group>
+      );
+    case "perspective-warp":
+      return (
+        <Group>
+          <Segmented
+            ariaLabel="Perspective Warp mode"
+            value={persp.mode}
+            onChange={(mode) => setPerspectiveMode(mode)}
+            options={[
+              { value: "layout", label: "Layout" },
+              { value: "warp", label: "Warp" },
+            ]}
+          />
+          {persp.mode === "warp" ? (
+            <>
+              <Button onClick={() => straightenPerspectiveWarp("vertical")}>Vertical</Button>
+              <Button onClick={() => straightenPerspectiveWarp("horizontal")}>Horizontal</Button>
+              <Button onClick={() => straightenPerspectiveWarp("both")}>Auto Level</Button>
+            </>
+          ) : (
+            <span className="text-[11px] text-muted">{persp.quadCount} {persp.quadCount === 1 ? "plane" : "planes"} · Drag to draw planes, snap edges, then switch to Warp</span>
+          )}
+          <Button onClick={() => resetPerspectiveWarp()}>Reset</Button>
+          <Button onClick={() => void endPerspectiveWarp(false).then(() => useTools.getState().setTool("move"))}>
+            <X size={13} /> Cancel
+          </Button>
+          <Button variant="primary" disabled={persp.mode !== "warp"} onClick={() => void endPerspectiveWarp(true).then(() => useTools.getState().setTool("move"))}>
+            <CheckIcon size={13} /> Apply
+          </Button>
+        </Group>
+      );
     case "move":
       return (
         <Group>

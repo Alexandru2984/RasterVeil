@@ -26,9 +26,12 @@ use engine_tools::layers::NewMask;
 use engine_tools::liquify::{LiquifyBrush, LiquifyTool};
 use engine_tools::mode::ModeTarget;
 use engine_tools::paths::VectorMaskProps;
+use engine_tools::perspective_warp::PerspectiveWarpOptions;
+use engine_tools::puppet::PuppetWarpOptions;
 use engine_tools::refine::{QuickSelectOptions, RefineOptions};
 use engine_tools::region::Target;
-use engine_tools::retouch::ContentAwareFill;
+use engine_tools::retouch::{ContentAwareFill, ContentAwareMoveOptions};
+use engine_tools::seam_carve::ContentAwareScaleOptions;
 use engine_tools::select::{Modify, SelectShape};
 use engine_vector::ShapeSpec;
 use serde::{Deserialize, Deserializer};
@@ -778,6 +781,28 @@ pub enum Command {
         #[serde(default)]
         options: ContentAwareFill,
     },
+    ContentAwareMove {
+        id: LayerId,
+        dx: i32,
+        dy: i32,
+        #[serde(default)]
+        options: ContentAwareMoveOptions,
+    },
+    ContentAwareScale {
+        id: LayerId,
+        #[serde(flatten)]
+        options: ContentAwareScaleOptions,
+    },
+    PuppetWarp {
+        id: LayerId,
+        #[serde(flatten)]
+        options: PuppetWarpOptions,
+    },
+    PerspectiveWarp {
+        id: LayerId,
+        #[serde(flatten)]
+        options: PerspectiveWarpOptions,
+    },
     LiquifyBegin {
         layer: LayerId,
     },
@@ -905,6 +930,10 @@ impl Command {
                 | Command::Patch { .. }
                 | Command::Repair { .. }
                 | Command::ContentAwareFill { .. }
+                | Command::ContentAwareMove { .. }
+                | Command::ContentAwareScale { .. }
+                | Command::PuppetWarp { .. }
+                | Command::PerspectiveWarp { .. }
                 | Command::ImageSize { .. }
                 | Command::CanvasSize { .. }
                 | Command::RotateCanvas { .. }

@@ -283,6 +283,7 @@ export function generalize(cmd: Command, before: DocInfo, ctx: RecordContext): R
     out[k] = same ? [{ $layer: "selected" }] : ids.map((i) => layerRef(i, before, ctx));
   }
   if ("channel" in out) out.channel = channelRef(out.channel, before, ctx);
+  if (out.cmd === "content-aware-scale" && typeof out.protect_channel === "number") out.protect_channel = channelRef(out.protect_channel, before, ctx);
   if (SOURCE_COMMANDS.has(out.cmd)) for (const k of SOURCE_KEYS) if (out[k]) out[k] = generalizeSource(out[k], before, ctx);
   const t = out.target;
   if (t && typeof t === "object" && "channel" in t) out.target = { channel: channelRef((t as { channel: unknown }).channel, before, ctx) };
@@ -357,6 +358,7 @@ export function resolve(rec: RecordedCommand, info: DocInfo, created: Created, f
     out[k] = ids.flatMap((i) => (isObj(i) && i.$layer === "selected" ? targetLayers(info) : [resolveLayer(i, info, created)]));
   }
   if ("channel" in out) out.channel = resolveChannel(out.channel, info, created);
+  if (out.cmd === "content-aware-scale" && out.protect_channel != null) out.protect_channel = resolveChannel(out.protect_channel, info, created);
   if (SOURCE_COMMANDS.has(String(out.cmd))) for (const k of SOURCE_KEYS) if (out[k]) out[k] = resolveSource(out[k], info, created, findDoc);
   const t = out.target;
   if (isObj(t) && "channel" in t) out.target = { channel: resolveChannel(t.channel, info, created) };

@@ -8,6 +8,7 @@ import type {
   BitDepth,
   BlendMode,
   ColorSpace,
+  ContentAwareMoveOptions,
   FillContent,
   Filter,
   GradientFill,
@@ -18,6 +19,9 @@ import type {
   Locks,
   PathCmd,
   PathRef,
+  PuppetDensity,
+  PuppetMode,
+  PuppetPin,
   VectorPath,
   Rgba,
   SmartFilter,
@@ -551,6 +555,34 @@ export type Command =
   | { cmd: "patch"; id: LayerId; dx: number; dy: number }
   | { cmd: "repair"; id: LayerId }
   | { cmd: "content-aware-fill"; id: LayerId; options?: ContentAwareFillOptions }
+  | { cmd: "content-aware-move"; id: LayerId; dx: number; dy: number; options?: ContentAwareMoveOptions }
+  | {
+      cmd: "content-aware-scale";
+      id: LayerId;
+      width: number;
+      height: number;
+      amount?: number;
+      protect_channel?: number | null;
+      protect_skin?: boolean;
+      filter?: Resample;
+    }
+  | {
+      cmd: "puppet-warp";
+      id: LayerId;
+      pins: PuppetPin[];
+      mode?: PuppetMode;
+      density?: PuppetDensity;
+      expansion?: number;
+      filter?: Resample;
+    }
+  | {
+      cmd: "perspective-warp";
+      id: LayerId;
+      src_vertices: [number, number][];
+      dst_vertices: [number, number][];
+      quads: [number, number, number, number][];
+      filter?: Resample;
+    }
   | { cmd: "liquify-begin"; layer: LayerId }
   | { cmd: "liquify-dab"; tool: LiquifyTool; x: number; y: number; brush: LiquifyBrush }
   | { cmd: "liquify-end-stroke" }

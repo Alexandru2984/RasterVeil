@@ -16,6 +16,7 @@ import { EqualizeDialog, MatchColorDialog } from "./ToneDialogs";
 import { CameraRawDialog } from "./CameraRawDialog";
 import { ActionOptionsDialog, ActionStopDialog, BatchDialog, DeleteActionDialog, InsertStopDialog, NewActionDialog, NewActionSetDialog } from "./ActionDialogs";
 import { WarpTextDialog } from "./WarpTextDialog";
+import { ContentAwareScaleDialog } from "./WarpDialogs";
 
 /** Renders the single open dialog. Keyed so each opening starts fresh. */
 export function DialogHost() {
@@ -133,5 +134,7 @@ export function DialogHost() {
       return <RenameAssetDialog key={key} kind={d.asset} id={d.id} />;
     case "warp-text":
       return <WarpTextDialog key={key} layer={d.layer} />;
+    case "content-aware-scale":
+      return <ContentAwareScaleDialog key={key} />;
   }
 }

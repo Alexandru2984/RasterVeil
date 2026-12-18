@@ -61,6 +61,70 @@ export const patchTool: Tool = {
   },
 };
 
+// ------------------------------------------------------------------ content-aware move
+
+let caMoveLasso: Vec[] | null = null;
+let caMoveDrag: { start: Vec; end: Vec } | null = null;
+
+export const contentAwareMoveTool: Tool = {
+  id: "content-aware-move",
+  cursor: (ctx, e) => (e && inSelectionBounds(ctx, e.doc) ? "move" : "crosshair"),
+  down(e, ctx) {
+    if (inSelectionBounds(ctx, e.doc)) caMoveDrag = { start: e.doc, end: e.doc };
+    else caMoveLasso = [e.doc];
+  },
+  drag(e, ctx, batch) {
+    if (caMoveDrag) caMoveDrag.end = e.doc;
+    else if (caMoveLasso) for (const b of batch) if (distance(caMoveLasso.at(-1) ?? b.doc, b.doc) * ctx.view.zoom >= 1.5) caMoveLasso.push(b.doc);
+    ctx.redraw();
+  },
+  up(_e, ctx) {
+    const lasso = caMoveLasso;
+    const drag = caMoveDrag;
+    caMoveLasso = null;
+    caMoveDrag = null;
+    ctx.redraw();
+    if (lasso && lasso.length > 2) {
+      void run({ cmd: "select", shape: { type: "polygon", points: lasso.map((p) => [p.x, p.y]) }, mode: "replace", anti_alias: true, feather: 0 });
+      return;
+    }
+    if (!drag) return;
+    const dx = Math.round(drag.end.x - drag.start.x);
+    const dy = Math.round(drag.end.y - drag.start.y);
+    if (dx === 0 && dy === 0) return;
+    const layer = activeLayer(ctx.info);
+    if (!layer || layer.kind !== "raster") {
+      useUi.getState().notify("warning", "Content-Aware Move works on raster layers.");
+      return;
+    }
+    const o = useTools.getState().options.contentAwareMove;
+    void run(
+      {
+        cmd: "content-aware-move",
+        id: layer.id,
+        dx,
+        dy,
+        options: {
+          mode: o.mode,
+          structure: o.structure,
+          color: o.color,
+          sample_all_layers: o.sampleAllLayers,
+        },
+      },
+      { busy: o.mode === "extend" ? "Extending…" : "Moving…" },
+    );
+  },
+  overlay(g, ctx) {
+    if (caMoveLasso) contrastPath(g, docPoly(ctx, caMoveLasso, false));
+    const b = ctx.info.selection.bounds;
+    if (caMoveDrag && b) {
+      const dx = caMoveDrag.end.x - caMoveDrag.start.x;
+      const dy = caMoveDrag.end.y - caMoveDrag.start.y;
+      contrastPath(g, docPoly(ctx, docRectPoints(b.x + dx, b.y + dy, b.w, b.h), true));
+    }
+  },
+};
+
 // ------------------------------------------------------------------ liquify
 
 export const useLiquifyUi = create<{ active: boolean }>(() => ({ active: false }));

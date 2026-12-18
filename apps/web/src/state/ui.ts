@@ -66,7 +66,8 @@ export type DialogState =
   | { kind: "batch" }
   | { kind: "define-asset"; asset: "brush" | "pattern" }
   | { kind: "rename-asset"; asset: "preset" | "pattern"; id: string }
-  | { kind: "warp-text"; layer?: number };
+  | { kind: "warp-text"; layer?: number }
+  | { kind: "content-aware-scale" };
 
 export type PanelId = "layers" | "channels" | "paths" | "layer-comps" | "history" | "actions" | "properties" | "character" | "paragraph" | "color" | "histogram" | "navigator" | "info" | "brushes" | "brush-settings";
 

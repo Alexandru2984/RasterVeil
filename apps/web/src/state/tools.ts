@@ -4,6 +4,7 @@ import type {
   AngleControl,
   BlendMode,
   CombineMode,
+  ContentAwareMoveMode,
   DualMode,
   GradientShape,
   LiquifyTool,
@@ -37,6 +38,7 @@ export type ToolId =
   | "spot-heal"
   | "heal"
   | "patch"
+  | "content-aware-move"
   | "brush"
   | "pencil"
   | "color-replace"
@@ -66,6 +68,8 @@ export type ToolId =
   | "hand"
   | "zoom"
   | "transform"
+  | "puppet-warp"
+  | "perspective-warp"
   | "liquify";
 
 /**
@@ -178,6 +182,7 @@ export interface ToolOptions {
   /** Align buttons and Layer ▸ Align: to the canvas instead of the layers or selection. */
   move: { alignToCanvas: boolean };
   liquify: { tool: LiquifyTool; size: number; density: number; rate: number; pressure: number };
+  contentAwareMove: { mode: ContentAwareMoveMode; structure: number; color: number; sampleAllLayers: boolean };
   /** Path mode draws into the active path (or a new work path) with `op`. */
   pen: { mode: "shape" | "path" | "selection"; op: PathOp; autoAddDelete: boolean };
 }
@@ -248,6 +253,7 @@ const DEFAULT_OPTIONS: ToolOptions = {
   eyedropper: { radius: 0, merged: true },
   move: { alignToCanvas: false },
   liquify: { tool: "forward-warp", size: 100, density: 0.5, rate: 0.6, pressure: 1 },
+  contentAwareMove: { mode: "move", structure: 4, color: 4, sampleAllLayers: false },
   pen: { mode: "shape", op: "combine", autoAddDelete: true },
 };
 
@@ -318,7 +324,13 @@ export const useTools = create<ToolState>()(
           }
           (options as Record<string, unknown>)[k] = merged;
         }
-        return { ...current, ...p, options, previous: null, tool: p.tool === "liquify" || p.tool === "transform" ? "brush" : (p.tool ?? current.tool) };
+        return {
+          ...current,
+          ...p,
+          options,
+          previous: null,
+          tool: p.tool === "liquify" || p.tool === "transform" || p.tool === "puppet-warp" || p.tool === "perspective-warp" ? "brush" : (p.tool ?? current.tool),
+        };
       },
     },
   ),

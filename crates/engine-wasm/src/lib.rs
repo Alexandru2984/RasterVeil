@@ -2008,4 +2008,91 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn warp_and_content_aware_commands() {
+        let mut h = EngineHost::new();
+        let doc = h.create_document("Warp", 160, 120, None, None).expect("doc");
+        let layer = exec(&mut h, doc, json!({"cmd": "new-layer"}))["value"].clone();
+        // Fill layer with gray background + red block at (30, 30, 24, 24).
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0}}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "select", "shape": {"type": "rect", "x": 30.0, "y": 30.0, "w": 24.0, "h": 24.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": layer, "source": {"type": "color", "color": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}}}),
+        );
+
+        // Content-Aware Move relocates the red block +40 px right and heals the hole.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "content-aware-move", "id": layer, "dx": 40, "dy": 0, "options": {"mode": "move", "structure": 6, "color": 0}}),
+        );
+        let moved_sel = h.info(doc).expect("info")["selection"]["bounds"].clone();
+        assert_eq!(moved_sel["x"], json!(70));
+        exec(&mut h, doc, json!({"cmd": "deselect"}));
+
+        // Content-Aware Scale shrinks layer width from 160 to 120.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "content-aware-scale", "id": layer, "width": 120, "height": 120, "amount": 1.0, "protect_skin": false}),
+        );
+        let scaled_bounds = h.info(doc).expect("info")["layers"]
+            .as_array()
+            .and_then(|ls| ls.iter().find(|l| l["id"] == layer))
+            .expect("layer")["bounds"]
+            .clone();
+        assert_eq!(scaled_bounds["w"], json!(120));
+
+        // Puppet Warp pins and bends the layer.
+        exec(
+            &mut h,
+            doc,
+            json!({
+                "cmd": "puppet-warp",
+                "id": layer,
+                "pins": [
+                    {"src": [20.0, 60.0], "dst": [20.0, 60.0], "rotation": 0.0, "depth": 0.0},
+                    {"src": [100.0, 60.0], "dst": [100.0, 45.0], "rotation": 5.0, "depth": 0.0}
+                ],
+                "mode": "normal",
+                "density": "fewer"
+            }),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .and_then(|a| a.last()),
+            Some(&json!("Puppet Warp"))
+        );
+
+        // Perspective Warp applies a single quad homography.
+        exec(
+            &mut h,
+            doc,
+            json!({
+                "cmd": "perspective-warp",
+                "id": layer,
+                "src_vertices": [[10.0, 10.0], [110.0, 10.0], [110.0, 110.0], [10.0, 110.0]],
+                "dst_vertices": [[15.0, 10.0], [105.0, 15.0], [110.0, 110.0], [10.0, 105.0]],
+                "quads": [[0, 1, 2, 3]]
+            }),
+        );
+        assert_eq!(
+            h.info(doc).expect("info")["history"]["labels"]
+                .as_array()
+                .and_then(|a| a.last()),
+            Some(&json!("Perspective Warp"))
+        );
+    }
 }

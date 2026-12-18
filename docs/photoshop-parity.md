@@ -9,7 +9,7 @@ Last reviewed: 2026-12-18. The status columns describe the code on `main`.
 | Area | What exists |
 |---|---|
 | Documents | 8/16/32-bit RGB, tiles, layers, groups, clipping, masks, 27 blend modes, adjustment and fill layers, smart objects with smart filters, layer styles, text and shape layers, PSD/PSB and OpenRaster, ICC profiles |
-| Tools | Move, transform (free, skew, distort, perspective, mesh warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, brush, pencil, color replacement, mixer brush, history brush, clone and pattern stamp, eraser, background and magic eraser, gradient, bucket (color or pattern), blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
+| Tools | Move, transform (free, skew, distort, perspective, mesh warp, puppet warp, perspective warp), marquees, lassos, quick selection, magic wand, crop and straighten, eyedropper, spot healing, healing, patch, content-aware move, brush, pencil, color replacement, mixer brush, history brush, clone and pattern stamp, eraser, background and magic eraser, gradient, bucket (color or pattern), blur/sharpen/smudge, dodge/burn/sponge, pen, text, shapes, liquify, hand, zoom |
 | Camera Raw | Camera Raw Filter (white balance, exposure, tone, texture, clarity, dehaze, vibrance, color mixer, color grading, noise reduction, sharpening, vignette), also as a smart filter; DNG import developed with the file's camera profile |
 | Adjustments | Brightness/Contrast, Exposure, Gamma, Levels (with Auto), Curves, Hue/Saturation, Vibrance, Color Balance, White Balance, Channel Mixer, Black & White, Invert, Threshold, Posterize, Gradient Map, Photo Filter, Selective Color, 3D LUT, Shadows/Highlights, HDR Toning, Desaturate, Match Color, Replace Color, Equalize; Auto Tone, Auto Contrast, Auto Color |
 | Filters | Gaussian, box, motion, spin, zoom, surface, bilateral and lens blur; Field, Iris and Tilt-Shift blur; median, Reduce Noise, Dust & Scratches; sharpen, unsharp mask, Smart Sharpen, high pass; noise; Clouds, Difference Clouds, Lens Flare, Lighting Effects; emboss, pixelate, edges, Canny, solarize, oil paint, halftone, dither, Wind, Tiles, Extrude, Diffuse, Glowing Edges; morphology, Custom, Offset; frequency filters; twirl, pinch, wave, ripple, shear, spherize, zigzag, polar coordinates, displace, lens correction; liquify |
@@ -36,7 +36,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done, except Lab Color and CMYK Color as editing modes (CMYK works as a soft proof, a readout and an export; no Black Point Compensation) |
 | 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done (layer comps are not written to PSD; artboards live on a finite canvas that grows to hold them) |
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (no vertical type, optical kerning, hyphenation, or editable PSD `TySh` text) |
-| 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Planned |
+| 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Done (raster layers only; Content-Aware Scale via live-preview dialog, 4 MP cap; Content-Aware Move without transform-on-drop) |
 | 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Planned |
 | 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Planned |
 | 15 | Frame animation and video timeline | P3 | Out of scope until the items above are done | Not planned |
@@ -137,3 +137,11 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Type ▸ Create Work Path and Convert to Shape extract glyph outlines (including warped or path-placed text).
 - Projects (`.rvl` 1.3) keep all type settings losslessly; PSD exports text layers rasterized.
 - Algorithms, differences from Photoshop and tests: [algorithms/type.md](algorithms/type.md).
+
+### Puppet Warp, Perspective Warp, Content-Aware Scale and Content-Aware Move
+
+- Edit ▸ Puppet Warp: ARAP 2D triangular mesh deformation with Rigid/Normal/Distort modes, Fewer/Normal/More mesh density, pin rotation, pin depth ordering and live preview.
+- Edit ▸ Perspective Warp: Layout mode for drawing and snapping connected quad planes, Warp mode for multi-plane homography deformation and Vertical / Horizontal / Auto Level straightening.
+- Edit ▸ Content-Aware Scale…: forward-energy seam carving for shrinking and enlarging, Amount blend (0–100%), Protect alpha channel and Protect Skin Tones.
+- Content-Aware Move tool (J): Move and Extend modes with Structure (1–7), Color adaptation (0–10) and Sample All Layers.
+- Algorithms, differences from Photoshop and tests: [algorithms/warp-and-seam-carving.md](algorithms/warp-and-seam-carving.md).

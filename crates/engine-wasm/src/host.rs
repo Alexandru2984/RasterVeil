@@ -2375,6 +2375,27 @@ fn run(
         Command::ContentAwareFill { id, options } => {
             json!(retouch::content_aware_fill(doc, id, &options)?)
         }
+        Command::ContentAwareMove {
+            id,
+            dx,
+            dy,
+            options,
+        } => {
+            retouch::content_aware_move(doc, id, dx, dy, &options)?;
+            Value::Null
+        }
+        Command::ContentAwareScale { id, options } => {
+            seam_carve::content_aware_scale(doc, id, &options)?;
+            Value::Null
+        }
+        Command::PuppetWarp { id, options } => {
+            puppet::puppet_warp(doc, id, &options)?;
+            Value::Null
+        }
+        Command::PerspectiveWarp { id, options } => {
+            perspective_warp::perspective_warp(doc, id, &options)?;
+            Value::Null
+        }
         Command::LiquifyBegin { layer } => {
             let s = liquify::LiquifySession::begin(doc, layer)?;
             doc.begin("Liquify");

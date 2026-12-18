@@ -24,11 +24,11 @@ Images never leave the device unless the user signs in and explicitly saves a pr
 ### Layer styles
 Drop shadow, inner shadow, outer glow, inner glow, stroke, color overlay, gradient overlay, and bevel and emboss.
 
-### Tools (39)
-- **Move and transform:** move, free transform, crop.
-- **Selection:** marquee, lasso, polygonal lasso, magic wand.
+### Tools (40)
+- **Move and transform:** move, artboard, free transform, puppet warp, perspective warp, crop.
+- **Selection:** marquee, lasso, polygonal lasso, quick selection, magic wand.
 - **Painting:** brush, pencil, color replacement, mixer brush, history brush, eraser, background eraser, magic eraser, clone stamp, pattern stamp, gradient, paint bucket (color or pattern), eyedropper.
-- **Retouching:** content-aware fill, spot healing (content-aware or proximity match), healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
+- **Retouching:** content-aware fill, content-aware scale, content-aware move, spot healing (content-aware or proximity match), healing brush, patch, blur, sharpen, smudge, dodge, burn, sponge.
 - **Vector and text:** pen (shape, path or selection), path selection and direct selection, type, rectangle, ellipse, polygon, line.
 - **Other:** liquify, hand, zoom.
 

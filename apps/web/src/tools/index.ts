@@ -25,7 +25,8 @@ import {
   spongeTool,
   spotHealTool,
 } from "./paint";
-import { liquifyTool, patchTool } from "./retouch";
+import { contentAwareMoveTool, liquifyTool, patchTool } from "./retouch";
+import { perspectiveWarpTool, puppetWarpTool } from "./warpTools";
 import { lassoTool, magicWandTool, marqueeEllipseTool, marqueeRectTool, polygonLassoTool, quickSelectionTool } from "./selection";
 import type { Tool } from "./types";
 import { ellipseShapeTool, lineShapeTool, penTool, polygonShapeTool, rectShapeTool, textTool } from "./vector";
@@ -36,6 +37,8 @@ export const TOOLS: Record<ToolId, Tool> = {
   move: moveTool,
   artboard: artboardTool,
   transform: transformTool,
+  "puppet-warp": puppetWarpTool,
+  "perspective-warp": perspectiveWarpTool,
   "marquee-rect": marqueeRectTool,
   "marquee-ellipse": marqueeEllipseTool,
   lasso: lassoTool,
@@ -47,6 +50,7 @@ export const TOOLS: Record<ToolId, Tool> = {
   "spot-heal": spotHealTool,
   heal: healTool,
   patch: patchTool,
+  "content-aware-move": contentAwareMoveTool,
   brush: brushTool,
   pencil: pencilTool,
   "color-replace": colorReplaceTool,
@@ -116,6 +120,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: "spot-heal", label: "Spot Healing Brush", key: "J" },
       { id: "heal", label: "Healing Brush", key: "J" },
       { id: "patch", label: "Patch", key: "J" },
+      { id: "content-aware-move", label: "Content-Aware Move", key: "J" },
     ],
   },
   {
@@ -182,6 +187,8 @@ export const TOOL_GROUPS: ToolGroup[] = [
 ];
 
 export function toolLabel(id: ToolId): string {
+  if (id === "puppet-warp") return "Puppet Warp";
+  if (id === "perspective-warp") return "Perspective Warp";
   for (const g of TOOL_GROUPS) for (const t of g.tools) if (t.id === id) return t.label;
   return id;
 }

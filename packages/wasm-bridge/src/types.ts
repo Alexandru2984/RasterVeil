@@ -635,6 +635,26 @@ export interface LayerInfo {
   };
 }
 
+export type PuppetMode = "rigid" | "normal" | "distort";
+export type PuppetDensity = "fewer" | "normal" | "more";
+
+export interface PuppetPin {
+  src: [number, number];
+  dst: [number, number];
+  rotation?: number;
+  depth?: number;
+}
+
+export type ContentAwareMoveMode = "move" | "extend";
+
+export interface ContentAwareMoveOptions {
+  mode?: ContentAwareMoveMode;
+  structure?: number;
+  color?: number;
+  sample_all_layers?: boolean;
+  seed?: number;
+}
+
 export interface MemoryStats {
   raster_tiles: number;
   mask_tiles: number;
