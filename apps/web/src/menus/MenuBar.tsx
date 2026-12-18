@@ -2,15 +2,16 @@ import * as Menubar from "@radix-ui/react-menubar";
 import { Check, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { activeDoc, activeLayer, isPlaneTarget, useDocs } from "../state/docs";
+import { BUILTIN_WORKSPACE_NAMES, usePresets } from "../state/presets";
 import { useUi } from "../state/ui";
-import { ACTIONS, isEnabled, runAction, shortcutLabel, type Action, type ActionId } from "./actions";
+import { ACTIONS, effectiveShortcut, isEnabled, runAction, shortcutLabel, type Action, type ActionId } from "./actions";
 import { ADJUSTMENTS, FILTER_GROUPS, FILTERS, SHADOWS_HIGHLIGHTS } from "./catalog";
 
 type Entry =
   | ActionId
   | "-"
   | { label: string; items: Entry[] }
-  | { label: string; run: () => void; enabled?: () => boolean; shortcut?: string };
+  | { label: string; run: () => void; enabled?: () => boolean; checked?: () => boolean; shortcut?: string };
 
 const itemClass =
   "relative flex h-6 cursor-default select-none items-center rounded-sm pl-6 pr-2 text-xs text-fg outline-none data-[disabled]:text-muted/60 data-[highlighted]:bg-accent data-[highlighted]:text-white";
@@ -94,6 +95,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
       "edit.define-pattern",
       "-",
       "edit.history-clear",
+      "edit.shortcuts",
       "edit.preferences",
     ],
   },
@@ -203,16 +205,41 @@ const MENUS: { label: string; items: Entry[] }[] = [
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },
 ];
 
-function Item({ entry }: { entry: Entry }): ReactNode {
+function workspaceMenu(activeWorkspace: string, customNames: string[]): Entry {
+  const apply = (name: string): Entry => ({
+    label: name,
+    checked: () => activeWorkspace === name,
+    run: () => usePresets.getState().applyWorkspace(name),
+  });
+  const items: Entry[] = [
+    ...BUILTIN_WORKSPACE_NAMES.map(apply),
+    ...(customNames.length ? (["-" as const, ...customNames.map(apply)] as Entry[]) : []),
+    "-",
+    { label: `Reset ${activeWorkspace}`, run: () => usePresets.getState().resetActiveWorkspace() },
+    "workspace.new",
+    ...(customNames.length
+      ? ([
+          {
+            label: "Delete Workspace",
+            items: customNames.map((name): Entry => ({ label: `Delete ${name}`, run: () => usePresets.getState().deleteWorkspace(name) })),
+          },
+        ] as Entry[])
+      : []),
+  ];
+  return { label: "Workspace", items };
+}
+
+function Item({ entry, overrides }: { entry: Entry; overrides: Record<string, string | null> }): ReactNode {
   if (entry === "-") return <Menubar.Separator className="my-1 h-px bg-line" />;
   if (typeof entry === "string") {
     const a: Action = ACTIONS[entry];
     const checked = a.checked?.();
+    const sc = effectiveShortcut(entry, overrides);
     return (
       <Menubar.Item className={itemClass} disabled={!isEnabled(entry)} onSelect={() => runAction(entry)}>
         {checked && <Check size={12} className="absolute left-1.5" />}
         <span className="flex-1">{a.label}</span>
-        {a.shortcut && <span className="ml-6 text-[11px] text-muted">{shortcutLabel(a.shortcut)}</span>}
+        {sc && <span className="ml-6 text-[11px] text-muted">{shortcutLabel(sc)}</span>}
       </Menubar.Item>
     );
   }
@@ -226,7 +253,7 @@ function Item({ entry }: { entry: Entry }): ReactNode {
         <Menubar.Portal>
           <Menubar.SubContent className={contentClass + " max-h-[80vh] overflow-y-auto"} sideOffset={2} alignOffset={-4}>
             {entry.items.map((e, i) => (
-              <Item key={i} entry={e} />
+              <Item key={i} entry={e} overrides={overrides} />
             ))}
           </Menubar.SubContent>
         </Menubar.Portal>
@@ -234,8 +261,10 @@ function Item({ entry }: { entry: Entry }): ReactNode {
     );
   }
   const enabled = entry.enabled ? entry.enabled() : true;
+  const checked = entry.checked?.();
   return (
     <Menubar.Item className={itemClass} disabled={!enabled} onSelect={() => entry.run()}>
+      {checked && <Check size={12} className="absolute left-1.5" />}
       <span className="flex-1">{entry.label}</span>
       {entry.shortcut && <span className="ml-6 text-[11px] text-muted">{shortcutLabel(entry.shortcut)}</span>}
     </Menubar.Item>
@@ -243,18 +272,54 @@ function Item({ entry }: { entry: Entry }): ReactNode {
 }
 
 export function MenuBar() {
-  // Re-render when document state changes so enabled/checked states are fresh.
+  // Re-render when document state, panels, shortcuts or workspaces change so menu items stay fresh.
   useDocs((s) => (s.active !== null ? s.docs[s.active]?.info : null));
   useUi((s) => s.panels);
+  const overrides = usePresets((s) => s.shortcuts);
+  const activeWorkspace = usePresets((s) => s.activeWorkspace);
+  const customWorkspaces = usePresets((s) => s.customWorkspaces);
+  const customNames = Object.keys(customWorkspaces);
+  const menus = MENUS.map((m) =>
+    m.label === "Window"
+      ? {
+          ...m,
+          items: [
+            workspaceMenu(activeWorkspace, customNames),
+            "-" as const,
+            "window.actions" as const,
+            "window.brush-settings" as const,
+            "window.brushes" as const,
+            "window.character" as const,
+            "window.paragraph" as const,
+            "-" as const,
+            "window.color" as const,
+            "window.swatches" as const,
+            "window.gradients" as const,
+            "window.patterns" as const,
+            "window.styles" as const,
+            "-" as const,
+            "window.layers" as const,
+            "window.channels" as const,
+            "window.layer-comps" as const,
+            "window.paths" as const,
+            "window.properties" as const,
+            "window.history" as const,
+            "window.navigator" as const,
+            "window.histogram" as const,
+            "window.info" as const,
+          ],
+        }
+      : m,
+  );
   return (
     <Menubar.Root className="flex h-8 items-center gap-0.5 px-1">
-      {MENUS.map((m) => (
+      {menus.map((m) => (
         <Menubar.Menu key={m.label}>
           <Menubar.Trigger className="h-6 rounded px-2.5 text-xs text-fg outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover">{m.label}</Menubar.Trigger>
           <Menubar.Portal>
             <Menubar.Content className={contentClass} align="start" sideOffset={4}>
               {m.items.map((e, i) => (
-                <Item key={i} entry={e} />
+                <Item key={i} entry={e} overrides={overrides} />
               ))}
             </Menubar.Content>
           </Menubar.Portal>

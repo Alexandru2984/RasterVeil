@@ -3,7 +3,7 @@ import { DefineAssetDialog, RenameAssetDialog } from "./BrushDialogs";
 import { AccountDialog } from "./AccountDialog";
 import { CanvasSizeDialog, ConfirmCloseDialog, ExportDialog, ImageSizeDialog, NewDocumentDialog, ProjectsDialog, RotateArbitraryDialog, ColorSpaceDialog } from "./DocumentDialogs";
 import { AdjustmentDialog, ColorPickerDialog, ColorRangeDialog, DisplaceDialog, FillDialog, FilterDialog, LayerPropertiesDialog, LayerStyleDialog, ModifySelectionDialog, SmartFiltersDialog, StrokeDialog } from "./EffectDialogs";
-import { AboutDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
+import { AboutDialog, NewWorkspaceDialog, PreferencesDialog, ShortcutsDialog } from "./MiscDialogs";
 import { ChannelOptionsDialog, LoadSelectionDialog, SaveSelectionDialog } from "./ChannelDialogs";
 import { SelectAndMaskDialog } from "./SelectAndMaskDialog";
 import { ApplyImageDialog, CalculationsDialog, TrimDialog } from "./ImageDialogs";
@@ -136,5 +136,7 @@ export function DialogHost() {
       return <WarpTextDialog key={key} layer={d.layer} />;
     case "content-aware-scale":
       return <ContentAwareScaleDialog key={key} />;
+    case "new-workspace":
+      return <NewWorkspaceDialog key={key} />;
   }
 }

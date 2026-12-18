@@ -15,6 +15,7 @@ import { seedDefaults } from "./state/brushes";
 import { missingFeatures, unsupportedMessage } from "./lib/support";
 import { useDocs } from "./state/docs";
 import { usePrefs } from "./state/prefs";
+import { usePresets } from "./state/presets";
 import { useUi } from "./state/ui";
 import { listProjects } from "./storage/projects";
 
@@ -48,6 +49,7 @@ export function App() {
     if (missing.length) useDocs.getState().set({ fatal: unsupportedMessage(missing) });
     else void initEngine();
     consumeEmailToken();
+    usePresets.getState().resetActiveWorkspace();
     void announceRecovery();
     void useAccount.getState().refresh();
     const offKeys = installShortcuts();

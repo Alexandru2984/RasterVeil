@@ -37,7 +37,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done (layer comps are not written to PSD; artboards live on a finite canvas that grows to hold them) |
 | 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (no vertical type, optical kerning, hyphenation, or editable PSD `TySh` text) |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Done (raster layers only; Content-Aware Scale via live-preview dialog, 4 MP cap; Content-Aware Move without transform-on-drop) |
-| 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Planned |
+| 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Done (presets/shortcuts/workspaces stored locally in browser; ASL maps effects supported by RasterVeil; tool-key group overrides stay fixed) |
 | 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Planned |
 | 15 | Frame animation and video timeline | P3 | Out of scope until the items above are done | Not planned |
 
@@ -145,3 +145,11 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Edit ▸ Content-Aware Scale…: forward-energy seam carving for shrinking and enlarging, Amount blend (0–100%), Protect alpha channel and Protect Skin Tones.
 - Content-Aware Move tool (J): Move and Extend modes with Structure (1–7), Color adaptation (0–10) and Sample All Layers.
 - Algorithms, differences from Photoshop and tests: [algorithms/warp-and-seam-carving.md](algorithms/warp-and-seam-carving.md).
+
+### Presets, Adobe format import, custom shortcuts and workspaces
+
+- Window ▸ Swatches, Gradients, Patterns and Styles: curated defaults, saving/deleting user presets, click-to-apply workflows (foreground/Alt-background swatches, Gradient tool & Gradient Fill layer syncing, Pattern Stamp / Paint Bucket / Fill Layer patterns, one-click Layer Styles).
+- Adobe preset file support: `.ase` (import & export, RGB/CMYK/GRAY/LAB), `.grd` (v5 descriptors and v3 binary), `.pat` (`8BPT` raw and PackBits RLE into IndexedDB), and `.asl` (`8BSL` layer styles mapped to RasterVeil's `LayerEffect` set).
+- Edit ▸ Keyboard Shortcuts…: live key-capture editor for all actions, conflict detection and reassignment, per-command and global reset, synced directly with menus and key handling.
+- Window ▸ Workspace: built-in layouts (Essentials, Photography, Painting, Typography, Design), saving/deleting custom panel layouts, resetting the active workspace and restoring it across reloads.
+- Details and tests: [algorithms/presets-and-workspaces.md](algorithms/presets-and-workspaces.md).

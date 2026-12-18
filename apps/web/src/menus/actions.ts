@@ -6,7 +6,8 @@ import { fitView, nextZoomStep, zoomAt } from "../lib/geometry";
 import { closeDocument, runOn, saveProject, saveProjectFile } from "../state/actions";
 import { activeDoc, activeLayer, isPlaneTarget, siblingsOf, parentOf, useDocs, type DocEntry } from "../state/docs";
 import { useTools } from "../state/tools";
-import { brushKey } from "../tools/paint";
+import { brushKey, gradientPreset } from "../tools/paint";
+import { usePresets } from "../state/presets";
 import { notifyError, useUi } from "../state/ui";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
@@ -284,6 +285,7 @@ export const ACTIONS = {
   "edit.flip-v": { label: "Flip Layer Vertical", enabled: hasLayer, run: () => exec({ cmd: "flip-layers", ids: targets(), horizontal: false }) },
   "edit.define-brush": { label: "Define Brush Preset…", enabled: () => !!activeDoc(), run: open({ kind: "define-asset", asset: "brush" }) },
   "edit.define-pattern": { label: "Define Pattern…", enabled: () => !!activeDoc(), run: open({ kind: "define-asset", asset: "pattern" }) },
+  "edit.shortcuts": { label: "Keyboard Shortcuts…", shortcut: "Mod+Alt+Shift+K", run: open({ kind: "shortcuts" }) },
   "edit.preferences": { label: "Preferences…", shortcut: "Mod+K", run: open({ kind: "preferences" }) },
   "edit.history-clear": { label: "Clear History", enabled: idle, run: () => exec({ cmd: "clear-history" }) },
 
@@ -364,12 +366,13 @@ export const ACTIONS = {
     run: () => {
       const t = useTools.getState();
       const d = doc().info;
+      const g = gradientPreset(t.options.gradient.preset, t.foreground, t.background, t.options.gradient.custom);
       return exec({
         cmd: "add-fill-layer",
         fill: {
           type: "gradient",
-          gradient: { color_stops: [{ pos: 0, color: [t.foreground.r, t.foreground.g, t.foreground.b] }, { pos: 1, color: [t.background.r, t.background.g, t.background.b] }], opacity_stops: [{ pos: 0, opacity: 1 }, { pos: 1, opacity: 1 }] },
-          shape: "linear",
+          gradient: structuredClone(g),
+          shape: t.options.gradient.shape,
           start: { x: 0, y: d.height / 2 },
           end: { x: d.width, y: d.height / 2 },
         },
@@ -623,12 +626,18 @@ export const ACTIONS = {
   "window.character": { label: "Character", checked: () => useUi.getState().panels.character, run: () => useUi.getState().togglePanel("character") },
   "window.paragraph": { label: "Paragraph", checked: () => useUi.getState().panels.paragraph, run: () => useUi.getState().togglePanel("paragraph") },
   "window.color": { label: "Color", shortcut: "F6", checked: () => useUi.getState().panels.color, run: () => useUi.getState().togglePanel("color") },
+  "window.swatches": { label: "Swatches", checked: () => useUi.getState().panels.swatches, run: () => useUi.getState().togglePanel("swatches") },
+  "window.gradients": { label: "Gradients", checked: () => useUi.getState().panels.gradients, run: () => useUi.getState().togglePanel("gradients") },
+  "window.patterns": { label: "Patterns", checked: () => useUi.getState().panels.patterns, run: () => useUi.getState().togglePanel("patterns") },
+  "window.styles": { label: "Styles", checked: () => useUi.getState().panels.styles, run: () => useUi.getState().togglePanel("styles") },
   "window.histogram": { label: "Histogram", checked: () => useUi.getState().panels.histogram, run: () => useUi.getState().togglePanel("histogram") },
   "window.navigator": { label: "Navigator", checked: () => useUi.getState().panels.navigator, run: () => useUi.getState().togglePanel("navigator") },
   "window.channels": { label: "Channels", checked: () => useUi.getState().panels.channels, run: () => useUi.getState().togglePanel("channels") },
   "window.layer-comps": { label: "Layer Comps", checked: () => useUi.getState().panels["layer-comps"], run: () => useUi.getState().togglePanel("layer-comps") },
   "window.paths": { label: "Paths", checked: () => useUi.getState().panels.paths, run: () => useUi.getState().togglePanel("paths") },
   "window.info": { label: "Info", shortcut: "F8", checked: () => useUi.getState().panels.info, run: () => useUi.getState().togglePanel("info") },
+  "workspace.new": { label: "New Workspace…", run: open({ kind: "new-workspace" }) },
+  "workspace.reset": { label: "Reset Active Workspace", run: () => usePresets.getState().resetActiveWorkspace() },
   "help.shortcuts": { label: "Keyboard Shortcuts", shortcut: "Mod+/", run: open({ kind: "shortcuts" }) },
   "help.about": { label: "About RasterVeil", run: open({ kind: "about" }) },
   "help.account": { label: "Account…", run: open({ kind: "account" }) },
@@ -691,15 +700,20 @@ export function shortcutLabel(s: string | undefined): string {
     .replace(/\+\+$/, "++");
 }
 
-function normalize(e: KeyboardEvent): string {
+const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Dead"]);
+
+/** Converts a KeyboardEvent to a canonical shortcut string, or null for bare modifier keys. */
+export function normalizeKeyEvent(e: KeyboardEvent): string | null {
+  if (MODIFIER_KEYS.has(e.key)) return null;
   const parts: string[] = [];
   if (isMac ? e.metaKey : e.ctrlKey) parts.push("Mod");
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
   let key = e.key;
   if (key.length === 1) key = key.toUpperCase();
-  // Layout-independent digits and brackets.
+  // Layout-independent digits and punctuation.
   if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   if (e.code === "BracketLeft") key = "[";
   if (e.code === "BracketRight") key = "]";
   if (e.code === "Minus") key = "-";
@@ -707,23 +721,48 @@ function normalize(e: KeyboardEvent): string {
   if (e.code === "Semicolon") key = ";";
   if (e.code === "Slash") key = "/";
   parts.push(key === " " ? "Space" : key);
-  return parts.join("+");
+  return canonicalShortcut(parts.join("+"));
 }
 
-function canonical(s: string): string {
+export function canonicalShortcut(s: string): string {
   const parts = s.split("+");
   const key = parts.pop() ?? "";
   const mods = ["Mod", "Alt", "Shift"].filter((m) => parts.includes(m));
   return [...mods, key.length === 1 ? key.toUpperCase() : key].join("+");
 }
 
+/** Active shortcut for an action after applying user overrides. */
+export function effectiveShortcut(id: ActionId, overrides: Record<string, string | null> = usePresets.getState().shortcuts): string | undefined {
+  if (id in overrides) return overrides[id] ?? undefined;
+  return (ACTIONS[id] as Action).shortcut;
+}
+
+/** Returns another ActionId currently bound to `combo`, if any. */
+export function findShortcutConflict(combo: string, exclude: ActionId, overrides: Record<string, string | null> = usePresets.getState().shortcuts): ActionId | null {
+  const want = canonicalShortcut(combo);
+  for (const id of Object.keys(ACTIONS) as ActionId[]) {
+    if (id === exclude) continue;
+    const s = effectiveShortcut(id, overrides);
+    if (s && canonicalShortcut(s) === want) return id;
+  }
+  return null;
+}
+
+let cachedOverrides: Record<string, string | null> | null = null;
 let table: Map<string, ActionId> | null = null;
 
 function shortcutTable(): Map<string, ActionId> {
-  if (table) return table;
+  const overrides = usePresets.getState().shortcuts;
+  if (table && cachedOverrides === overrides) return table;
+  cachedOverrides = overrides;
   table = new Map();
   for (const [id, a] of Object.entries(ACTIONS) as [ActionId, Action][]) {
-    for (const s of [a.shortcut, ...(a.alt ?? [])]) if (s) table.set(canonical(s), id);
+    if (id in overrides) {
+      const custom = overrides[id];
+      if (custom) table.set(canonicalShortcut(custom), id);
+    } else {
+      for (const s of [a.shortcut, ...(a.alt ?? [])]) if (s) table.set(canonicalShortcut(s), id);
+    }
   }
   return table;
 }
@@ -758,8 +797,10 @@ export function installShortcuts(): () => void {
     // Fields that take typing keep their keys; checkboxes and radios do not.
     const toggle = t instanceof HTMLInputElement && (t.type === "checkbox" || t.type === "radio");
     if (t && !toggle && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (document.querySelector("[data-shortcut-capture]")) return;
     if (document.querySelector("[role=dialog]") && !e.ctrlKey && !e.metaKey) return;
-    const combo = canonical(normalize(e));
+    const combo = normalizeKeyEvent(e);
+    if (!combo) return;
     const id = shortcutTable().get(combo);
     if (id) {
       e.preventDefault();

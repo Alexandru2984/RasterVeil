@@ -50,7 +50,7 @@ function thumbUrl(kind: AssetKind, key: string, size: number): Promise<string | 
   return p;
 }
 
-function AssetThumb({ kind, assetKey, size = 32, hardness = 1 }: { kind: AssetKind; assetKey: string | null; size?: number; hardness?: number }) {
+export function AssetThumb({ kind, assetKey, size = 32, hardness = 1 }: { kind: AssetKind; assetKey: string | null; size?: number; hardness?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let live = true;

@@ -1,55 +1,141 @@
 import { useEffect, useState } from "react";
 import { engine, memoryBudget } from "../engine/client";
 import { formatBytes } from "../lib/format";
-import { ACTIONS, shortcutLabel, TOOL_KEYS, type Action } from "../menus/actions";
+import { ACTIONS, effectiveShortcut, findShortcutConflict, normalizeKeyEvent, shortcutLabel, TOOL_KEYS, type Action, type ActionId } from "../menus/actions";
 import { useDocs } from "../state/docs";
+import { BUILTIN_WORKSPACES, usePresets } from "../state/presets";
 import { DEFAULT_PREFS, rendererOverride, usePrefs, type CheckerTone } from "../state/prefs";
 import type { ProfilePolicy, RendererPreference } from "@rasterveil/wasm-bridge";
 import type { ToolId } from "../state/tools";
 import { useUi } from "../state/ui";
 import { toolLabel } from "../tools";
-import { Button, Check, Dialog, Field, NumberInput, Segmented, Select } from "../ui/controls";
+import { Button, Check, cx, Dialog, Field, NumberInput, Segmented, Select } from "../ui/controls";
 
 const close = () => useUi.getState().closeDialog();
 
-const GROUPS: { title: string; prefix: string }[] = [
-  { title: "File", prefix: "file." },
-  { title: "Edit", prefix: "edit." },
-  { title: "Image", prefix: "image." },
-  { title: "Layer", prefix: "layer." },
-  { title: "Select", prefix: "select." },
-  { title: "Filter", prefix: "filter." },
-  { title: "View", prefix: "view." },
-  { title: "Window & Help", prefix: "window." },
-  { title: "Color & Brush", prefix: "color." },
+const GROUPS: { title: string; match: (id: string) => boolean }[] = [
+  { title: "File", match: (id) => id.startsWith("file.") },
+  { title: "Edit", match: (id) => id.startsWith("edit.") },
+  { title: "Image", match: (id) => id.startsWith("image.") },
+  { title: "Layer", match: (id) => id.startsWith("layer.") },
+  { title: "Type", match: (id) => id.startsWith("type.") },
+  { title: "Select", match: (id) => id.startsWith("select.") },
+  { title: "Filter", match: (id) => id.startsWith("filter.") },
+  { title: "View", match: (id) => id.startsWith("view.") },
+  { title: "Window & Help", match: (id) => id.startsWith("window.") || id.startsWith("workspace.") || id.startsWith("help.") },
+  { title: "Color & Brush", match: (id) => id.startsWith("color.") || id.startsWith("brush.") },
 ];
 
 export function ShortcutsDialog() {
   const [q, setQ] = useState("");
-  const entries = (Object.entries(ACTIONS) as [string, Action][]).filter(([, a]) => a.shortcut);
+  const [onlyBound, setOnlyBound] = useState(false);
+  const [capturing, setCapturing] = useState<ActionId | null>(null);
+  const [conflict, setConflict] = useState<{ target: ActionId; combo: string; existing: ActionId } | null>(null);
+  const overrides = usePresets((s) => s.shortcuts);
+  const setShortcut = usePresets((s) => s.setShortcut);
+  const resetShortcut = usePresets((s) => s.resetShortcut);
+  const resetAllShortcuts = usePresets((s) => s.resetAllShortcuts);
+
+  useEffect(() => {
+    if (!capturing) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setCapturing(null);
+        setConflict(null);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) {
+        setShortcut(capturing, null);
+        setCapturing(null);
+        setConflict(null);
+        return;
+      }
+      const combo = normalizeKeyEvent(e);
+      if (!combo) return;
+      const other = findShortcutConflict(combo, capturing);
+      if (other) {
+        setConflict({ target: capturing, combo, existing: other });
+        setCapturing(null);
+        return;
+      }
+      setShortcut(capturing, combo);
+      setCapturing(null);
+      setConflict(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [capturing, setShortcut]);
+
+  const entries = Object.entries(ACTIONS) as [ActionId, Action][];
   const match = (label: string) => label.toLowerCase().includes(q.trim().toLowerCase());
+  const hasCustom = Object.keys(overrides).length > 0;
+
   return (
-    <Dialog open onClose={close} title="Keyboard Shortcuts" width="w-[46rem]" footer={<Button onClick={close}>Close</Button>}>
-      <input
-        aria-label="Search shortcuts"
-        placeholder="Search…"
-        value={q}
-        autoFocus
-        onKeyDown={(e) => e.stopPropagation()}
-        onChange={(e) => setQ(e.currentTarget.value)}
-        className="mb-3 w-full rounded border border-line bg-input px-2 py-1 text-xs text-fg outline-none focus:border-accent"
-      />
-      <div className="columns-2 gap-6 text-xs">
-        <section className="mb-4 break-inside-avoid">
+    <Dialog
+      open
+      onClose={close}
+      title="Keyboard Shortcuts"
+      width="w-[50rem]"
+      footer={
+        <>
+          <Button variant="ghost" className="mr-auto" disabled={!hasCustom} onClick={() => (resetAllShortcuts(), setConflict(null), setCapturing(null))}>
+            Reset All Defaults
+          </Button>
+          <Button variant="primary" onClick={close}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <div className="mb-3 flex items-center gap-3">
+        <input
+          aria-label="Search shortcuts"
+          placeholder="Search commands or tools…"
+          value={q}
+          autoFocus
+          onKeyDown={(e) => e.stopPropagation()}
+          onChange={(e) => setQ(e.currentTarget.value)}
+          className="flex-1 rounded border border-line bg-input px-2 py-1 text-xs text-fg outline-none focus:border-accent"
+        />
+        <Check label="Assigned only" checked={onlyBound} onChange={setOnlyBound} />
+      </div>
+      <p className="mb-2 text-[11px] text-muted">
+        Click any command shortcut to reassign it, press Backspace while recording to clear, or Esc to cancel.
+      </p>
+      {conflict && (
+        <div role="alert" className="mb-3 flex items-center justify-between gap-2 rounded border border-warning/60 bg-warning/10 px-2.5 py-1.5 text-xs">
+          <span>
+            <b>{shortcutLabel(conflict.combo)}</b> is already assigned to <b>{ACTIONS[conflict.existing].label.replace(/…$/, "")}</b>. Reassign it to{" "}
+            <b>{ACTIONS[conflict.target].label.replace(/…$/, "")}</b>?
+          </span>
+          <span className="flex shrink-0 gap-1.5">
+            <Button onClick={() => setConflict(null)}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setShortcut(conflict.existing, null);
+                setShortcut(conflict.target, conflict.combo);
+                setConflict(null);
+              }}
+            >
+              Reassign
+            </Button>
+          </span>
+        </div>
+      )}
+      <div className="grid max-h-[60vh] grid-cols-2 gap-x-6 gap-y-4 overflow-y-auto pr-1 text-xs" data-shortcut-capture={capturing ? "true" : undefined}>
+        <section className="col-span-2">
           <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Tools</h3>
-          <dl>
+          <dl className="grid grid-cols-2 gap-x-6">
             {Object.entries(TOOL_KEYS)
               .filter(([, tools]) => tools.some((t) => match(toolLabel(t as ToolId))))
               .map(([key, tools]) => (
                 <div key={key} className="flex justify-between gap-2 py-0.5">
                   <dt className="truncate">{tools.map((t) => toolLabel(t as ToolId)).join(" / ")}</dt>
                   <dd>
-                    <kbd className="rounded border border-line bg-raised px-1 font-mono text-[10px]">{tools.length > 1 ? `${key} (repeat to cycle)` : key}</kbd>
+                    <kbd className="rounded border border-line bg-raised px-1 font-mono text-[10px]">{tools.length > 1 ? `${key} (Shift+${key} cycles)` : key}</kbd>
                   </dd>
                 </div>
               ))}
@@ -69,24 +155,115 @@ export function ShortcutsDialog() {
           </dl>
         </section>
         {GROUPS.map((g) => {
-          const items = entries.filter(([id, a]) => (g.prefix === "window." ? id.startsWith("window.") || id.startsWith("help.") : g.prefix === "color." ? id.startsWith("color.") || id.startsWith("brush.") : id.startsWith(g.prefix)) && match(a.label));
+          const items = entries.filter(([id, a]) => {
+            if (!g.match(id)) return false;
+            if (!match(a.label)) return false;
+            if (onlyBound && !effectiveShortcut(id, overrides)) return false;
+            return true;
+          });
           if (!items.length) return null;
           return (
-            <section key={g.title} className="mb-4 break-inside-avoid">
+            <section key={g.title}>
               <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">{g.title}</h3>
               <dl>
-                {items.map(([id, a]) => (
-                  <div key={id} className="flex justify-between gap-2 py-0.5">
-                    <dt className="truncate">{a.label.replace(/…$/, "")}</dt>
-                    <dd>
-                      <kbd className="rounded border border-line bg-raised px-1 font-mono text-[10px]">{shortcutLabel(a.shortcut)}</kbd>
-                    </dd>
-                  </div>
-                ))}
+                {items.map(([id, a]) => {
+                  const sc = effectiveShortcut(id, overrides);
+                  const customized = id in overrides;
+                  const isCap = capturing === id;
+                  const cleanLabel = a.label.replace(/…$/, "");
+                  return (
+                    <div key={id} className="flex items-center justify-between gap-2 py-0.5">
+                      <dt className="min-w-0 flex-1 truncate">{cleanLabel}</dt>
+                      <dd className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Shortcut for ${cleanLabel}`}
+                          onClick={() => (setConflict(null), setCapturing(isCap ? null : id))}
+                          className={cx(
+                            "min-w-[4.5rem] rounded border px-1.5 py-0.5 text-center font-mono text-[10px] transition-colors",
+                            isCap
+                              ? "border-accent bg-accent/20 text-fg"
+                              : customized
+                                ? "border-accent/60 bg-raised text-fg hover:border-accent"
+                                : "border-line bg-raised text-fg hover:border-accent",
+                          )}
+                        >
+                          {isCap ? "Press keys…" : sc ? shortcutLabel(sc) : "—"}
+                        </button>
+                        {customized && (
+                          <button
+                            type="button"
+                            aria-label={`Reset shortcut for ${cleanLabel}`}
+                            title="Restore default shortcut"
+                            onClick={() => resetShortcut(id)}
+                            className="rounded px-1 text-[10px] text-muted hover:bg-hover hover:text-fg"
+                          >
+                            ↺
+                          </button>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })}
               </dl>
             </section>
           );
         })}
+      </div>
+    </Dialog>
+  );
+}
+
+export function NewWorkspaceDialog() {
+  const [name, setName] = useState("");
+  const panels = useUi((s) => s.panels);
+  const trimmed = name.trim();
+  const isBuiltin = trimmed in BUILTIN_WORKSPACES;
+  const visibleCount = Object.values(panels).filter(Boolean).length;
+
+  const save = () => {
+    if (!trimmed || isBuiltin) return;
+    usePresets.getState().saveWorkspace(trimmed, panels);
+    useUi.getState().notify("success", `Saved workspace “${trimmed}”.`);
+    close();
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={close}
+      title="New Workspace"
+      width="w-96"
+      footer={
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <Button variant="primary" disabled={!trimmed || isBuiltin} onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 text-xs">
+        <Field label="Name">
+          <input
+            aria-label="Workspace name"
+            value={name}
+            autoFocus
+            placeholder="e.g. Retouching"
+            maxLength={60}
+            onChange={(e) => setName(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") save();
+            }}
+            className="w-full rounded border border-line bg-input px-2 py-1 text-xs text-fg outline-none focus:border-accent"
+          />
+        </Field>
+        {isBuiltin ? (
+          <p className="text-[11px] text-warning">“{trimmed}” is a built-in workspace name. Choose a different name.</p>
+        ) : (
+          <p className="text-[11px] text-muted">Captures the current panel layout ({visibleCount} visible {visibleCount === 1 ? "panel" : "panels"}) so you can switch back to it from Window ▸ Workspace.</p>
+        )}
       </div>
     </Dialog>
   );

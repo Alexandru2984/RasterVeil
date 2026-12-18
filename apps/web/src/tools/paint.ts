@@ -446,7 +446,8 @@ export const magicEraserTool: Tool = {
 
 // ------------------------------------------------------------------ gradient
 
-export function gradientPreset(preset: string, fg: Rgba, bg: Rgba): Gradient {
+export function gradientPreset(preset: string, fg: Rgba, bg: Rgba, custom?: Gradient | null): Gradient {
+  if (preset === "custom" && custom && custom.color_stops.length >= 2) return custom;
   const c = (x: Rgba): [number, number, number] => [x.r, x.g, x.b];
   switch (preset) {
     case "fg-transparent":
@@ -498,7 +499,7 @@ export const gradientTool: Tool = {
         cmd: "gradient",
         id,
         target,
-        gradient: { gradient: gradientPreset(o.preset, paintColor(target, t.foreground), paintColor(target, t.background)), shape: o.shape, start: d.start, end: d.end, reverse: o.reverse, dither: o.dither },
+        gradient: { gradient: gradientPreset(o.preset, paintColor(target, t.foreground), paintColor(target, t.background), o.custom), shape: o.shape, start: d.start, end: d.end, reverse: o.reverse, dither: o.dither },
         options: { opacity: o.opacity, blend_mode: o.blendMode, preserve_transparency: false },
       },
       { busy: "Rendering gradient…" },

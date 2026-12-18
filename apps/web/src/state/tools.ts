@@ -6,6 +6,7 @@ import type {
   CombineMode,
   ContentAwareMoveMode,
   DualMode,
+  Gradient,
   GradientShape,
   LiquifyTool,
   OpenTypeFeatures,
@@ -151,7 +152,7 @@ export interface ToolOptions {
   wand: { mode: CombineMode; tolerance: number; contiguous: boolean; antiAlias: boolean; sampleMerged: boolean };
   quick: { mode: CombineMode; size: number; sampleAllLayers: boolean; autoEnhance: boolean };
   bucket: { tolerance: number; contiguous: boolean; antiAlias: boolean; sampleMerged: boolean; opacity: number; blendMode: BlendMode; fill: "foreground" | "pattern"; pattern: string | null; patternName: string };
-  gradient: { shape: GradientShape; reverse: boolean; dither: boolean; opacity: number; blendMode: BlendMode; preset: "fg-bg" | "fg-transparent" | "black-white" | "spectrum" };
+  gradient: { shape: GradientShape; reverse: boolean; dither: boolean; opacity: number; blendMode: BlendMode; preset: "fg-bg" | "fg-transparent" | "black-white" | "spectrum" | "custom"; custom: Gradient | null; customName: string };
   text: {
     family: string;
     size: number;
@@ -224,7 +225,7 @@ const DEFAULT_OPTIONS: ToolOptions = {
   wand: { mode: "replace", tolerance: 32, contiguous: true, antiAlias: true, sampleMerged: false },
   quick: { mode: "replace", size: 30, sampleAllLayers: false, autoEnhance: false },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleMerged: false, opacity: 1, blendMode: "normal", fill: "foreground", pattern: null, patternName: "" },
-  gradient: { shape: "linear", reverse: false, dither: true, opacity: 1, blendMode: "normal", preset: "fg-bg" },
+  gradient: { shape: "linear", reverse: false, dither: true, opacity: 1, blendMode: "normal", preset: "fg-bg", custom: null, customName: "" },
   text: {
     family: "Roboto",
     size: 48,

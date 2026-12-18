@@ -2,7 +2,8 @@ import { BLEND_MODES, type BlendMode, type CombineMode, type ReplaceMode, type S
 import { Check as CheckIcon, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTools, type BrushOptions, type ToolOptions } from "../state/tools";
-import { brushKey, type BrushKey } from "../tools/paint";
+import { brushKey, gradientPreset, type BrushKey } from "../tools/paint";
+import { gradientCss } from "../dialogs/editors";
 import { PatternPicker, TipPicker } from "./BrushPanels";
 import { useUi } from "../state/ui";
 import { cancelTransform, commitTransform, setTransformParams, useTransformUi } from "../tools/move";
@@ -223,6 +224,43 @@ function AlignButtons() {
   );
 }
 
+function GradientOptions() {
+  const o = useTools((s) => s.options.gradient);
+  const fg = useTools((s) => s.foreground);
+  const bg = useTools((s) => s.background);
+  const set = (patch: Partial<ToolOptions["gradient"]>) => useTools.getState().setOptions("gradient", patch);
+  const curGrad = gradientPreset(o.preset, fg, bg, o.custom);
+  const gradOpts: [ToolOptions["gradient"]["preset"], string][] = [
+    ["fg-bg", "Foreground to background"],
+    ["fg-transparent", "Foreground to transparent"],
+    ["black-white", "Black, white"],
+    ["spectrum", "Spectrum"],
+    ...(o.custom ? ([["custom", o.customName || "Custom preset"]] as [ToolOptions["gradient"]["preset"], string][]) : []),
+  ];
+  return (
+    <Group>
+      <span className="h-4 w-12 shrink-0 rounded-sm border border-line" style={{ background: gradientCss(curGrad) }} aria-hidden />
+      <Select ariaLabel="Gradient" value={o.preset} onChange={(preset) => set({ preset })} options={gradOpts} />
+      <Segmented
+        ariaLabel="Gradient shape"
+        value={o.shape}
+        onChange={(shape) => set({ shape })}
+        options={[
+          { value: "linear", label: "Lin", title: "Linear" },
+          { value: "radial", label: "Rad", title: "Radial" },
+          { value: "angle", label: "Ang", title: "Angle" },
+          { value: "reflected", label: "Ref", title: "Reflected" },
+          { value: "diamond", label: "Dia", title: "Diamond" },
+        ]}
+      />
+      <Num label="Opacity" value={o.opacity} onChange={(opacity) => set({ opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
+      <Select<BlendMode> ariaLabel="Blend mode" value={o.blendMode} onChange={(blendMode) => set({ blendMode })} options={BLEND_OPTIONS} />
+      <Check label="Reverse" checked={o.reverse} onChange={(reverse) => set({ reverse })} />
+      <Check label="Dither" checked={o.dither} onChange={(dither) => set({ dither })} />
+    </Group>
+  );
+}
+
 function ToolSpecific() {
   const tool = useTools((s) => s.tool);
   const o = useTools((s) => s.options);
@@ -422,32 +460,7 @@ function ToolSpecific() {
         </Group>
       );
     case "gradient":
-      return (
-        <Group>
-          <Select
-            ariaLabel="Gradient"
-            value={o.gradient.preset}
-            onChange={(preset) => set("gradient", { preset })}
-            options={[["fg-bg", "Foreground to background"], ["fg-transparent", "Foreground to transparent"], ["black-white", "Black, white"], ["spectrum", "Spectrum"]]}
-          />
-          <Segmented
-            ariaLabel="Gradient shape"
-            value={o.gradient.shape}
-            onChange={(shape) => set("gradient", { shape })}
-            options={[
-              { value: "linear", label: "Lin", title: "Linear" },
-              { value: "radial", label: "Rad", title: "Radial" },
-              { value: "angle", label: "Ang", title: "Angle" },
-              { value: "reflected", label: "Ref", title: "Reflected" },
-              { value: "diamond", label: "Dia", title: "Diamond" },
-            ]}
-          />
-          <Num label="Opacity" value={o.gradient.opacity} onChange={(opacity) => set("gradient", { opacity })} min={0.01} max={1} step={0.01} scale={100} unit="%" />
-          <Select<BlendMode> ariaLabel="Blend mode" value={o.gradient.blendMode} onChange={(blendMode) => set("gradient", { blendMode })} options={BLEND_OPTIONS} />
-          <Check label="Reverse" checked={o.gradient.reverse} onChange={(reverse) => set("gradient", { reverse })} />
-          <Check label="Dither" checked={o.gradient.dither} onChange={(dither) => set("gradient", { dither })} />
-        </Group>
-      );
+      return <GradientOptions />;
     case "eyedropper":
       return (
         <Group>

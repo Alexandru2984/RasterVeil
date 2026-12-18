@@ -16,6 +16,7 @@ import { LayerCompsPanel } from "../panels/LayerCompsPanel";
 import { LayersPanel } from "../panels/LayersPanel";
 import { ColorPanel, HistogramPanel, HistoryPanel, InfoPanel, NavigatorPanel } from "../panels/Panels";
 import { PropertiesPanel } from "../panels/PropertiesPanel";
+import { GradientsPanel, PatternsPanel, StylesPanel, SwatchesPanel } from "../panels/PresetPanels";
 import { CharacterPanel, ParagraphPanel } from "../panels/TypePanels";
 import { cx } from "../ui/controls";
 
@@ -125,6 +126,10 @@ export function Toasts() {
 const PANELS: { id: PanelId; render: () => ReactNode }[] = [
   { id: "navigator", render: () => <NavigatorPanel /> },
   { id: "color", render: () => <ColorPanel /> },
+  { id: "swatches", render: () => <SwatchesPanel /> },
+  { id: "gradients", render: () => <GradientsPanel /> },
+  { id: "patterns", render: () => <PatternsPanel /> },
+  { id: "styles", render: () => <StylesPanel /> },
   { id: "histogram", render: () => <HistogramPanel /> },
   { id: "properties", render: () => <PropertiesPanel /> },
   { id: "character", render: () => <CharacterPanel /> },

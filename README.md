@@ -97,6 +97,11 @@ Every filter has a live preview.
 - Quick Mask (Q): brushes, fills, gradients, filters and adjustments edit the selection itself, shown as a red overlay; alpha channels are edited the same way.
 - Content-aware fill (patch-based texture synthesis, optionally to a new layer), repair fill (diffusion inpainting from the selection border) and stroke.
 
+### Presets, shortcuts and workspaces
+- **Preset panels:** Swatches (click for foreground, Alt-click for background, `.ase` import/export), Gradients (synced with Gradient tool and fill layers, `.grd` import), Patterns (unified with Define Pattern, Paint Bucket and Pattern Stamp, `.pat` import) and Styles (live miniature previews, `.asl` import).
+- **Custom keyboard shortcuts** (Edit ▸ Keyboard Shortcuts…): reassign or clear any command binding with conflict detection and one-click reset.
+- **Workspaces** (Window ▸ Workspace): Essentials, Photography, Painting, Typography and Design layouts, plus custom saved workspaces and workspace reset. See [docs/algorithms/presets-and-workspaces.md](docs/algorithms/presets-and-workspaces.md).
+
 ### Automation
 - Actions panel (Alt+F9):
   - record commands into actions and play them on any document;

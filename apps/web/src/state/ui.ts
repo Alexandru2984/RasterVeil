@@ -67,9 +67,29 @@ export type DialogState =
   | { kind: "define-asset"; asset: "brush" | "pattern" }
   | { kind: "rename-asset"; asset: "preset" | "pattern"; id: string }
   | { kind: "warp-text"; layer?: number }
-  | { kind: "content-aware-scale" };
+  | { kind: "content-aware-scale" }
+  | { kind: "new-workspace" };
 
-export type PanelId = "layers" | "channels" | "paths" | "layer-comps" | "history" | "actions" | "properties" | "character" | "paragraph" | "color" | "histogram" | "navigator" | "info" | "brushes" | "brush-settings";
+export type PanelId =
+  | "layers"
+  | "channels"
+  | "paths"
+  | "layer-comps"
+  | "history"
+  | "actions"
+  | "properties"
+  | "character"
+  | "paragraph"
+  | "color"
+  | "swatches"
+  | "gradients"
+  | "patterns"
+  | "styles"
+  | "histogram"
+  | "navigator"
+  | "info"
+  | "brushes"
+  | "brush-settings";
 
 interface UiState {
   dialog: DialogState | null;
@@ -84,15 +104,38 @@ interface UiState {
   notify: (kind: ToastKind, message: string, detail?: string) => void;
   dismiss: (id: number) => void;
   togglePanel: (p: PanelId) => void;
+  setPanels: (panels: Record<PanelId, boolean>) => void;
   set: (patch: Partial<Pick<UiState, "showGuides" | "showSelection" | "showRulers" | "pointer">>) => void;
 }
 
 let toastSeq = 0;
 
+export const DEFAULT_PANELS: Record<PanelId, boolean> = {
+  layers: true,
+  channels: false,
+  paths: false,
+  "layer-comps": false,
+  history: true,
+  actions: false,
+  properties: true,
+  character: false,
+  paragraph: false,
+  color: true,
+  swatches: false,
+  gradients: false,
+  patterns: false,
+  styles: false,
+  histogram: false,
+  navigator: true,
+  info: true,
+  brushes: false,
+  "brush-settings": false,
+};
+
 export const useUi = create<UiState>((set, get) => ({
   dialog: null,
   toasts: [],
-  panels: { layers: true, channels: false, paths: false, "layer-comps": false, history: true, actions: false, properties: true, character: false, paragraph: false, color: true, histogram: false, navigator: true, info: true, brushes: false, "brush-settings": false },
+  panels: { ...DEFAULT_PANELS },
   showGuides: true,
   showSelection: true,
   showRulers: true,
@@ -110,6 +153,7 @@ export const useUi = create<UiState>((set, get) => ({
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   togglePanel: (p) => set((s) => ({ panels: { ...s.panels, [p]: !s.panels[p] } })),
+  setPanels: (panels) => set({ panels: { ...DEFAULT_PANELS, ...panels } }),
   set: (patch) => set(patch),
 }));
 
