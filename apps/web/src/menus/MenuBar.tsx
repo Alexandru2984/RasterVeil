@@ -65,7 +65,7 @@ const filterItems: Entry[] = [
 ];
 
 const MENUS: { label: string; items: Entry[] }[] = [
-  { label: "File", items: ["file.new", "file.open", "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "file.export-artboards", "-", { label: "Automate", items: ["file.batch", "-", "file.photomerge", "file.focus-stack", "file.merge-hdr"] }, "-", "file.duplicate", "file.close"] },
+  { label: "File", items: ["file.new", "file.open", { label: "Open Sample", items: ["file.sample-tone", "file.sample-poster", "file.sample-panorama", "file.sample-hdr"] }, "file.projects", "-", "file.import-layer", "file.place", "-", "file.save", "file.save-file", "file.save-cloud", "file.save-cloud-new", "file.export", "file.export-artboards", "-", { label: "Automate", items: ["file.batch", "-", "file.photomerge", "file.focus-stack", "file.merge-hdr"] }, "-", "file.duplicate", "file.close"] },
   {
     label: "Edit",
     items: [

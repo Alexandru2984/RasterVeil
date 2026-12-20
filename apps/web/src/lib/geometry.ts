@@ -73,6 +73,25 @@ export function zoomAt(v: ViewParams, factor: number, anchor: Vec, w: number, h:
   return { ...next, cx: v.cx + before.x - after.x, cy: v.cy + before.y - after.y };
 }
 
+/**
+ * Combined two-finger pinch-zoom and pan: scales `base` by the finger
+ * separation ratio while keeping the document point initially under the
+ * midpoint of `(startA, startB)` pinned under the current midpoint of
+ * `(curA, curB)`.
+ */
+export function pinchPanView(base: ViewParams, startA: Vec, startB: Vec, curA: Vec, curB: Vec, w: number, h: number): ViewParams {
+  const startMid: Vec = { x: (startA.x + startB.x) / 2, y: (startA.y + startB.y) / 2 };
+  const curMid: Vec = { x: (curA.x + curB.x) / 2, y: (curA.y + curB.y) / 2 };
+  const startDist = distance(startA, startB);
+  const curDist = distance(curA, curB);
+  const factor = startDist >= 4 && curDist > 0 ? curDist / startDist : 1;
+  const zoom = clampZoom(base.zoom * factor);
+  const docAnchor = apply(screenToDoc(base, w, h), startMid);
+  const next = { ...base, zoom };
+  const docAtCurMid = apply(screenToDoc(next, w, h), curMid);
+  return { ...next, cx: base.cx + docAnchor.x - docAtCurMid.x, cy: base.cy + docAnchor.y - docAtCurMid.y };
+}
+
 export const MIN_ZOOM = 0.01;
 export const MAX_ZOOM = 64;
 export function clampZoom(z: number): number {

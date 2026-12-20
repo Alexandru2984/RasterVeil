@@ -151,3 +151,23 @@ What these figures show:
 ```sh
 node scripts/bench-browser.mjs --channel chrome --headed
 ```
+
+## Large 16-bit documents (12 MP, 4000×3000)
+
+Measured on 2026-12-20 on the same host (Intel Xeon E5-2680 v4, 10 vCPUs, Rust 1.97.1, Linux 7.0.0, shared server with load average 7.7–9.8 during the run) using `RAYON_NUM_THREADS=N cargo bench -p engine-bench --bench engine -- large_16bit` (10 samples, 1 s warmup, 4 s target).
+
+Fixture: 4000 × 3000 pixels (12 MP), `BitDepth::U16` (16-bit per channel RGBA, ~384 MiB of uncompressed raster tile storage across 4 layers with mixed blend modes and 16-bit smooth gradients + noise, serializing to ~366 MiB in `.rvl`). Working buffers for compositing and filters are `f32` RGBA (~192 MiB per full-canvas frame).
+
+| Benchmark | 1 thread (median [95% CI]) | 4 threads (median [95% CI]) | 4 threads vs 1 | 4-thread throughput |
+|---|---|---|---|---|
+| 1920×1080 viewport of 4000×3000, U16, 4 layers | 149.6 ms [145.3–155.1] | 42.0 ms [41.1–42.8] | 3.56× | 49.4 Mpx/s |
+| Full canvas 4000×3000, U16, 4 layers | 1.004 s [0.979–1.032] | 277.6 ms [269.8–285.8] | 3.62× | 43.2 Mpx/s |
+| Gaussian blur σ = 8 (4000×3000 `f32`) | 3.649 s [3.556–3.774] | 1.081 s [1.058–1.105] | 3.38× | 11.1 Mpx/s |
+| Save `.rvl` (4000×3000, U16, 4 layers, ~366 MiB) | 592.3 ms [579.7–603.5] | 578.2 ms [554.1–613.1] | 1.02× (sequential) | 632 MiB/s |
+| Load `.rvl` (4000×3000, U16, 4 layers, ~366 MiB) | 441.5 ms [435.1–447.3] | 483.9 ms [444.0–529.9] | 0.91× (sequential, host noise) | 755 MiB/s |
+
+### Observations
+
+- **16-bit overhead over 8-bit is small (~10–13%)**: a 1080p viewport composite of a 4-layer 16-bit document takes 42.0 ms on 4 threads (compared with 38.1 ms for 8-bit 4096²), because blending already executes in `f32` and tile conversion is linear memory bandwidth.
+- **Compositing and filters scale well on 12 MP frames**: 3.38×–3.62× across 4 threads on a shared host, keeping 1080p viewport recomposites interactive even on 12 MP 16-bit multi-layer documents.
+- **`.rvl` serialization is currently single-threaded**: LZ4 tile compression and decompression run sequentially at 632–828 MiB/s (~0.44–0.59 s for 366 MiB), which is fast enough for manual saves while leaving parallel tile compression as a clear future optimization if 50+ MP documents are targeted.

@@ -9,6 +9,7 @@ import { useTools } from "../state/tools";
 import { brushKey, gradientPreset } from "../tools/paint";
 import { usePresets } from "../state/presets";
 import { notifyError, useUi } from "../state/ui";
+import { openSampleDocument } from "../lib/samples";
 import { openFilePicker, pasteFromClipboard, placeFilePicker } from "./files";
 import { saveToCloud } from "../state/account";
 import { setDocProof, useProof } from "../state/proof";
@@ -232,6 +233,10 @@ export const ACTIONS = {
   // ---- file
   "file.new": { label: "New…", shortcut: "Mod+N", alt: ["Alt+N"], run: open({ kind: "new-document" }) },
   "file.open": { label: "Open…", shortcut: "Mod+O", run: () => openFilePicker() },
+  "file.sample-tone": { label: "Tone & Color Study", enabled: () => useDocs.getState().ready, run: () => void openSampleDocument("tone-study") },
+  "file.sample-poster": { label: "Poster Layout", enabled: () => useDocs.getState().ready, run: () => void openSampleDocument("poster-layout") },
+  "file.sample-panorama": { label: "Panorama Stitch Pair", enabled: () => useDocs.getState().ready, run: () => void openSampleDocument("panorama-pair") },
+  "file.sample-hdr": { label: "HDR Bracket Stack", enabled: () => useDocs.getState().ready, run: () => void openSampleDocument("hdr-brackets") },
   "file.projects": { label: "Projects…", shortcut: "Mod+Shift+O", run: open({ kind: "projects" }) },
   "file.place": { label: "Place Embedded…", enabled: idle, run: () => placeFilePicker(true) },
   "file.import-layer": { label: "Import as Layer…", enabled: idle, run: () => placeFilePicker(false) },

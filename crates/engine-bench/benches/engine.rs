@@ -2,9 +2,10 @@
 //! Results are recorded in docs/performance/benchmark-results.md.
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use engine_bench::{layered_document, noise_rgba8};
+use engine_bench::{layered_document, layered_document_depth, noise_f32_buf, noise_rgba8};
 use engine_core::buffer::ImageBuf;
 use engine_core::geom::IRect;
+use engine_core::pixel::BitDepth;
 use engine_render::composite::{CompositeOptions, composite_region};
 use std::hint::black_box;
 use std::time::Duration;
@@ -113,9 +114,49 @@ fn project(c: &mut Criterion) {
     g.finish();
 }
 
+fn large_16bit(c: &mut Criterion) {
+    let mut g = c.benchmark_group("large_16bit");
+    let (w, h) = (4000u32, 3000u32);
+    let full = IRect::new(0, 0, w as i32, h as i32);
+    let view = IRect::new(1040, 960, 1920, 1080);
+
+    {
+        let doc = layered_document_depth(w, h, 4, BitDepth::U16);
+        g.throughput(Throughput::Elements(1920 * 1080));
+        g.bench_function("viewport_1080p_of_4000x3000_u16_4_layers", |b| {
+            b.iter(|| {
+                composite_region(black_box(&doc), view, &CompositeOptions::default())
+                    .expect("composite")
+            })
+        });
+        g.throughput(Throughput::Elements(u64::from(w) * u64::from(h)));
+        g.bench_function("full_4000x3000_u16_4_layers", |b| {
+            b.iter(|| {
+                composite_region(black_box(&doc), full, &CompositeOptions::default())
+                    .expect("composite")
+            })
+        });
+        let bytes = engine_project::save(&doc, None).expect("save");
+        g.throughput(Throughput::Bytes(bytes.len() as u64));
+        g.bench_function("save_rvl_4000x3000_u16_4_layers", |b| {
+            b.iter(|| engine_project::save(black_box(&doc), None).expect("save"))
+        });
+        g.bench_function("load_rvl_4000x3000_u16_4_layers", |b| {
+            b.iter(|| engine_project::load(black_box(&bytes)).expect("load"))
+        });
+    }
+
+    let buf = noise_f32_buf(w, h, 19);
+    g.throughput(Throughput::Elements(u64::from(w) * u64::from(h)));
+    g.bench_function("gaussian_blur_s8_4000x3000", |b| {
+        b.iter(|| engine_filters::blur::gaussian_blur(black_box(&buf), 8.0, full).expect("blur"))
+    });
+    g.finish();
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(10).measurement_time(Duration::from_secs(4)).warm_up_time(Duration::from_secs(1));
-    targets = composite, filters, codecs, project
+    targets = composite, filters, codecs, project, large_16bit
 }
 criterion_main!(benches);

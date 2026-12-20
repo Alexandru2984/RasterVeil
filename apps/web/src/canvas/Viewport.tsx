@@ -5,7 +5,7 @@
 import type { RendererState, ViewState } from "@rasterveil/wasm-bridge";
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { engine, gpuBudget } from "../engine/client";
-import { apply, docToScreen, fitView, screenToDoc, zoomAt, type ViewParams, type Vec } from "../lib/geometry";
+import { apply, docToScreen, fitView, pinchPanView, screenToDoc, zoomAt, type ViewParams, type Vec } from "../lib/geometry";
 import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { useTools } from "../state/tools";
@@ -60,7 +60,16 @@ export function Viewport() {
   entryRef.current = entry;
   const outlineRef = useRef<{ doc: number; revision: number; path: Path2D | null; complex: boolean } | null>(null);
   const dirtyRef = useRef(true);
-  const pressed = useRef<{ pan: { screen: Vec; view: ViewParams } | null; tool: boolean; guide: boolean; pick: number | null }>({ pan: null, tool: false, guide: false, pick: null });
+  const pressed = useRef<{ pan: { screen: Vec; view: ViewParams } | null; tool: boolean; guide: boolean; pick: number | null; toolPointerId: number | null }>({
+    pan: null,
+    tool: false,
+    guide: false,
+    pick: null,
+    toolPointerId: null,
+  });
+  const touchesRef = useRef<Map<number, Vec>>(new Map());
+  const pinchRef = useRef<{ ids: [number, number]; startA: Vec; startB: Vec; view: ViewParams } | null>(null);
+  const penRef = useRef<{ active: boolean; lastUp: number }>({ active: false, lastUp: 0 });
   const spaceRef = useRef(false);
 
   const redraw = useCallback(() => {
@@ -343,6 +352,38 @@ export function Viewport() {
     (document.activeElement as HTMLElement | null)?.blur?.();
     e.currentTarget.setPointerCapture(e.pointerId);
     const te = toEvent(e, ctx);
+
+    // Track stylus activity for palm rejection.
+    if (e.pointerType === "pen") {
+      penRef.current.active = true;
+    }
+
+    // Multi-touch pinch-zoom & two-finger pan.
+    if (e.pointerType === "touch") {
+      touchesRef.current.set(e.pointerId, te.screen);
+      if (touchesRef.current.size === 2) {
+        // Cancel any 1-finger touch stroke that started while placing the second finger.
+        if (pressed.current.tool) {
+          pressed.current.tool = false;
+          pressed.current.toolPointerId = null;
+          TOOLS[useTools.getState().tool].deactivate?.(ctx);
+          TOOLS[useTools.getState().tool].activate?.(ctx);
+        }
+        const entries = [...touchesRef.current.entries()];
+        const [a, b] = entries;
+        if (a && b) {
+          pinchRef.current = { ids: [a[0], b[0]], startA: a[1], startB: b[1], view: ctx.view };
+          setCursor("grabbing");
+        }
+        return;
+      }
+      if (touchesRef.current.size > 2) return;
+      // Palm rejection: ignore single-finger touch painting while a stylus is active or recently lifted.
+      if (penRef.current.active || performance.now() - penRef.current.lastUp < 600) {
+        return;
+      }
+    }
+
     if (e.button === 1 || spaceRef.current) {
       pressed.current.pan = { screen: te.screen, view: ctx.view };
       setCursor("grabbing");
@@ -365,6 +406,7 @@ export function Viewport() {
       return;
     }
     pressed.current.tool = true;
+    pressed.current.toolPointerId = e.pointerId;
     TOOLS[useTools.getState().tool].down?.(te, ctx);
     setCursor(TOOLS[useTools.getState().tool].cursor(ctx, te));
   };
@@ -374,6 +416,21 @@ export function Viewport() {
     const ctx = makeCtx();
     if (!ctx) return;
     const te = toEvent(e, ctx);
+
+    if (e.pointerType === "touch" && touchesRef.current.has(e.pointerId)) {
+      touchesRef.current.set(e.pointerId, te.screen);
+      const pinch = pinchRef.current;
+      if (pinch) {
+        const curA = touchesRef.current.get(pinch.ids[0]);
+        const curB = touchesRef.current.get(pinch.ids[1]);
+        if (curA && curB) {
+          ctx.setView(pinchPanView(pinch.view, pinch.startA, pinch.startB, curA, curB, ctx.width, ctx.height));
+        }
+        return;
+      }
+      if (touchesRef.current.size > 1) return;
+    }
+
     const now = performance.now();
     if (now - lastPointer.current > 50) {
       lastPointer.current = now;
@@ -396,6 +453,7 @@ export function Viewport() {
     }
     const t = TOOLS[useTools.getState().tool];
     if (p.tool) {
+      if (p.toolPointerId !== null && e.pointerId !== p.toolPointerId) return;
       const native = e.nativeEvent;
       const coalesced = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
       const batch = coalesced.length ? coalesced.map((c) => toEvent(c, ctx)) : [te];
@@ -410,6 +468,19 @@ export function Viewport() {
     const ctx = makeCtx();
     const p = pressed.current;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (e.pointerType === "pen") {
+      penRef.current.active = false;
+      penRef.current.lastUp = performance.now();
+    }
+    if (e.pointerType === "touch") {
+      touchesRef.current.delete(e.pointerId);
+      if (pinchRef.current && touchesRef.current.size < 2) {
+        pinchRef.current = null;
+        setCursor(spaceRef.current ? "grab" : "default");
+        return;
+      }
+      if (pinchRef.current) return;
+    }
     if (p.pan) {
       p.pan = null;
       setCursor(spaceRef.current ? "grab" : "default");
@@ -426,8 +497,9 @@ export function Viewport() {
       if (ctx) canvasPick()?.move(i, toEvent(e, ctx).doc, true);
       return;
     }
-    if (!p.tool) return;
+    if (!p.tool || (p.toolPointerId !== null && e.pointerId !== p.toolPointerId)) return;
     p.tool = false;
+    p.toolPointerId = null;
     if (ctx) TOOLS[useTools.getState().tool].up?.(toEvent(e, ctx), ctx);
   };
 

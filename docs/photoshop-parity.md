@@ -2,7 +2,7 @@
 
 Goal: RasterVeil should do what a working photographer or designer uses Photoshop for, without the features that rely on generative AI or learned models. Generative Fill and Expand, Neural Filters, Sky Replacement, Object Selection, Select Subject and Remove Background are out of scope. Every feature below uses classical image processing.
 
-Last reviewed: 2026-12-18. The status columns describe the code on `main`.
+Last reviewed: 2026-12-20. The status columns describe the code on `main`.
 
 ## Already comparable
 
@@ -28,18 +28,18 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 | 1 | Content-Aware Fill, content-aware Spot Healing | P1 | Multiscale PatchMatch completion (Wexler 2007, Barnes 2009) | Done |
 | 2 | Channels panel, alpha channels, Save/Load Selection, Quick Mask | P1 | Document-level channel store, saved in `.rvl` and PSD | Done (alpha channels; color channels load as selections only) |
 | 3 | Select and Mask (refine edge, decontaminate colors), Quick Selection tool | P1 | Guided-filter matting; graph cut on brushed seeds | Done (no Refine Edge Brush, Smart Radius or brushes inside the dialog) |
-| 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Done (DNG only: proprietary raw files need conversion to DNG; adjustments apply to the rendered 16-bit image) |
+| 4 | Camera Raw filter (white balance, exposure, highlights/shadows, whites/blacks, clarity, texture, dehaze, HSL, color grading, detail, vignette) and RAW/DNG import | P1 | Scene-referred pipeline in the engine; dark channel prior for dehaze; demosaicing for raw files | Done (DNG plus proprietary CR2, NEF, ARW, ORF, PEF, RW2, SRW and RAF; vendor-specific proprietary Huffman/CRX variants still need conversion to DNG; adjustments apply to the rendered 16-bit image) |
 | 5 | Actions (record, play, batch) | P1 | Record engine commands; replay against any document | Done (no `.atn` import; recorded coordinates are in pixels) |
 | 6 | Missing filters: Reduce Noise, Smart Sharpen, Dust & Scratches, Lens Blur, Field/Iris/Tilt-Shift blur, Render (Clouds, Lighting Effects, Lens Flare), Distort (Ripple, Shear, Spherize, ZigZag), Stylize (Wind, Tiles, Extrude, Diffuse, Glowing Edges), Custom kernel, Offset | P1–P2 | Classical filters | Done (Blur Gallery filters run one at a time; Lighting Effects has one light) |
 | 7 | Auto Tone/Contrast/Color, Equalize, Desaturate, Match Color, Replace Color, HDR Toning | P2 | Histogram statistics, Reinhard color transfer | Done (no Localized Color Clusters in Replace Color; HDR Toning works on a layer, without Smooth Edges or presets) |
 | 8 | Brush engine: dual brush, texture, color dynamics, transfer, sampled tips, presets, ABR import; Pencil, Mixer Brush, History Brush, Pattern Stamp, Background and Magic Eraser, Color Replacement | P2 | Extensions of the existing dab engine | Done (ABR textures not imported; no Noise, Wet Edges or Height texture modes; Mixer Brush reloaded each stroke; no Find Edges in the Background Eraser; no tool presets) |
-| 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done, except Lab Color and CMYK Color as editing modes (CMYK works as a soft proof, a readout and an export; no Black Point Compensation) |
+| 9 | Image modes: Grayscale, Lab, CMYK with soft-proofing, Indexed, Duotone; Apply Image, Calculations, Trim | P2 | moxcms transforms; channel math | Done (including native Lab Color and CMYK Color editing modes, soft proofing, readouts and layered PSD export; no Black Point Compensation) |
 | 10 | Paths panel, vector masks, Align/Distribute, layer comps, artboards | P2 | Document model extensions | Done (layer comps are not written to PSD; artboards live on a finite canvas that grows to hold them) |
-| 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (no vertical type, optical kerning, hyphenation, or editable PSD `TySh` text) |
+| 11 | Type: paragraph text, text on a path, warp text, Character/Paragraph panels, OpenType features | P2 | Extensions of `engine-text` | Done (including editable PSD `TySh` import/export; no vertical type, optical kerning or hyphenation) |
 | 12 | Puppet Warp, Perspective Warp, Content-Aware Scale, Content-Aware Move | P2–P3 | Mesh deformation (ARAP); seam carving; patch synthesis | Done (raster layers only; Content-Aware Scale via live-preview dialog, 4 MP cap; Content-Aware Move without transform-on-drop) |
 | 13 | Swatches, gradient, pattern and style presets; ASE, GRD, PAT and ASL import; custom shortcuts and workspaces | P2 | Preferences storage | Done (presets/shortcuts/workspaces stored locally in browser; ASL maps effects supported by RasterVeil; tool-key group overrides stay fixed) |
 | 14 | Photomerge (panorama), focus stacking, HDR merge, Auto-Align and Auto-Blend Layers | P3 | Feature matching with RANSAC homographies; multiband blending | Done (up to 24 layers / 24 MP canvas; outputs non-destructive merged layer while keeping hidden source layers; no interactive ghost-brush editor) |
-| 15 | Frame animation and video timeline | P3 | Out of scope until the items above are done | Not planned |
+| 15 | Frame animation and video timeline | P3 | Frame-state snapshots in `Document` and animated GIF89a export | Done (frame animation timeline, tweening, Make Frames From Layers, `.rvl` 1.4 persistence and animated GIF export; no video tracks or audio) |
 
 ## Done
 

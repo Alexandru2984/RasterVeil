@@ -1,6 +1,7 @@
-import { FilePlus, FolderOpen, Library } from "lucide-react";
+import { FilePlus, FolderOpen, Library, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatDate } from "../lib/format";
+import { openSampleDocument, SAMPLES } from "../lib/samples";
 import { openFromLibrary } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { useUi } from "../state/ui";
@@ -41,6 +42,32 @@ export function Welcome() {
             </Button>
             {!ready && <span className="self-center text-xs text-muted">Loading engine…</span>}
           </div>
+        )}
+        {!fatal && (
+          <>
+            <h2 className="mt-7 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+              <Sparkles size={12} /> Try a sample document
+            </h2>
+            <ul className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {SAMPLES.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => void openSampleDocument(s.id)}
+                    className="group flex w-full items-center gap-3 rounded border border-line bg-panel p-2.5 text-left transition-colors hover:border-accent disabled:opacity-50"
+                  >
+                    <span aria-hidden className="h-12 w-12 shrink-0 rounded border border-line/70" style={{ background: s.accent }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-fg">{s.name}</span>
+                      <span className="mt-0.5 line-clamp-2 block text-[11px] leading-tight text-muted">{s.subtitle}</span>
+                      <span className="mt-0.5 block text-[10px] text-muted/80">{s.size} px</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
         {recent.length > 0 && (
           <>

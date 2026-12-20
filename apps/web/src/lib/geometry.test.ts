@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apply, applyMatrix3, docToScreen, fitView, multiply, nextZoomStep, rectToQuad, screenToDoc, zoomAt, ZOOM_STEPS, type ViewParams } from "./geometry";
+import { apply, applyMatrix3, docToScreen, fitView, multiply, nextZoomStep, pinchPanView, rectToQuad, screenToDoc, zoomAt, ZOOM_STEPS, type ViewParams } from "./geometry";
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
 
@@ -40,6 +40,19 @@ describe("view transforms", () => {
       expect(nextZoomStep(z, -1)).toBeLessThan(z);
     }
     expect(nextZoomStep(ZOOM_STEPS.at(-1) ?? 64, 1)).toBe(64);
+  });
+
+  it("pinchPanView keeps the initial midpoint pinned under the current midpoint while zooming", () => {
+    const startA = { x: 300, y: 300 };
+    const startB = { x: 400, y: 300 };
+    const curA = { x: 260, y: 340 };
+    const curB = { x: 460, y: 340 };
+    const docAnchor = apply(screenToDoc(v, 1000, 800), { x: 350, y: 300 });
+    const next = pinchPanView(v, startA, startB, curA, curB, 1000, 800);
+    close(next.zoom, v.zoom * 2);
+    const landed = apply(docToScreen(next, 1000, 800), docAnchor);
+    close(landed.x, 360, 1e-5);
+    close(landed.y, 340, 1e-5);
   });
 });
 
