@@ -8,6 +8,7 @@ import { MenuBar } from "./menus/MenuBar";
 import { installShortcuts } from "./menus/actions";
 import { installPasteHandler } from "./menus/files";
 import { OptionsBar } from "./panels/OptionsBar";
+import { TimelinePanel } from "./panels/TimelinePanel";
 import { Toolbar } from "./panels/Toolbar";
 import { useAccount } from "./state/account";
 import { autosave, initEngine, openFiles } from "./state/actions";
@@ -43,6 +44,7 @@ export function App() {
   const ready = useDocs((s) => s.ready);
   const fatal = useDocs((s) => s.fatal);
   const autosaveMinutes = usePrefs((s) => s.autosaveMinutes);
+  const showTimeline = useUi((s) => s.panels.timeline);
 
   useEffect(() => {
     const missing = missingFeatures();
@@ -100,6 +102,7 @@ export function App() {
           <main className="flex min-w-0 flex-1 flex-col">
             <DocTabs />
             <Viewport />
+            {showTimeline && <TimelinePanel />}
           </main>
           <RightDock />
         </div>

@@ -990,6 +990,55 @@ fn depth_name(d: BitDepth) -> &'static str {
     }
 }
 
+/// Encodes a sequence of straight-alpha RGBA8 frames as an animated GIF89a.
+///
+/// `frames` contains `(rgba8, delay_ms)` pairs (all `width × height × 4`
+/// bytes). `loop_count`: `0` = loop forever, `1` = play once, `N >= 2` =
+/// repeat `N` times.
+pub fn encode_animated_gif(
+    width: u32,
+    height: u32,
+    frames: &[(Vec<u8>, u32)],
+    loop_count: u16,
+) -> EngineResult<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return Err(EngineError::Encode("empty animated GIF dimensions".into()));
+    }
+    let (Ok(w16), Ok(h16)) = (u16::try_from(width), u16::try_from(height)) else {
+        return Err(EngineError::Encode(
+            "GIF images are at most 65535 pixels wide and high".into(),
+        ));
+    };
+    if frames.is_empty() {
+        return Err(EngineError::Encode(
+            "animated GIF requires at least one frame".into(),
+        ));
+    }
+    let expected = width as usize * height as usize * 4;
+    let mut out = Vec::new();
+    {
+        let mut enc = gif::Encoder::new(&mut out, w16, h16, &[]).map_err(encode_err)?;
+        match loop_count {
+            0 => enc.set_repeat(gif::Repeat::Infinite).map_err(encode_err)?,
+            1 => {}
+            n => enc.set_repeat(gif::Repeat::Finite(n)).map_err(encode_err)?,
+        }
+        for (rgba, delay_ms) in frames {
+            if rgba.len() != expected {
+                return Err(EngineError::Encode(
+                    "animated GIF frame size mismatch".into(),
+                ));
+            }
+            let mut px = rgba.clone();
+            let mut frame = gif::Frame::from_rgba_speed(w16, h16, &mut px, 10);
+            frame.delay = (*delay_ms / 10).clamp(1, u16::MAX as u32) as u16;
+            frame.dispose = gif::DisposalMethod::Background;
+            enc.write_frame(&frame).map_err(encode_err)?;
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,6 +1144,25 @@ mod tests {
             transparency: true,
         };
         assert!(encode_with(2, 2, &px, None, &opts(Format::Png), &bad).is_err());
+    }
+
+    #[test]
+    fn animated_gif_encodes_multiple_frames_and_delays() {
+        let f1 = [255u8, 0, 0, 255].repeat(16);
+        let f2 = [0u8, 0, 255, 255].repeat(16);
+        let bytes =
+            encode_animated_gif(4, 4, &[(f1, 120), (f2, 250)], 0).expect("encode animated gif");
+        assert!(bytes.starts_with(b"GIF89a"));
+        let mut opts = gif::DecodeOptions::new();
+        opts.set_color_output(gif::ColorOutput::RGBA);
+        let mut dec = opts.read_info(Cursor::new(&bytes)).expect("decode gif");
+        let a = dec.read_next_frame().expect("read").expect("frame 1");
+        assert_eq!(a.delay, 12);
+        assert!(a.buffer[0] > 200 && a.buffer[2] < 40);
+        let b = dec.read_next_frame().expect("read").expect("frame 2");
+        assert_eq!(b.delay, 25);
+        assert!(b.buffer[2] > 200 && b.buffer[0] < 40);
+        assert!(dec.read_next_frame().expect("eof").is_none());
     }
 
     #[test]

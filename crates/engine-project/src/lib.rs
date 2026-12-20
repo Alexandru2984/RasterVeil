@@ -36,6 +36,10 @@ use engine_document::layer::{
 use engine_document::paths::{
     DocPath, MAX_DOC_PATHS, MAX_PATH_COMMANDS, VectorMask, VectorPath, validate_path_name,
 };
+use engine_document::timeline::{
+    DEFAULT_FRAME_DELAY_MS, MAX_ANIMATION_FRAMES, MAX_FRAME_DELAY_MS, MAX_FRAME_LAYERS,
+    MIN_FRAME_DELAY_MS, Timeline,
+};
 use engine_document::{AlphaChannel, Document, Guide, Selection};
 use engine_filters::Adjustment;
 use serde::{Deserialize, Serialize};
@@ -213,6 +217,9 @@ pub struct Manifest {
     /// Layer comps (format 1.2).
     #[serde(default)]
     pub layer_comps: Vec<LayerComp>,
+    /// Frame animation timeline (format 1.4).
+    #[serde(default)]
+    pub timeline: Timeline,
     #[serde(default)]
     pub thumbnail: Option<u32>,
 }
@@ -490,6 +497,7 @@ pub fn save(doc: &Document, thumbnail: Option<&[u8]>) -> EngineResult<Vec<u8>> {
         channels,
         paths,
         layer_comps: doc.comps().to_vec(),
+        timeline: doc.timeline().clone(),
         thumbnail,
     };
     let json = serde_json::to_vec(&manifest).map_err(|e| err(e.to_string()))?;
@@ -932,6 +940,31 @@ pub fn load(bytes: &[u8]) -> EngineResult<Loaded> {
         comps.push(c);
     }
     doc.load_comps(comps);
+    if m.timeline.frames.len() > MAX_ANIMATION_FRAMES {
+        return Err(err("too many animation frames"));
+    }
+    let mut tl = m.timeline.clone();
+    let mut seen_ids = std::collections::HashSet::with_capacity(tl.frames.len());
+    for f in &mut tl.frames {
+        if !seen_ids.insert(f.id) {
+            return Err(err("duplicate animation frame id"));
+        }
+        if f.layers.len() > MAX_FRAME_LAYERS {
+            return Err(err("animation frame has too many layers"));
+        }
+        if f.layers.values().any(|l| !valid_unit(l.opacity)) {
+            return Err(err(format!("animation frame {} has invalid opacity", f.id)));
+        }
+        if !(MIN_FRAME_DELAY_MS..=MAX_FRAME_DELAY_MS).contains(&f.delay_ms) {
+            f.delay_ms = DEFAULT_FRAME_DELAY_MS;
+        }
+    }
+    if let Some(active) = tl.active_frame
+        && !seen_ids.contains(&active)
+    {
+        tl.active_frame = tl.frames.first().map(|f| f.id);
+    }
+    doc.load_timeline(tl);
     doc.active_layer = d
         .active_layer
         .map(LayerId)
@@ -1120,6 +1153,7 @@ mod tests {
             assert_eq!(doc.paths(), d2.paths());
             assert_eq!(doc.comps(), d2.comps());
             assert_eq!(d2.comps().len(), 1);
+            assert_eq!(doc.timeline(), d2.timeline());
             for l in doc.layers() {
                 let l2 = d2.layer(l.id).expect("layer");
                 assert_eq!(l.vector_mask, l2.vector_mask);
@@ -1292,7 +1326,7 @@ mod tests {
             .expect("add text");
         let bytes = save(&doc, None).expect("save");
         let r = Reader::open(&bytes).expect("open");
-        assert_eq!((r.major, r.minor), (1, 3));
+        assert_eq!((r.major, r.minor), (1, 4));
         let loaded = load(&bytes).expect("load");
         assert!(loaded.warnings.is_empty());
         let LayerKind::Text(t2) = &loaded.document.layer(tid).expect("layer").kind else {

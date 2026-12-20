@@ -119,6 +119,13 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Projects keep comps and artboards. PSD files keep artboards; comps are not written to PSD.
 - Algorithms, differences from Photoshop and tests: [algorithms/layer-organization.md](algorithms/layer-organization.md).
 
+### Frame Animation Timeline and Animated GIF Export
+
+- Window ▸ Timeline: collapsible bottom dock for frame-by-frame animation with live frame thumbnails, per-frame delay presets (`0.05 s`–`2.0 s`), loop playback (`Forever`, `Once`, `3 times`), transport controls (First, Previous, Play/Pause, Next), Duplicate Frame, Update Frame, Reorder, Delete, Tween (linear interpolation of layer opacity and position across `1–100` intermediate frames) and Make Frames From Layers.
+- Animated GIF export: direct `Export GIF…` button in the Timeline panel and `Export all animation frames` option in `File ▸ Export As… ▸ GIF`, rendering each frame on an isolated copy-on-write snapshot into a multi-frame GIF89a with per-frame palette quantization, centisecond delays and loop extension.
+- Projects (`.rvl` 1.4) save and restore the full timeline losslessly.
+- Details and tests: [algorithms/timeline.md](algorithms/timeline.md).
+
 ### Image modes, soft proofing, Apply Image, Calculations and Trim
 
 - Image ▸ Apply Image… and Calculations… (any open document, layer or merged image, channel, invert, blending, opacity, mask; Calculations into a new channel, selection or document). Image ▸ Trim… by transparency or corner colors.

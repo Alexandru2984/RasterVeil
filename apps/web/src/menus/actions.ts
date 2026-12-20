@@ -655,6 +655,7 @@ export const ACTIONS = {
   "window.layer-comps": { label: "Layer Comps", checked: () => useUi.getState().panels["layer-comps"], run: () => useUi.getState().togglePanel("layer-comps") },
   "window.paths": { label: "Paths", checked: () => useUi.getState().panels.paths, run: () => useUi.getState().togglePanel("paths") },
   "window.info": { label: "Info", shortcut: "F8", checked: () => useUi.getState().panels.info, run: () => useUi.getState().togglePanel("info") },
+  "window.timeline": { label: "Timeline", checked: () => useUi.getState().panels.timeline, run: () => useUi.getState().togglePanel("timeline") },
   "workspace.new": { label: "New Workspace…", run: open({ kind: "new-workspace" }) },
   "workspace.reset": { label: "Reset Active Workspace", run: () => usePresets.getState().resetActiveWorkspace() },
   "help.shortcuts": { label: "Keyboard Shortcuts", shortcut: "Mod+/", run: open({ kind: "shortcuts" }) },

@@ -35,6 +35,7 @@ pub struct Snapshot {
     pub channels: Option<Vec<AlphaChannel>>,
     pub paths: Option<Vec<crate::paths::DocPath>>,
     pub comps: Option<Vec<crate::comps::LayerComp>>,
+    pub timeline: Option<crate::timeline::Timeline>,
 }
 
 impl Snapshot {

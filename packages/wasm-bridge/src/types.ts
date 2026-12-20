@@ -712,6 +712,17 @@ export type ImageMode =
   | { type: "lab" }
   | { type: "cmyk"; tac: number; gcr: number };
 
+export interface TimelineFrameInfo {
+  id: number;
+  delayMs: number;
+}
+
+export interface TimelineInfo {
+  frames: TimelineFrameInfo[];
+  activeFrame: number | null;
+  loopCount: number;
+}
+
 export interface DocInfo {
   id: number;
   name: string;
@@ -744,6 +755,8 @@ export interface DocInfo {
   pathsRevision: number;
   layerComps: LayerCompInfo[];
   layerCompsRevision: number;
+  timeline: TimelineInfo;
+  timelineRevision: number;
   session: "none" | "stroke" | "quick-select" | "liquify" | "preview";
   memory: MemoryStats;
   derivedWarnings: { layer: LayerId; message: string }[];
@@ -827,6 +840,8 @@ export interface ExportOptions extends EncodeOptions {
   convert_to_srgb?: boolean;
   /** Write CMYK separations made with the Proof Setup profile and this intent (TIFF and PSD; flattened). */
   cmyk?: ProofIntent | null;
+  /** Export all timeline animation frames as an animated GIF when format is `"gif"`. */
+  animated?: boolean;
 }
 
 /** Rendering intent of soft proofs and CMYK separations. */

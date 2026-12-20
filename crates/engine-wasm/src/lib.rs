@@ -2216,4 +2216,68 @@ mod tests {
         assert!(hdr.is_u64());
         assert_eq!(h.info(doc).expect("info")["depth"], json!("f32"));
     }
+
+    #[test]
+    fn timeline_commands_and_animated_gif_export() {
+        let mut h = EngineHost::new();
+        let red = engine_core::pixel::Rgba::new(1.0, 0.0, 0.0, 1.0);
+        let doc = h
+            .create_document("anim", 32, 24, None, Some(red))
+            .expect("doc");
+        let l2 = exec(&mut h, doc, json!({"cmd": "new-layer", "name": "Blue"}))["value"]
+            .as_u64()
+            .expect("l2");
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "fill", "id": l2, "source": {"type": "color", "color": {"r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0}}}),
+        );
+
+        let f1 = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "timeline-add-frame", "delay_ms": 120}),
+        )["value"]
+            .as_u64()
+            .expect("f1") as u32;
+        let f2 = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "timeline-duplicate-frame", "frame": f1}),
+        )["value"]
+            .as_u64()
+            .expect("f2") as u32;
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "set-layer-props", "id": l2, "props": {"opacity": 0.0}}),
+        );
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "timeline-set-delay", "frame": f2, "delay_ms": 200}),
+        );
+        let mids = exec(
+            &mut h,
+            doc,
+            json!({"cmd": "timeline-tween", "from": f1, "to": f2, "count": 2, "opacity": true, "position": true}),
+        )["value"]
+            .as_array()
+            .expect("mids")
+            .len();
+        assert_eq!(mids, 2);
+
+        let info = h.info(doc).expect("info");
+        assert_eq!(
+            info["timeline"]["frames"].as_array().map(|a| a.len()),
+            Some(4)
+        );
+
+        let opts: super::ExportOptions =
+            serde_json::from_value(json!({"format": "gif", "animated": true})).expect("opts");
+        let gif = h.export(doc, &opts).expect("export animated gif");
+        assert_eq!(gif.mime, "image/gif");
+        assert!(gif.bytes.starts_with(b"GIF89a"));
+        assert!(gif.bytes.len() > 200);
+    }
 }

@@ -94,7 +94,8 @@ export type PanelId =
   | "navigator"
   | "info"
   | "brushes"
-  | "brush-settings";
+  | "brush-settings"
+  | "timeline";
 
 interface UiState {
   dialog: DialogState | null;
@@ -135,6 +136,7 @@ export const DEFAULT_PANELS: Record<PanelId, boolean> = {
   info: true,
   brushes: false,
   "brush-settings": false,
+  timeline: false,
 };
 
 export const useUi = create<UiState>((set, get) => ({

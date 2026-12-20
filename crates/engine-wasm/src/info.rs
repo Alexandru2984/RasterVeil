@@ -157,5 +157,14 @@ pub fn document_info(doc: &Document) -> Value {
             "missing": engine_tools::comps::missing_layers(doc, c),
         })).collect::<Vec<_>>(),
         "layerCompsRevision": doc.comps_revision(),
+        "timeline": {
+            "frames": doc.timeline().frames.iter().map(|f| json!({
+                "id": f.id,
+                "delayMs": f.delay_ms,
+            })).collect::<Vec<_>>(),
+            "activeFrame": doc.timeline().active_frame,
+            "loopCount": doc.timeline().loop_count,
+        },
+        "timelineRevision": doc.timeline_revision(),
     })
 }

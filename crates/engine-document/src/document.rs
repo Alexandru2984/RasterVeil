@@ -8,6 +8,7 @@ use crate::layer::{Layer, LayerKind, RasterContent};
 use crate::mode::{ImageMode, Projector};
 use crate::paths::{DocPath, MAX_DOC_PATHS, VectorPath};
 use crate::selection::Selection;
+use crate::timeline::Timeline;
 use engine_color::ColorSpace;
 use engine_core::MAX_DIMENSION;
 use engine_core::error::{EngineError, EngineResult};
@@ -51,6 +52,7 @@ struct Transaction {
     channels_before: Option<Vec<AlphaChannel>>,
     paths_before: Option<Vec<DocPath>>,
     comps_before: Option<Vec<LayerComp>>,
+    timeline_before: Option<Timeline>,
     dirty: DirtyRegion,
 }
 
@@ -80,6 +82,9 @@ pub struct Document {
     comps: Vec<LayerComp>,
     next_comp_id: u32,
     comps_revision: u64,
+    timeline: Timeline,
+    next_frame_id: u32,
+    timeline_revision: u64,
     pub guides: Vec<Guide>,
     pub active_layer: Option<LayerId>,
     pub selected_layers: Vec<LayerId>,
@@ -162,6 +167,9 @@ impl Document {
             comps: Vec::new(),
             next_comp_id: 1,
             comps_revision: 0,
+            timeline: Timeline::default(),
+            next_frame_id: 1,
+            timeline_revision: 0,
             guides: Vec::new(),
             active_layer: None,
             selected_layers: Vec::new(),
@@ -318,6 +326,7 @@ impl Document {
                     channels_before: None,
                     paths_before: None,
                     comps_before: None,
+                    timeline_before: None,
                     dirty: DirtyRegion::default(),
                 })
             }
@@ -341,7 +350,8 @@ impl Document {
             || tx.canvas_before.is_some()
             || tx.channels_before.is_some()
             || tx.paths_before.is_some()
-            || tx.comps_before.is_some();
+            || tx.comps_before.is_some()
+            || tx.timeline_before.is_some();
         if !has_changes {
             return false;
         }
@@ -357,6 +367,7 @@ impl Document {
             channels: tx.channels_before.as_ref().map(|_| self.channels.clone()),
             paths: tx.paths_before.as_ref().map(|_| self.paths.clone()),
             comps: tx.comps_before.as_ref().map(|_| self.comps.clone()),
+            timeline: tx.timeline_before.as_ref().map(|_| self.timeline.clone()),
         };
         let before = Snapshot {
             layers: tx.layers_before,
@@ -366,6 +377,7 @@ impl Document {
             channels: tx.channels_before,
             paths: tx.paths_before,
             comps: tx.comps_before,
+            timeline: tx.timeline_before,
         };
         self.history.push(HistoryEntry {
             label: tx.label,
@@ -389,6 +401,7 @@ impl Document {
             channels: tx.channels_before,
             paths: tx.paths_before,
             comps: tx.comps_before,
+            timeline: tx.timeline_before,
         };
         self.apply_snapshot(&snap);
         self.dirty.merge(&tx.dirty);
@@ -462,6 +475,15 @@ impl Document {
             && tx.comps_before.is_none()
         {
             tx.comps_before = Some(self.comps.clone());
+        }
+    }
+
+    fn touch_timeline(&mut self) {
+        self.timeline_revision += 1;
+        if let Some(tx) = &mut self.tx
+            && tx.timeline_before.is_none()
+        {
+            tx.timeline_before = Some(self.timeline.clone());
         }
     }
 
@@ -1100,6 +1122,83 @@ impl Document {
         self.paths_revision += 1;
     }
 
+    // ---------------------------------------------------------------- timeline
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    pub fn timeline_revision(&self) -> u64 {
+        self.timeline_revision
+    }
+
+    pub fn alloc_frame_id(&mut self) -> u32 {
+        let id = self.next_frame_id;
+        self.next_frame_id += 1;
+        id
+    }
+
+    /// Replaces the timeline inside a transaction (undoable).
+    pub fn set_timeline(&mut self, timeline: Timeline) -> EngineResult<()> {
+        self.require_tx()?;
+        self.touch_timeline();
+        if let Some(max_id) = timeline.frames.iter().map(|f| f.id).max() {
+            self.next_frame_id = self.next_frame_id.max(max_id + 1);
+        }
+        self.timeline = timeline;
+        Ok(())
+    }
+
+    /// Internal: replaces the timeline without history (project loading).
+    pub fn load_timeline(&mut self, timeline: Timeline) {
+        self.next_frame_id = timeline.frames.iter().map(|f| f.id + 1).max().unwrap_or(1);
+        self.timeline = timeline;
+        self.timeline_revision += 1;
+    }
+
+    /// Creates a lightweight copy-on-write snapshot of this document (with
+    /// empty history) suitable for offscreen multi-frame rendering such as
+    /// animated GIF export without mutating the live document.
+    pub fn clone_snapshot(&self) -> Document {
+        Document {
+            name: self.name.clone(),
+            width: self.width,
+            height: self.height,
+            dpi: self.dpi,
+            depth: self.depth,
+            color_space: self.color_space,
+            mode: self.mode.clone(),
+            metadata: self.metadata.clone(),
+            layers: self.layers.clone(),
+            root: self.root.clone(),
+            next_id: self.next_id,
+            next_revision: self.next_revision,
+            selection: self.selection.clone(),
+            last_selection: None,
+            selection_revision: 0,
+            channels: self.channels.clone(),
+            next_channel_id: self.next_channel_id,
+            channels_revision: 0,
+            paths: self.paths.clone(),
+            next_path_id: self.next_path_id,
+            paths_revision: 0,
+            comps: self.comps.clone(),
+            next_comp_id: self.next_comp_id,
+            comps_revision: 0,
+            timeline: self.timeline.clone(),
+            next_frame_id: self.next_frame_id,
+            timeline_revision: 0,
+            guides: self.guides.clone(),
+            active_layer: self.active_layer,
+            selected_layers: self.selected_layers.clone(),
+            history: History::default(),
+            tx: None,
+            dirty: DirtyRegion::default(),
+            saved_state: Some(0),
+            structure_revision: self.structure_revision,
+        }
+    }
+
     // ---------------------------------------------------------------- channels
 
     pub fn channels(&self) -> &[AlphaChannel] {
@@ -1445,6 +1544,10 @@ impl Document {
         if let Some(c) = &snap.comps {
             self.comps = c.clone();
             self.comps_revision += 1;
+        }
+        if let Some(t) = &snap.timeline {
+            self.timeline = t.clone();
+            self.timeline_revision += 1;
         }
         if let Some(c) = &snap.canvas {
             self.width = c.width;

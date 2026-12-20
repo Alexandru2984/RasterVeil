@@ -393,6 +393,7 @@ export function ExportDialog() {
   const [flatten, setFlatten] = useState(false);
   const [icc, setIcc] = useState(true);
   const [toSrgb, setToSrgb] = useState(false);
+  const [animatedGif, setAnimatedGif] = useState(true);
   const [color, setColor] = useState<"rgb" | "cmyk">("rgb");
   const proofProfile = useProof((s) => s.profile);
   const intent = useProof((s) => s.intent);
@@ -416,6 +417,8 @@ export function ExportDialog() {
   const effScale = layered ? 100 : scale;
   const outW = Math.max(1, Math.round(((region?.w ?? d.info.width) * effScale) / 100));
   const outH = Math.max(1, Math.round(((region?.h ?? d.info.height) * effScale) / 100));
+  const hasFrames = d.info.timeline.frames.length >= 2;
+  const exportAnimated = format === "gif" && hasFrames && animatedGif;
   const go = async () => {
     setBusy(true);
     const ok = await exportImage(
@@ -435,6 +438,7 @@ export function ExportDialog() {
         region,
         scale: layered ? null : effScale / 100,
         convert_to_srgb: !layered && srgbChoice && toSrgb,
+        animated: exportAnimated,
       },
       `${baseName(name)}.${f.ext}`,
     );
@@ -502,7 +506,7 @@ export function ExportDialog() {
         {layered ? (
           <p className="text-[11px] text-muted">
             Keeps layers, groups, masks, blend modes, opacity and visibility at the document size
-            {format === "psd" ? ", in 8 or 16 bits per channel (32-bit documents are saved as 16-bit)" : ""}. Text, shapes and smart objects become pixels; layer styles and adjustment layers appear only in the flattened image
+            {format === "psd" ? ", in 8 or 16 bits per channel (32-bit documents are saved as 16-bit), with editable Type layers" : ""}. Shapes and smart objects become pixels; layer styles and adjustment layers appear only in the flattened image
             {format === "ora" ? "; OpenRaster has no masks or clipping, so masks are applied to the pixels" : ""}.
           </p>
         ) : (
@@ -510,6 +514,9 @@ export function ExportDialog() {
           <Field label="Scale">
             <NumberInput ariaLabel="Scale" className="w-24" value={scale} min={1} max={800} unit="%" onChange={setScale} />
           </Field>
+          {format === "gif" && hasFrames && (
+            <Check label={`Export all animation frames (${d.info.timeline.frames.length} frames)`} checked={animatedGif} onChange={setAnimatedGif} />
+          )}
           <Check label="Selection area only" checked={selectionOnly} disabled={!d.info.selection.active} onChange={setSelectionOnly} />
           {cmyk ? null : f.alpha ? <Check label="Flatten transparency onto the background color" checked={flatten} onChange={setFlatten} /> : <p className="text-[11px] text-muted">{f.label} has no transparency: transparent areas are filled with the background color.</p>}
           {srgbChoice && !cmyk && <Check label={`Convert to sRGB (from ${kept && profile ? `“${profile.description}”` : colorSpaceLabel(d.info.colorSpace)})`} checked={toSrgb} onChange={setToSrgb} />}

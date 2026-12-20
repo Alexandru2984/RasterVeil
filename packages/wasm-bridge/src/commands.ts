@@ -621,6 +621,17 @@ export type Command =
   | { cmd: "liquify-cancel" }
   | { cmd: "mesh-warp"; id: LayerId; src: IRect; cols: number; rows: number; points: [number, number][]; filter?: Resample }
   | { cmd: "displace"; id: LayerId; map: LayerId; scale_x: number; scale_y: number; filter?: Resample }
+  // frame animation timeline
+  | { cmd: "timeline-add-frame"; delay_ms?: number | null; after?: number | null }
+  | { cmd: "timeline-duplicate-frame"; frame: number }
+  | { cmd: "timeline-delete-frame"; frame: number }
+  | { cmd: "timeline-select-frame"; frame: number }
+  | { cmd: "timeline-update-frame"; frame: number }
+  | { cmd: "timeline-set-delay"; frame: number; delay_ms: number }
+  | { cmd: "timeline-move-frame"; frame: number; index: number }
+  | { cmd: "timeline-set-loop"; loop_count: number }
+  | { cmd: "timeline-tween"; from: number; to: number; count: number; opacity?: boolean; position?: boolean }
+  | { cmd: "timeline-make-from-layers"; delay_ms?: number | null }
   // live previews: each preview-set replaces the previous; commit = one history step
   | { cmd: "preview-begin"; label: string }
   /** `command: null` reverts to the state at preview-begin. */

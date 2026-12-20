@@ -28,6 +28,7 @@ pub mod region;
 pub mod retouch;
 pub mod seam_carve;
 pub mod select;
+pub mod timeline;
 pub mod tonal;
 pub mod transform;
 pub mod vector;

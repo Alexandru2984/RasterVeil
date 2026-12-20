@@ -726,6 +726,49 @@ pub enum Command {
         comp: u32,
         index: usize,
     },
+    // ---- frame animation timeline
+    TimelineAddFrame {
+        #[serde(default)]
+        delay_ms: Option<u32>,
+        #[serde(default)]
+        after: Option<u32>,
+    },
+    TimelineDuplicateFrame {
+        frame: u32,
+    },
+    TimelineDeleteFrame {
+        frame: u32,
+    },
+    TimelineSelectFrame {
+        frame: u32,
+    },
+    TimelineUpdateFrame {
+        frame: u32,
+    },
+    TimelineSetDelay {
+        frame: u32,
+        delay_ms: u32,
+    },
+    TimelineMoveFrame {
+        frame: u32,
+        index: usize,
+    },
+    TimelineSetLoop {
+        loop_count: u16,
+    },
+    TimelineTween {
+        from: u32,
+        to: u32,
+        count: u32,
+        #[serde(default = "yes")]
+        opacity: bool,
+        #[serde(default = "yes")]
+        position: bool,
+    },
+    TimelineMakeFromLayers {
+        #[serde(default)]
+        delay_ms: Option<u32>,
+    },
     /// Make Work Path from the selection; returns the work path id.
     SelectionToPath {
         tolerance: f32,

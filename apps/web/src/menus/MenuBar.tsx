@@ -203,7 +203,7 @@ const MENUS: { label: string; items: Entry[] }[] = [
     label: "View",
     items: ["view.proof-setup", "view.proof-colors", "view.gamut-warning", "-", "view.zoom-in", "view.zoom-out", "view.fit", "view.actual", "view.200", "-", "view.rotate-cw", "view.rotate-ccw", "view.rotate-reset", "-", "view.rulers", "view.guides", "view.selection-edges", "view.clear-guides"],
   },
-  { label: "Window", items: ["window.actions", "window.brush-settings", "window.brushes", "window.character", "window.paragraph", "window.layers", "window.channels", "window.layer-comps", "window.paths", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info"] },
+  { label: "Window", items: ["window.actions", "window.brush-settings", "window.brushes", "window.character", "window.paragraph", "window.layers", "window.channels", "window.layer-comps", "window.paths", "window.properties", "window.history", "window.color", "window.navigator", "window.histogram", "window.info", "window.timeline"] },
   { label: "Help", items: ["help.shortcuts", "help.account", "-", "help.about"] },
 ];
 
@@ -309,6 +309,8 @@ export function MenuBar() {
             "window.navigator" as const,
             "window.histogram" as const,
             "window.info" as const,
+            "-" as const,
+            "window.timeline" as const,
           ],
         }
       : m,

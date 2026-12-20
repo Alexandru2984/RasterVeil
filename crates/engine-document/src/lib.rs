@@ -14,6 +14,7 @@ pub mod layer;
 pub mod mode;
 pub mod paths;
 pub mod selection;
+pub mod timeline;
 
 pub use channels::AlphaChannel;
 pub use comps::{CompLayer, LayerComp};
@@ -24,3 +25,4 @@ pub use layer::{FillContent, Layer, LayerKind, LayerMask, Locks, RasterContent};
 pub use mode::ImageMode;
 pub use paths::{DocPath, PathOp, VectorMask, VectorPath};
 pub use selection::Selection;
+pub use timeline::{AnimationFrame, FrameLayerState, Timeline};

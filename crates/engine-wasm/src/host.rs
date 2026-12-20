@@ -1121,6 +1121,9 @@ impl EngineHost {
             return crate::proof::export_cmyk(self, doc_id, opts, intent);
         }
         let st = self.doc_mut(doc_id)?;
+        if opts.animated && opts.encode.format == engine_codecs::Format::Gif {
+            return export_animated_gif(&st.doc, opts);
+        }
         if let Some(layered) = layered_format(opts.encode.format) {
             if opts.region.is_some()
                 || opts.layers.as_ref().is_some_and(|l| !l.is_empty())
@@ -1303,6 +1306,60 @@ pub struct ExportOptions {
     /// intent (TIFF and PSD).
     #[serde(default)]
     pub cmyk: Option<engine_color::cmyk::ProofIntent>,
+    /// Export all timeline frames as an animated GIF when format is `gif`.
+    #[serde(default)]
+    pub animated: bool,
+}
+
+fn export_animated_gif(
+    doc: &Document,
+    opts: &ExportOptions,
+) -> EngineResult<engine_codecs::Encoded> {
+    let mut scratch = doc.clone_snapshot();
+    let mut tl = scratch.timeline().clone();
+    if tl.frames.is_empty() {
+        return Err(EngineError::InvalidParameter(
+            "the document has no animation frames to export".into(),
+        ));
+    }
+    engine_tools::timeline::sync_active(&scratch, &mut tl);
+    let conv = if opts.convert_to_srgb {
+        color::document_converter(&scratch, engine_color::ColorSpace::Srgb)?
+    } else {
+        None
+    };
+    let mut frames_out: Vec<(Vec<u8>, u32)> = Vec::with_capacity(tl.frames.len());
+    let mut out_dims: Option<(u32, u32)> = None;
+    for frame in &tl.frames {
+        scratch.transact("Export Frame", |d| {
+            engine_tools::timeline::apply_layers_in_tx(d, &frame.layers)
+        })?;
+        let (mut buf, w, h) = export_pixels(&scratch, opts)?;
+        if let engine_document::ImageMode::Duotone(d) = scratch.mode() {
+            for p in buf.data.chunks_exact_mut(4) {
+                let c = d.render(p[0]);
+                p[..3].copy_from_slice(&c);
+            }
+        }
+        if let Some(c) = &conv {
+            c.convert_straight(&mut buf.data)
+                .map_err(|e| EngineError::Encode(e.to_string()))?;
+        }
+        let rgba: Vec<u8> = buf
+            .data
+            .iter()
+            .map(|v| engine_core::pixel::f32_to_u8(*v))
+            .collect();
+        out_dims = Some((w, h));
+        frames_out.push((rgba, frame.delay_ms));
+    }
+    let (w, h) = out_dims.ok_or_else(|| EngineError::Encode("no animation frames".into()))?;
+    let bytes = engine_codecs::encode_animated_gif(w, h, &frames_out, tl.loop_count)?;
+    Ok(engine_codecs::Encoded {
+        bytes,
+        mime: engine_codecs::Format::Gif.mime(),
+        warnings: vec!["Animated GIF frames are quantized to 256 colors per frame.".into()],
+    })
 }
 
 enum Layered {
@@ -2341,6 +2398,48 @@ fn run(
         | Command::DuplicateLayerComp { .. }
         | Command::MoveLayerComp { .. }) => crate::comps::run(doc, &c)
             .unwrap_or(Err(EngineError::Noop("not a layer comp command")))?,
+        Command::TimelineAddFrame { delay_ms, after } => {
+            json!(engine_tools::timeline::add_frame(doc, delay_ms, after)?)
+        }
+        Command::TimelineDuplicateFrame { frame } => {
+            json!(engine_tools::timeline::duplicate_frame(doc, frame)?)
+        }
+        Command::TimelineDeleteFrame { frame } => {
+            engine_tools::timeline::delete_frame(doc, frame)?;
+            Value::Null
+        }
+        Command::TimelineSelectFrame { frame } => {
+            engine_tools::timeline::select_frame(doc, frame)?;
+            Value::Null
+        }
+        Command::TimelineUpdateFrame { frame } => {
+            engine_tools::timeline::update_frame(doc, frame)?;
+            Value::Null
+        }
+        Command::TimelineSetDelay { frame, delay_ms } => {
+            engine_tools::timeline::set_frame_delay(doc, frame, delay_ms)?;
+            Value::Null
+        }
+        Command::TimelineMoveFrame { frame, index } => {
+            engine_tools::timeline::move_frame(doc, frame, index)?;
+            Value::Null
+        }
+        Command::TimelineSetLoop { loop_count } => {
+            engine_tools::timeline::set_loop_count(doc, loop_count)?;
+            Value::Null
+        }
+        Command::TimelineTween {
+            from,
+            to,
+            count,
+            opacity,
+            position,
+        } => json!(engine_tools::timeline::tween_frames(
+            doc, from, to, count, opacity, position
+        )?),
+        Command::TimelineMakeFromLayers { delay_ms } => {
+            json!(engine_tools::timeline::frames_from_layers(doc, delay_ms)?)
+        }
         c @ (Command::PathToSelection { .. }
         | Command::NewPath { .. }
         | Command::SetPath { .. }
