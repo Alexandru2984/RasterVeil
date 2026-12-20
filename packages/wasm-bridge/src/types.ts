@@ -704,7 +704,13 @@ export interface Ink {
 }
 
 /** Image ▸ Mode. Pixels stay RGBA; the mode restricts their values. */
-export type ImageMode = { type: "rgb" } | { type: "grayscale" } | { type: "indexed"; palette: [number, number, number][]; transparency: boolean } | { type: "duotone"; inks: Ink[] };
+export type ImageMode =
+  | { type: "rgb" }
+  | { type: "grayscale" }
+  | { type: "indexed"; palette: [number, number, number][]; transparency: boolean }
+  | { type: "duotone"; inks: Ink[] }
+  | { type: "lab" }
+  | { type: "cmyk"; tac: number; gcr: number };
 
 export interface DocInfo {
   id: number;

@@ -29,9 +29,21 @@ function parseChannel(k: string): SourceChannel {
 /** Channels a source offers, as Photoshop lists them. */
 function channelOptions(info: DocInfo, layer: number | undefined, color: "rgb" | "gray"): [string, string][] {
   const l = layer === undefined ? null : layerById(info, layer);
-  // Images in other modes have one color channel.
-  const out: [string, string][] =
-    info.mode.type === "rgb" ? [color === "rgb" ? ["rgb", "RGB"] : ["gray", "Gray"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]] : [[color, compositeChannelLabel(info.mode)]];
+  let out: [string, string][];
+  switch (info.mode.type) {
+    case "rgb":
+      out = [color === "rgb" ? ["rgb", "RGB"] : ["gray", "Gray"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]];
+      break;
+    case "lab":
+      out = [color === "rgb" ? ["rgb", "Lab"] : ["gray", "Gray"], ["lightness", "Lightness"], ["lab-a", "a"], ["lab-b", "b"]];
+      break;
+    case "cmyk":
+      out = [color === "rgb" ? ["rgb", "CMYK"] : ["gray", "Gray"], ["cyan", "Cyan"], ["magenta", "Magenta"], ["yellow", "Yellow"], ["black", "Black"]];
+      break;
+    default:
+      out = [[color, compositeChannelLabel(info.mode)]];
+      break;
+  }
   if (l) out.push(["transparency", "Transparency"]);
   if (info.selection.active) out.push(["selection", "Selection"]);
   if (l?.mask) out.push(["mask", "Layer Mask"]);

@@ -22,6 +22,37 @@ pub enum ImageMode {
     Grayscale,
     Indexed(IndexedColors),
     Duotone(Duotone),
+    Lab,
+    Cmyk(#[serde(default)] CmykSettings),
+}
+
+/// Separation settings of a CMYK Color document (used when no custom ICC
+/// CMYK profile is loaded).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CmykSettings {
+    /// Total ink limit (1.0–4.0, default 3.0 = 300%).
+    #[serde(default = "default_tac")]
+    pub tac: f32,
+    /// Gray Component Replacement strength (0.0–1.0, default 0.5).
+    #[serde(default = "default_gcr")]
+    pub gcr: f32,
+}
+
+fn default_tac() -> f32 {
+    3.0
+}
+
+fn default_gcr() -> f32 {
+    0.5
+}
+
+impl Default for CmykSettings {
+    fn default() -> Self {
+        Self {
+            tac: default_tac(),
+            gcr: default_gcr(),
+        }
+    }
 }
 
 /// The color table of an Indexed Color image.
@@ -64,6 +95,8 @@ impl ImageMode {
                 3 => "Tritone",
                 _ => "Quadtone",
             },
+            ImageMode::Lab => "Lab",
+            ImageMode::Cmyk(_) => "CMYK",
         }
     }
 
@@ -75,7 +108,16 @@ impl ImageMode {
     pub fn validate(&self) -> EngineResult<()> {
         let bad = |m: &str| Err(EngineError::InvalidParameter(m.into()));
         match self {
-            ImageMode::Rgb | ImageMode::Grayscale => Ok(()),
+            ImageMode::Rgb | ImageMode::Grayscale | ImageMode::Lab => Ok(()),
+            ImageMode::Cmyk(s) => {
+                if !s.tac.is_finite() || !(1.0..=4.0).contains(&s.tac) {
+                    return bad("CMYK total ink limit must be between 100% and 400%");
+                }
+                if !s.gcr.is_finite() || !(0.0..=1.0).contains(&s.gcr) {
+                    return bad("CMYK gray component replacement must be between 0% and 100%");
+                }
+                Ok(())
+            }
             ImageMode::Indexed(i) => {
                 // Transparency takes one index of the 256.
                 if i.palette.is_empty() || i.palette.len() + usize::from(i.transparency) > 256 {
@@ -162,6 +204,104 @@ impl Duotone {
     }
 }
 
+/// Row-stochastic process ink absorption matrix (each row sums to 1.0,
+/// preserving white, black and all neutral grays exactly while compressing
+/// out-of-gamut RGB primaries into realistic process CMYK primaries).
+const CMYK_TO_DENSITY: [[f32; 3]; 3] = [[0.88, 0.10, 0.02], [0.12, 0.82, 0.06], [0.04, 0.16, 0.80]];
+
+/// Exact inverse of [`CMYK_TO_DENSITY`].
+const DENSITY_TO_CMY: [[f32; 3]; 3] = [
+    [1.155_937_1, -0.137_339_06, -0.018_598_0],
+    [-0.167_381_97, 1.257_510_7, -0.090_128_76],
+    [-0.024_320_46, -0.244_635_2, 1.268_955_7],
+];
+
+/// Converts CMYK ink amounts (`[c, m, y, k]` in 0–1) to encoded RGB in 0–1.
+pub fn cmyk_to_rgb(cmyk: [f32; 4]) -> [f32; 3] {
+    let c = cmyk[0].clamp(0.0, 1.0);
+    let m = cmyk[1].clamp(0.0, 1.0);
+    let y = cmyk[2].clamp(0.0, 1.0);
+    let k = cmyk[3].clamp(0.0, 1.0);
+    let s = 1.0 - k;
+    [0, 1, 2].map(|i| {
+        let row = CMYK_TO_DENSITY[i];
+        let d = (row[0] * c + row[1] * m + row[2] * y).clamp(0.0, 1.0);
+        ((1.0 - d) * s).clamp(0.0, 1.0)
+    })
+}
+
+/// Converts encoded RGB in 0–1 to ink-limited CMYK (`[c, m, y, k]` in 0–1)
+/// with Gray Component Replacement and Total Area Coverage limiting.
+///
+/// For any color produced by [`cmyk_to_rgb`], `cmyk_to_rgb(rgb_to_cmyk(rgb, s))`
+/// reproduces `rgb` (when total ink fits within `s.tac`), making CMYK mode
+/// projection idempotent.
+pub fn rgb_to_cmyk(rgb: [f32; 3], settings: CmykSettings) -> [f32; 4] {
+    let d = [
+        1.0 - rgb[0].clamp(0.0, 1.0),
+        1.0 - rgb[1].clamp(0.0, 1.0),
+        1.0 - rgb[2].clamp(0.0, 1.0),
+    ];
+    let cmy0 = [0, 1, 2].map(|i| {
+        let row = DENSITY_TO_CMY[i];
+        (row[0] * d[0] + row[1] * d[1] + row[2] * d[2]).clamp(0.0, 1.0)
+    });
+    let u = cmy0[0].min(cmy0[1]).min(cmy0[2]);
+    let tac = settings.tac.clamp(1.0, 4.0);
+    let gcr = settings.gcr.clamp(0.0, 1.0);
+
+    let separate = |g: f32| -> [f32; 4] {
+        if g >= 1.0 - 1e-6 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            let denom = 1.0 - g;
+            [
+                ((cmy0[0] - g) / denom).clamp(0.0, 1.0),
+                ((cmy0[1] - g) / denom).clamp(0.0, 1.0),
+                ((cmy0[2] - g) / denom).clamp(0.0, 1.0),
+                g.clamp(0.0, 1.0),
+            ]
+        }
+    };
+
+    let mut g = u * gcr;
+    let mut out = separate(g);
+    let sum = out[0] + out[1] + out[2] + out[3];
+    if sum > tac + 1e-6 {
+        // First replace more neutral CMY with K (exact color preservation).
+        if u > g {
+            let at_u = separate(u);
+            if at_u[0] + at_u[1] + at_u[2] + at_u[3] <= tac {
+                let mut lo = g;
+                let mut hi = u;
+                for _ in 0..16 {
+                    let mid = 0.5 * (lo + hi);
+                    let cur = separate(mid);
+                    if cur[0] + cur[1] + cur[2] + cur[3] > tac {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                g = hi;
+                out = separate(g);
+            } else {
+                out = at_u;
+            }
+        }
+        // If total ink still exceeds the limit, scale CMY proportionally.
+        let cmy_sum = out[0] + out[1] + out[2];
+        let max_cmy = (tac - out[3]).max(0.0);
+        if cmy_sum > max_cmy && cmy_sum > 1e-6 {
+            let scale = max_cmy / cmy_sum;
+            out[0] *= scale;
+            out[1] *= scale;
+            out[2] *= scale;
+        }
+    }
+    out
+}
+
 /// Projects pixels onto a mode's values.
 pub struct Projector {
     kind: Kind,
@@ -177,12 +317,13 @@ enum Kind {
         palette: Vec<[u8; 3]>,
         transparency: bool,
     },
+    Cmyk(CmykSettings),
 }
 
 impl Projector {
     pub fn new(mode: &ImageMode, space: ColorSpace) -> Projector {
         let kind = match mode {
-            ImageMode::Rgb => Kind::Identity,
+            ImageMode::Rgb | ImageMode::Lab => Kind::Identity,
             ImageMode::Grayscale | ImageMode::Duotone(_) => Kind::Gray {
                 space,
                 weights: luminance_weights(space),
@@ -191,6 +332,7 @@ impl Projector {
                 palette: i.palette.clone(),
                 transparency: i.transparency,
             },
+            ImageMode::Cmyk(s) => Kind::Cmyk(*s),
         };
         Projector { kind }
     }
@@ -211,6 +353,7 @@ impl Projector {
                 let q = rgb.map(engine_core::pixel::f32_to_u8);
                 palette[nearest(palette, q) as usize].map(|v| v as f32 / 255.0)
             }
+            Kind::Cmyk(s) => cmyk_to_rgb(rgb_to_cmyk(rgb, *s)),
         }
     }
 
@@ -269,6 +412,24 @@ impl Projector {
                     };
                     if out[..] != p[..] {
                         p.copy_from_slice(&out);
+                        changed = true;
+                    }
+                }
+            }
+            Kind::Cmyk(s) => {
+                for p in buf.data.chunks_exact_mut(4) {
+                    let a = p[3];
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let c = [p[0] / a, p[1] / a, p[2] / a];
+                    let mapped = cmyk_to_rgb(rgb_to_cmyk(c, *s));
+                    let out = [mapped[0] * a, mapped[1] * a, mapped[2] * a];
+                    if (out[0] - p[0]).abs() > 1e-5
+                        || (out[1] - p[1]).abs() > 1e-5
+                        || (out[2] - p[2]).abs() > 1e-5
+                    {
+                        p[..3].copy_from_slice(&out);
                         changed = true;
                     }
                 }
@@ -449,5 +610,49 @@ mod tests {
         assert_eq!(d.mode(), &ImageMode::Rgb);
         d.redo();
         assert_eq!(d.mode(), &ImageMode::Grayscale);
+    }
+
+    #[test]
+    fn cmyk_projection_is_idempotent_and_preserves_neutrals() {
+        // Matrix inverse sanity check.
+        for i in 0..3 {
+            for j in 0..3 {
+                let dot: f32 = (0..3)
+                    .map(|k| CMYK_TO_DENSITY[i][k] * DENSITY_TO_CMY[k][j])
+                    .sum();
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!((dot - want).abs() < 1e-5, "({i},{j}) = {dot}");
+            }
+        }
+        let s = CmykSettings::default();
+        assert_eq!(rgb_to_cmyk([1.0, 1.0, 1.0], s), [0.0, 0.0, 0.0, 0.0]);
+        let blk = cmyk_to_rgb(rgb_to_cmyk([0.0, 0.0, 0.0], s));
+        assert!(blk.iter().all(|&v| v < 1e-5), "{blk:?}");
+        for g in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let back = cmyk_to_rgb(rgb_to_cmyk([g, g, g], s));
+            assert!(
+                back.iter().all(|&v| (v - g).abs() < 1e-4),
+                "{g} -> {back:?}"
+            );
+        }
+        // Out-of-gamut neon green compresses into process CMYK gamut and
+        // stays fixed on a second projection.
+        let p = Projector::new(&ImageMode::Cmyk(s), ColorSpace::Srgb);
+        let once = p.color([0.0, 1.0, 0.0]);
+        assert!(once[1] < 0.9, "neon green should compress: {once:?}");
+        let twice = p.color(once);
+        for k in 0..3 {
+            assert!((once[k] - twice[k]).abs() < 1e-4, "{once:?} vs {twice:?}");
+        }
+        // TAC limiting.
+        let low_tac = CmykSettings { tac: 2.0, gcr: 0.2 };
+        let ink = rgb_to_cmyk([0.05, 0.05, 0.05], low_tac);
+        assert!(ink.iter().sum::<f32>() <= low_tac.tac + 1e-4, "{ink:?}");
+        assert!(
+            ImageMode::Cmyk(CmykSettings { tac: 5.0, gcr: 0.5 })
+                .validate()
+                .is_err()
+        );
+        assert!(ImageMode::Lab.validate().is_ok());
     }
 }

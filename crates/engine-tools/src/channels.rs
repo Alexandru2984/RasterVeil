@@ -3,11 +3,13 @@
 //! selections from the composite's channels).
 
 use crate::select::apply_selection;
+use engine_color::lab::LabConverter;
 use engine_core::buffer::MaskBuf;
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::mask::MaskGrid;
 use engine_document::Document;
+use engine_document::mode::{CmykSettings, ImageMode, rgb_to_cmyk};
 use engine_selection::{CombineMode, combine};
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +158,71 @@ pub enum CompositeChannel {
     Red,
     Green,
     Blue,
+    /// CIE L* lightness (0–100 mapped to 0–1).
+    Lightness,
+    /// CIE a* green–red axis (−128..127 mapped to 0–1).
+    LabA,
+    /// CIE b* blue–yellow axis (−128..127 mapped to 0–1).
+    LabB,
+    /// Cyan ink coverage (0 = no ink, 1 = full ink).
+    Cyan,
+    /// Magenta ink coverage (0 = no ink, 1 = full ink).
+    Magenta,
+    /// Yellow ink coverage (0 = no ink, 1 = full ink).
+    Yellow,
+    /// Black (key) ink coverage (0 = no ink, 1 = full ink).
+    Black,
+}
+
+/// Extracts one composite channel value in 0–1 from a premultiplied pixel.
+pub(crate) fn extract_composite_channel(
+    p: &[f32],
+    channel: CompositeChannel,
+    lab: &LabConverter,
+    cmyk: CmykSettings,
+) -> f32 {
+    match channel {
+        CompositeChannel::Rgb => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2],
+        CompositeChannel::Red => p[0],
+        CompositeChannel::Green => p[1],
+        CompositeChannel::Blue => p[2],
+        CompositeChannel::Lightness | CompositeChannel::LabA | CompositeChannel::LabB => {
+            let a = p[3].clamp(0.0, 1.0);
+            if a <= 0.0 {
+                return if channel == CompositeChannel::Lightness {
+                    0.0
+                } else {
+                    0.5
+                };
+            }
+            let l = lab.to_lab([p[0] / a, p[1] / a, p[2] / a]);
+            match channel {
+                CompositeChannel::Lightness => (l[0] / 100.0).clamp(0.0, 1.0) * a,
+                CompositeChannel::LabA => {
+                    ((l[1] + 128.0) / 255.0).clamp(0.0, 1.0) * a + 0.5 * (1.0 - a)
+                }
+                _ => ((l[2] + 128.0) / 255.0).clamp(0.0, 1.0) * a + 0.5 * (1.0 - a),
+            }
+        }
+        CompositeChannel::Cyan
+        | CompositeChannel::Magenta
+        | CompositeChannel::Yellow
+        | CompositeChannel::Black => {
+            let a = p[3].clamp(0.0, 1.0);
+            if a <= 0.0 {
+                return 0.0;
+            }
+            let ink = rgb_to_cmyk([p[0] / a, p[1] / a, p[2] / a], cmyk);
+            let idx = match channel {
+                CompositeChannel::Cyan => 0,
+                CompositeChannel::Magenta => 1,
+                CompositeChannel::Yellow => 2,
+                _ => 3,
+            };
+            ink[idx] * a
+        }
+    }
+    .clamp(0.0, 1.0)
 }
 
 /// Loads a channel of the visible composite as a selection: bright areas
@@ -167,6 +234,11 @@ pub fn load_composite_channel(
     mode: CombineMode,
 ) -> EngineResult<()> {
     let canvas = doc.canvas_rect();
+    let lab = LabConverter::new(doc.color_space);
+    let cmyk = match doc.mode() {
+        ImageMode::Cmyk(s) => *s,
+        _ => CmykSettings::default(),
+    };
     let mut m = MaskGrid::new(0);
     let step = 1024;
     let mut y = 0;
@@ -181,14 +253,7 @@ pub fn load_composite_channel(
             )?;
             let mut b = MaskBuf::new(r, 0.0)?;
             for (v, p) in b.data.iter_mut().zip(px.data.chunks_exact(4)) {
-                // Composites are premultiplied: transparent areas count as black.
-                let l = match channel {
-                    CompositeChannel::Rgb => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2],
-                    CompositeChannel::Red => p[0],
-                    CompositeChannel::Green => p[1],
-                    CompositeChannel::Blue => p[2],
-                };
-                let l = l.clamp(0.0, 1.0);
+                let l = extract_composite_channel(p, channel, &lab, cmyk);
                 *v = if invert { 1.0 - l } else { l };
             }
             m.write_from(&b, r, (0, 0));
@@ -197,7 +262,7 @@ pub fn load_composite_channel(
         y += step;
     }
     let label = match channel {
-        CompositeChannel::Rgb => "Load Luminosity",
+        CompositeChannel::Rgb | CompositeChannel::Lightness => "Load Luminosity",
         _ => "Load Channel",
     };
     apply_selection(doc, label, m, mode, 0.0)
@@ -327,6 +392,20 @@ mod tests {
         load_composite_channel(&mut d, CompositeChannel::Red, true, CombineMode::Replace)
             .expect("red inverted");
         assert_eq!((selected(&d, 5, 5), selected(&d, 50, 5)), (0, 255));
+        // Lab Lightness selects white, leaves black unselected; CMYK Black
+        // selects black ink and leaves white paper unselected.
+        load_composite_channel(
+            &mut d,
+            CompositeChannel::Lightness,
+            false,
+            CombineMode::Replace,
+        )
+        .expect("lightness");
+        assert_eq!((selected(&d, 5, 5), selected(&d, 50, 5)), (255, 0));
+        load_composite_channel(&mut d, CompositeChannel::Black, false, CombineMode::Replace)
+            .expect("black");
+        assert_eq!(selected(&d, 5, 5), 0);
+        assert!(selected(&d, 50, 5) > 100);
     }
 
     #[test]

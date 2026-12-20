@@ -1160,7 +1160,9 @@ impl EngineHost {
                 palette: t.palette.clone(),
                 transparency: t.transparency,
             },
-            engine_document::ImageMode::Rgb => engine_codecs::Layout::Rgba,
+            engine_document::ImageMode::Rgb
+            | engine_document::ImageMode::Lab
+            | engine_document::ImageMode::Cmyk(_) => engine_codecs::Layout::Rgba,
         };
         if opts.convert_to_srgb
             && let Some(conv) = color::document_converter(&st.doc, engine_color::ColorSpace::Srgb)?

@@ -42,7 +42,7 @@ import type {
  */
 export type Target = "pixels" | "mask" | "selection" | { channel: number };
 /** A channel of the visible composite, for luminosity and color selections. */
-export type CompositeChannel = "rgb" | "red" | "green" | "blue";
+export type CompositeChannel = "rgb" | "red" | "green" | "blue" | "lightness" | "lab-a" | "lab-b" | "cyan" | "magenta" | "yellow" | "black";
 export interface ChannelProps {
   name?: string;
   color?: [number, number, number];
@@ -110,7 +110,23 @@ export interface FillOptions {
 export type FillSourceSpec = { type: "color"; color: Rgba } | { type: "pattern"; id: string; offset?: [number, number] };
 
 /** A channel of an Apply Image or Calculations source. */
-export type SourceChannel = "rgb" | "red" | "green" | "blue" | "gray" | "transparency" | "selection" | "mask" | { alpha: number };
+export type SourceChannel =
+  | "rgb"
+  | "red"
+  | "green"
+  | "blue"
+  | "lightness"
+  | "lab-a"
+  | "lab-b"
+  | "cyan"
+  | "magenta"
+  | "yellow"
+  | "black"
+  | "gray"
+  | "transparency"
+  | "selection"
+  | "mask"
+  | { alpha: number };
 
 /** A source: a layer (or the merged image when `layer` is omitted) of an
  *  open document the size of the target (`doc` omitted: the target). */
@@ -146,7 +162,13 @@ export interface IndexedOptions {
   amount?: number;
 }
 
-export type ModeTarget = { type: "rgb" } | { type: "grayscale" } | ({ type: "indexed" } & IndexedOptions) | { type: "duotone"; inks: Ink[] };
+export type ModeTarget =
+  | { type: "rgb" }
+  | { type: "grayscale" }
+  | ({ type: "indexed" } & IndexedOptions)
+  | { type: "duotone"; inks: Ink[] }
+  | { type: "lab" }
+  | { type: "cmyk"; tac?: number; gcr?: number };
 export type TrimBasis = "transparent" | "top-left" | "bottom-right";
 
 /** Magic Eraser options; `tolerance` in 8-bit levels. */

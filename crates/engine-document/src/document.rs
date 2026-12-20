@@ -531,7 +531,7 @@ impl Document {
     /// Projects the pixels the open transaction changed onto the mode.
     fn project_touched(&mut self) {
         let Some(tx) = &self.tx else { return };
-        if self.mode == ImageMode::Rgb || tx.dirty.is_empty() {
+        if matches!(self.mode, ImageMode::Rgb | ImageMode::Lab) || tx.dirty.is_empty() {
             return;
         }
         let canvas = self.canvas_rect();

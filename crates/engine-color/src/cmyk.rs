@@ -165,6 +165,27 @@ impl CmykProfile {
         })
     }
 
+    /// Converts CMYK ink amounts (0–1, four values per pixel) to encoded
+    /// RGB in `to` (three values per pixel).
+    pub fn to_rgb(
+        &self,
+        to: ColorSpace,
+        intent: ProofIntent,
+        cmyk: &[f32],
+    ) -> Result<Vec<f32>, IccError> {
+        let xform = exec(
+            &self.inner,
+            Layout::Rgba,
+            &builtin(to),
+            Layout::Rgb,
+            intent.moxcms(),
+        )?;
+        let src: Vec<f64> = cmyk.iter().map(|&v| f64::from(v.clamp(0.0, 1.0))).collect();
+        let mut dst = vec![0f64; src.len() / 4 * 3];
+        run(&*xform, &src, 4, &mut dst, 3)?;
+        Ok(dst.iter().map(|&v| (v as f32).clamp(0.0, 1.0)).collect())
+    }
+
     /// The soft proof of colors in `space`: how they print, shown back in
     /// `space` (relative colorimetric, as Photoshop shows a proof without
     /// paper simulation), and whether they are out of gamut.

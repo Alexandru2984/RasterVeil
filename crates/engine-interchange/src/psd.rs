@@ -21,13 +21,16 @@ use crate::common::{
     Warnings,
 };
 use crate::packbits;
+use engine_color::ColorSpace;
+use engine_color::cmyk::{CmykProfile, ProofIntent};
+use engine_color::lab::LabConverter;
 use engine_core::blend::BlendMode;
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::geom::IRect;
 use engine_core::mask::MaskGrid;
 use engine_core::pixel::{BitDepth, f32_to_u8, f32_to_u16};
 use engine_document::layer::{Layer, LayerKind, LayerMask, Locks};
-use engine_document::mode::{ImageMode, IndexedColors};
+use engine_document::mode::{CmykSettings, ImageMode, IndexedColors, cmyk_to_rgb, rgb_to_cmyk};
 use engine_document::paths::{DocPath, MAX_DOC_PATHS, VectorMask};
 use engine_document::{AlphaChannel, Document};
 use engine_render::composite::{CompositeOptions, composite_region};
@@ -94,13 +97,44 @@ const ADJUSTMENT_KEYS: [&[u8; 4]; 22] = [
 
 // ---------------------------------------------------------------- reading
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PsdMode {
+    Gray,
+    Indexed,
+    Rgb,
+    Cmyk,
+    Lab,
+}
+
+impl PsdMode {
+    fn color_channels(self) -> usize {
+        match self {
+            PsdMode::Gray | PsdMode::Indexed => 1,
+            PsdMode::Rgb | PsdMode::Lab => 3,
+            PsdMode::Cmyk => 4,
+        }
+    }
+
+    fn header_code(self) -> u16 {
+        match self {
+            PsdMode::Gray => 1,
+            PsdMode::Indexed => 2,
+            PsdMode::Rgb => 3,
+            PsdMode::Cmyk => 4,
+            PsdMode::Lab => 9,
+        }
+    }
+}
+
 struct Ctx {
     psb: bool,
     /// Document size: path coordinates are fractions of it.
     size: (u32, u32),
     /// Bytes per channel sample: 1, 2 or 4.
     bpc: usize,
-    gray: bool,
+    mode: PsdMode,
+    lab: LabConverter,
+    cmyk_profile: Option<CmykProfile>,
     depth: BitDepth,
     limits: Limits,
     warnings: Warnings,
@@ -139,28 +173,30 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         1 => return Err(err("1-bit bitmap documents are not supported")),
         b => return Err(err(format!("{b}-bit channels are not supported"))),
     };
-    let indexed = mode == 2;
-    if indexed && bits != 8 {
-        return Err(err("indexed color documents must be 8 bits per channel"));
-    }
-    let gray = match mode {
-        1 | 2 => true,
-        3 => false,
+    let psd_mode = match mode {
+        1 => PsdMode::Gray,
+        2 => PsdMode::Indexed,
+        3 => PsdMode::Rgb,
+        4 => PsdMode::Cmyk,
+        9 => PsdMode::Lab,
         m => {
             let what = match m {
                 0 => "Bitmap",
-                4 => "CMYK",
                 7 => "Multichannel",
                 8 => "Duotone",
-                9 => "Lab",
                 _ => "This",
             };
             return Err(err(format!(
-                "{what} color mode is not supported; convert the document to RGB or grayscale first"
+                "{what} color mode is not supported; convert the document to RGB, Lab, CMYK or grayscale first"
             )));
         }
     };
-    if channels < if gray { 1 } else { 3 } {
+    let indexed = psd_mode == PsdMode::Indexed;
+    if indexed && bits != 8 {
+        return Err(err("indexed color documents must be 8 bits per channel"));
+    }
+    let color = psd_mode.color_channels();
+    if channels < color {
         return Err(err("missing color channels"));
     }
     // Color mode data: the color table of indexed documents (256 reds,
@@ -217,11 +253,25 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
         }
     }
 
+    let cmyk_profile = if psd_mode == PsdMode::Cmyk {
+        icc.as_deref().and_then(|b| CmykProfile::parse(b).ok())
+    } else {
+        None
+    };
+    // CMYK and Lab channels are converted to sRGB as they are decoded; keep
+    // embedded ICC profiles only for RGB/Gray/Indexed documents.
+    let doc_icc = match psd_mode {
+        PsdMode::Cmyk | PsdMode::Lab => None,
+        _ => icc,
+    };
+
     let mut ctx = Ctx {
         psb,
         size: (width, height),
         bpc: bits as usize / 8,
-        gray,
+        mode: psd_mode,
+        lab: LabConverter::new(ColorSpace::Srgb),
+        cmyk_profile,
         depth,
         limits: *limits,
         warnings: Warnings::default(),
@@ -260,7 +310,6 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     // transparency of the composite in layered files. Their names come
     // last-to-last from the name resources; unnamed extras are not alpha
     // channels Photoshop would show.
-    let color = if gray { 1 } else { 3 };
     let names = unicode_names.or(pascal_names).unwrap_or_default();
     let alpha = names.len().min(channels - color);
     let layered = !nodes.is_empty();
@@ -332,7 +381,7 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
             height,
             depth,
             dpi,
-            icc,
+            icc: doc_icc,
         },
         nodes,
     )?;
@@ -388,13 +437,19 @@ pub fn read(bytes: &[u8], name: &str, limits: &Limits) -> EngineResult<Imported>
     }
     document.load_paths(paths);
     // Photoshop's own modes; images stay RGBA (see `engine_document::mode`).
-    if let Some((palette, transparency)) = palette {
-        document.load_mode(ImageMode::Indexed(IndexedColors {
-            palette,
-            transparency,
-        }))?;
-    } else if gray {
-        document.load_mode(ImageMode::Grayscale)?;
+    match ctx.mode {
+        PsdMode::Indexed => {
+            if let Some((palette, transparency)) = palette {
+                document.load_mode(ImageMode::Indexed(IndexedColors {
+                    palette,
+                    transparency,
+                }))?;
+            }
+        }
+        PsdMode::Gray => document.load_mode(ImageMode::Grayscale)?,
+        PsdMode::Lab => document.load_mode(ImageMode::Lab)?,
+        PsdMode::Cmyk => document.load_mode(ImageMode::Cmyk(CmykSettings::default()))?,
+        PsdMode::Rgb => {}
     }
     Ok(Imported {
         document,
@@ -683,7 +738,7 @@ fn read_layer_info(c: &mut Cur, ctx: &mut Ctx) -> EngineResult<Vec<Node>> {
     for _ in 0..count {
         records.push(read_record(c, ctx)?);
     }
-    let color_channels: i16 = if ctx.gray { 1 } else { 3 };
+    let color_channels = ctx.mode.color_channels() as i16;
     let mut flat = Vec::with_capacity(count);
     for rec in records {
         let has_real = rec.channels.iter().any(|(id, _)| *id == -3);
@@ -813,6 +868,79 @@ fn sample(plane: &[u8], i: usize, bpc: usize) -> f32 {
     }
 }
 
+fn sample_lab_ab(plane: &[u8], i: usize, bpc: usize) -> f32 {
+    match bpc {
+        1 => plane[i] as f32 - 128.0,
+        2 => (u16::from_be_bytes([plane[2 * i], plane[2 * i + 1]]) as f32 - 32768.0) / 256.0,
+        _ => sample(plane, i, bpc),
+    }
+}
+
+/// Converts decoded PSD color channel planes (and optional alpha plane) into
+/// a straight-alpha [`RasterContent`] in sRGB working space.
+fn planes_to_raster(
+    rect: IRect,
+    color: &[&[u8]],
+    alpha: Option<&[u8]>,
+    ctx: &Ctx,
+) -> EngineResult<engine_document::layer::RasterContent> {
+    let bpc = ctx.bpc;
+    let n = rect.area() as usize;
+    if ctx.mode == PsdMode::Cmyk
+        && color.len() == 4
+        && let Some(profile) = &ctx.cmyk_profile
+    {
+        let mut ink = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            for ch in color {
+                ink.push(1.0 - sample(ch, i, bpc));
+            }
+        }
+        if let Ok(rgb) = profile.to_rgb(ColorSpace::Srgb, ProofIntent::RelativeColorimetric, &ink) {
+            return common::raster_from_straight(rect, ctx.depth, |i| {
+                let a = alpha.map_or(1.0, |p| sample(p, i, bpc));
+                [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], a]
+            });
+        }
+    }
+    common::raster_from_straight(rect, ctx.depth, |i| {
+        let a = alpha.map_or(1.0, |p| sample(p, i, bpc));
+        match ctx.mode {
+            PsdMode::Gray | PsdMode::Indexed => {
+                let g = sample(color[0], i, bpc);
+                [g, g, g, a]
+            }
+            PsdMode::Rgb => [
+                sample(color[0], i, bpc),
+                sample(color[1], i, bpc),
+                sample(color[2], i, bpc),
+                a,
+            ],
+            PsdMode::Lab => {
+                let l = match bpc {
+                    1 | 2 => sample(color[0], i, bpc) * 100.0,
+                    _ => sample(color[0], i, bpc),
+                };
+                let lab_a = sample_lab_ab(color[1], i, bpc);
+                let lab_b = sample_lab_ab(color[2], i, bpc);
+                let rgb = ctx.lab.from_lab([l, lab_a, lab_b]);
+                [rgb[0], rgb[1], rgb[2], a]
+            }
+            PsdMode::Cmyk => {
+                // PSD stores CMYK channels inverted (0 = full ink, 1 = no ink).
+                let ink = [
+                    1.0 - sample(color[0], i, bpc),
+                    1.0 - sample(color[1], i, bpc),
+                    1.0 - sample(color[2], i, bpc),
+                    1.0 - sample(color[3], i, bpc),
+                ];
+                let rgb = cmyk_to_rgb(ink);
+                [rgb[0], rgb[1], rgb[2], a]
+            }
+        }
+    })
+}
+
 fn make_item(
     rec: Record,
     planes: Vec<(i16, IRect, Vec<u8>)>,
@@ -925,22 +1053,15 @@ fn make_item(
             _ => {}
         }
     }
-    let color: Vec<&[u8]> = if ctx.gray {
-        planes
-            .iter()
-            .filter(|(i, _, _)| *i == 0)
-            .map(|(_, _, p)| p.as_slice())
-            .collect()
-    } else {
-        (0..3)
-            .filter_map(|c| {
-                planes
-                    .iter()
-                    .find(|(i, _, _)| *i == c)
-                    .map(|(_, _, p)| p.as_slice())
-            })
-            .collect()
-    };
+    let need = ctx.mode.color_channels();
+    let color: Vec<&[u8]> = (0..need as i16)
+        .filter_map(|c| {
+            planes
+                .iter()
+                .find(|(i, _, _)| *i == c)
+                .map(|(_, _, p)| p.as_slice())
+        })
+        .collect();
     let alpha = planes
         .iter()
         .find(|(i, _, _)| *i == -1)
@@ -951,23 +1072,10 @@ fn make_item(
             .layer("Adjustment and fill layers are not imported", &props.name);
         return Ok(None);
     }
-    let rc = if rec.rect.is_empty() || color.len() < if ctx.gray { 1 } else { 3 } {
+    let rc = if rec.rect.is_empty() || color.len() < need {
         engine_document::layer::RasterContent::new(ctx.depth)
     } else {
-        common::raster_from_straight(rec.rect, ctx.depth, |i| {
-            let a = alpha.map_or(1.0, |p| sample(p, i, bpc));
-            if color.len() == 1 {
-                let g = sample(color[0], i, bpc);
-                [g, g, g, a]
-            } else {
-                [
-                    sample(color[0], i, bpc),
-                    sample(color[1], i, bpc),
-                    sample(color[2], i, bpc),
-                    a,
-                ]
-            }
-        })?
+        planes_to_raster(rec.rect, &color, alpha, ctx)?
     };
     Ok(Some(Flat::Layer(Node {
         props,
@@ -1098,21 +1206,9 @@ fn read_planes(
 
 /// The flattened image as an opaque "Background" layer.
 fn merged_node(width: u32, height: u32, planes: Vec<Vec<u8>>, ctx: &Ctx) -> EngineResult<Node> {
-    let bpc = ctx.bpc;
     let rect = IRect::new(0, 0, width as i32, height as i32);
-    let rc = common::raster_from_straight(rect, ctx.depth, |i| {
-        if planes.len() == 1 {
-            let g = sample(&planes[0], i, bpc);
-            [g, g, g, 1.0]
-        } else {
-            [
-                sample(&planes[0], i, bpc),
-                sample(&planes[1], i, bpc),
-                sample(&planes[2], i, bpc),
-                1.0,
-            ]
-        }
-    })?;
+    let slices: Vec<&[u8]> = planes.iter().map(Vec::as_slice).collect();
+    let rc = planes_to_raster(rect, &slices, None, ctx)?;
     Ok(Node {
         props: Props::named("Background"),
         kind: NodeKind::Pixels(rc),
@@ -1168,34 +1264,71 @@ fn put_sample(row: &mut Vec<u8>, v: f32, bpc: usize) {
     }
 }
 
-/// Encodes R, G, B and A channels of `rect`, rendered band by band by
-/// `render` as straight RGBA (`rect.w` pixels per row).
-fn encode_rgba(
+fn put_lab_ab(row: &mut Vec<u8>, v: f32, bpc: usize) {
+    if bpc == 1 {
+        row.push((v + 128.0).clamp(0.0, 255.0).round() as u8);
+    } else {
+        let u = ((v + 128.0) * 256.0).clamp(0.0, 65535.0).round() as u16;
+        row.extend_from_slice(&u.to_be_bytes());
+    }
+}
+
+/// Encodes color channels (per `out_mode`) and alpha of `rect`, rendered band
+/// by band by `render` as straight RGBA (`rect.w` pixels per row).
+fn encode_planes(
     rect: IRect,
     bpc: usize,
+    out_mode: PsdMode,
+    space: ColorSpace,
+    cmyk: CmykSettings,
     mut render: impl FnMut(IRect) -> EngineResult<engine_core::buffer::ImageBuf>,
-) -> EngineResult<[ChannelEnc; 4]> {
-    let mut ch = [
-        ChannelEnc::new(bpc == 1),
-        ChannelEnc::new(bpc == 1),
-        ChannelEnc::new(bpc == 1),
-        ChannelEnc::new(bpc == 1),
-    ];
+) -> EngineResult<(Vec<ChannelEnc>, ChannelEnc)> {
+    let ncolor = out_mode.color_channels();
+    let mut color: Vec<ChannelEnc> = (0..ncolor).map(|_| ChannelEnc::new(bpc == 1)).collect();
+    let mut alpha = ChannelEnc::new(bpc == 1);
+    let lab = LabConverter::new(space);
     let w = rect.w as usize;
-    let mut row = Vec::with_capacity(w * bpc);
+    let mut rows: Vec<Vec<u8>> = (0..ncolor).map(|_| Vec::with_capacity(w * bpc)).collect();
+    let mut arow = Vec::with_capacity(w * bpc);
     for band in common::bands(rect) {
         let buf = render(band)?;
         for r in buf.data.chunks_exact(w * 4) {
-            for (c, enc) in ch.iter_mut().enumerate() {
+            for row in &mut rows {
                 row.clear();
-                for px in r.chunks_exact(4) {
-                    put_sample(&mut row, px[c], bpc);
-                }
-                enc.push_row(&row);
             }
+            arow.clear();
+            for px in r.chunks_exact(4) {
+                match out_mode {
+                    PsdMode::Gray | PsdMode::Indexed => {
+                        put_sample(&mut rows[0], px[0], bpc);
+                    }
+                    PsdMode::Rgb => {
+                        put_sample(&mut rows[0], px[0], bpc);
+                        put_sample(&mut rows[1], px[1], bpc);
+                        put_sample(&mut rows[2], px[2], bpc);
+                    }
+                    PsdMode::Lab => {
+                        let v = lab.to_lab([px[0], px[1], px[2]]);
+                        put_sample(&mut rows[0], (v[0] / 100.0).clamp(0.0, 1.0), bpc);
+                        put_lab_ab(&mut rows[1], v[1], bpc);
+                        put_lab_ab(&mut rows[2], v[2], bpc);
+                    }
+                    PsdMode::Cmyk => {
+                        let ink = rgb_to_cmyk([px[0], px[1], px[2]], cmyk);
+                        for (c, row) in rows.iter_mut().enumerate() {
+                            put_sample(row, 1.0 - ink[c], bpc);
+                        }
+                    }
+                }
+                put_sample(&mut arow, px[3], bpc);
+            }
+            for (enc, row) in color.iter_mut().zip(&rows) {
+                enc.push_row(row);
+            }
+            alpha.push_row(&arow);
         }
     }
-    Ok(ch)
+    Ok((color, alpha))
 }
 
 fn encode_mask(layer: &Layer, rect: IRect, bpc: usize) -> EngineResult<Vec<u8>> {
@@ -1278,9 +1411,8 @@ struct Rec {
     blocks: Vec<([u8; 4], Vec<u8>)>,
 }
 
-fn empty_channels() -> Vec<(i16, Vec<u8>)> {
-    [-1, 0, 1, 2]
-        .into_iter()
+fn empty_channels(color_count: usize) -> Vec<(i16, Vec<u8>)> {
+    (-1..color_count as i16)
         .map(|id| (id, vec![0, 0]))
         .collect()
 }
@@ -1295,7 +1427,7 @@ fn unicode_name(name: &str) -> Vec<u8> {
     v
 }
 
-fn base_record(layer: &Layer, rect: IRect, key: [u8; 4]) -> Rec {
+fn base_record(layer: &Layer, rect: IRect, key: [u8; 4], color_count: usize) -> Rec {
     let mut blocks = vec![(*b"luni", unicode_name(&layer.name))];
     if layer.fill_opacity < 1.0 {
         let v = (layer.fill_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -1311,7 +1443,7 @@ fn base_record(layer: &Layer, rect: IRect, key: [u8; 4]) -> Rec {
     }
     Rec {
         rect,
-        channels: empty_channels(),
+        channels: empty_channels(color_count),
         key,
         opacity: (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
         clipping: layer.clipped as u8,
@@ -1426,16 +1558,18 @@ fn flatten(
     doc: &Document,
     list: &[OutLayer],
     bpc: usize,
-    gray: bool,
+    out_mode: PsdMode,
+    cmyk: CmykSettings,
     recs: &mut Vec<Rec>,
 ) -> EngineResult<()> {
+    let color_count = out_mode.color_channels();
     for item in list {
         let Some(layer) = doc.layer(item.id) else {
             continue;
         };
         match &item.kind {
             OutKind::Group { children } => {
-                let mut divider = base_record(layer, IRect::EMPTY, *b"norm");
+                let mut divider = base_record(layer, IRect::EMPTY, *b"norm", color_count);
                 divider.name = "</Layer group>".into();
                 divider.blocks = vec![
                     (*b"luni", unicode_name("</Layer group>")),
@@ -1445,7 +1579,7 @@ fn flatten(
                 divider.opacity = 255;
                 divider.clipping = 0;
                 recs.push(divider);
-                flatten(doc, children, bpc, gray, recs)?;
+                flatten(doc, children, bpc, out_mode, cmyk, recs)?;
                 let (pass, expanded) = match layer.kind {
                     LayerKind::Group {
                         pass_through,
@@ -1459,7 +1593,7 @@ fn flatten(
                 } else {
                     blend_key(layer.blend_mode)
                 };
-                let mut rec = base_record(layer, IRect::EMPTY, key);
+                let mut rec = base_record(layer, IRect::EMPTY, key, color_count);
                 rec.flags |= 0x10;
                 rec.blocks
                     .push(section_block(if expanded { 1 } else { 2 }, Some(key)));
@@ -1476,20 +1610,18 @@ fn flatten(
                 recs.push(rec);
             }
             OutKind::Pixels { rect } => {
-                let mut rec = base_record(layer, *rect, blend_key(layer.blend_mode));
+                let mut rec = base_record(layer, *rect, blend_key(layer.blend_mode), color_count);
                 if !rect.is_empty() {
-                    let [r, g, b, a] =
-                        encode_rgba(*rect, bpc, |band| common::straight_pixels(doc, layer, band))?;
-                    rec.channels = if gray {
-                        vec![(-1, a.finish()), (0, r.finish())]
-                    } else {
-                        vec![
-                            (-1, a.finish()),
-                            (0, r.finish()),
-                            (1, g.finish()),
-                            (2, b.finish()),
-                        ]
-                    };
+                    let (color, alpha) =
+                        encode_planes(*rect, bpc, out_mode, doc.color_space, cmyk, |band| {
+                            common::straight_pixels(doc, layer, band)
+                        })?;
+                    let mut ch = Vec::with_capacity(1 + color.len());
+                    ch.push((-1, alpha.finish()));
+                    for (idx, enc) in color.into_iter().enumerate() {
+                        ch.push((idx as i16, enc.finish()));
+                    }
+                    rec.channels = ch;
                 }
                 add_mask(&mut rec, layer, *rect, bpc, (doc.width(), doc.height()))?;
                 recs.push(rec);
@@ -1760,10 +1892,17 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     if let ImageMode::Indexed(t) = doc.mode() {
         return write_indexed(doc, t, warnings);
     }
-    let gray = doc.mode().is_gray();
-    if matches!(doc.mode(), ImageMode::Duotone(_)) {
-        warnings.note("Duotone inks are not saved in PSD files; the image was saved as Grayscale.");
-    }
+    let (out_mode, cmyk_settings) = match doc.mode() {
+        ImageMode::Grayscale => (PsdMode::Gray, CmykSettings::default()),
+        ImageMode::Duotone(_) => {
+            warnings
+                .note("Duotone inks are not saved in PSD files; the image was saved as Grayscale.");
+            (PsdMode::Gray, CmykSettings::default())
+        }
+        ImageMode::Lab => (PsdMode::Lab, CmykSettings::default()),
+        ImageMode::Cmyk(s) => (PsdMode::Cmyk, *s),
+        ImageMode::Rgb | ImageMode::Indexed(_) => (PsdMode::Rgb, CmykSettings::default()),
+    };
     let bpc = match doc.depth() {
         BitDepth::U8 => 1,
         BitDepth::U16 => 2,
@@ -1774,27 +1913,30 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     };
     let tree = common::collect(doc, &mut warnings);
     let mut recs = Vec::new();
-    flatten(doc, &tree, bpc, gray, &mut recs)?;
+    flatten(doc, &tree, bpc, out_mode, cmyk_settings, &mut recs)?;
     if recs.len() > i16::MAX as usize {
         return Err(EngineError::Encode("too many layers for PSD".into()));
     }
-    // PSD holds at most 56 channels: R, G, B, the composite's transparency
-    // and 52 alpha channels.
-    let alphas = &doc.channels()[..doc.channels().len().min(52)];
+    // PSD holds at most 56 channels total (color + composite transparency +
+    // extra alpha channels).
+    let color = out_mode.color_channels() as u16;
+    let max_alphas = (56usize).saturating_sub(color as usize + 1);
+    let alphas = &doc.channels()[..doc.channels().len().min(max_alphas)];
     if alphas.len() < doc.channels().len() {
-        warnings.note("PSD holds at most 52 alpha channels; the others were not saved.");
+        warnings.note(format!(
+            "PSD holds at most {max_alphas} alpha channels in this color mode; the others were not saved."
+        ));
     }
 
     let mut out = Vec::new();
     out.extend_from_slice(b"8BPS");
     out.extend_from_slice(&1u16.to_be_bytes());
     out.extend_from_slice(&[0; 6]);
-    let color = if gray { 1 } else { 3 };
     out.extend_from_slice(&(color + 1 + alphas.len() as u16).to_be_bytes());
     out.extend_from_slice(&h.to_be_bytes());
     out.extend_from_slice(&w.to_be_bytes());
     out.extend_from_slice(&(bpc as u16 * 8).to_be_bytes());
-    out.extend_from_slice(&(if gray { 1u16 } else { 3 }).to_be_bytes());
+    out.extend_from_slice(&out_mode.header_code().to_be_bytes());
     out.extend_from_slice(&0u32.to_be_bytes()); // color mode data
 
     let mut res = Vec::new();
@@ -1817,16 +1959,23 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     }
     resource(1005, &resolution);
     // The document's own profile, or one generated for its working space:
-    // without one, readers would assume their own working space.
-    if gray {
-        let rgb = doc.metadata.icc_profile.as_deref().map(|v| v.as_slice());
-        if let Ok(icc) = engine_color::icc::gray_profile_bytes(doc.color_space, rgb) {
-            resource(1039, &icc);
+    // without one, readers would assume their own working space. Lab and
+    // analytical CMYK documents omit RGB profiles.
+    match out_mode {
+        PsdMode::Gray => {
+            let rgb = doc.metadata.icc_profile.as_deref().map(|v| v.as_slice());
+            if let Ok(icc) = engine_color::icc::gray_profile_bytes(doc.color_space, rgb) {
+                resource(1039, &icc);
+            }
         }
-    } else if let Some(icc) = &doc.metadata.icc_profile {
-        resource(1039, icc);
-    } else if let Ok(icc) = engine_color::icc::profile_bytes(doc.color_space) {
-        resource(1039, &icc);
+        PsdMode::Rgb => {
+            if let Some(icc) = &doc.metadata.icc_profile {
+                resource(1039, icc);
+            } else if let Ok(icc) = engine_color::icc::profile_bytes(doc.color_space) {
+                resource(1039, &icc);
+            }
+        }
+        PsdMode::Lab | PsdMode::Cmyk | PsdMode::Indexed => {}
     }
     if !alphas.is_empty() {
         let (pascal, unicode, display) = channel_resources(alphas);
@@ -1871,21 +2020,24 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
     // stores its color matted against white (c·a + 1 − a); readers remove
     // the white background using the alpha channel.
     let canvas = doc.canvas_rect();
-    let mut channels: Vec<ChannelEnc> = encode_rgba(canvas, bpc, |band| {
-        let mut b = composite_region(doc, band, &CompositeOptions::default())?;
-        for p in b.data.chunks_exact_mut(4) {
-            let k = 1.0 - p[3];
-            p[0] += k;
-            p[1] += k;
-            p[2] += k;
-        }
-        Ok(b)
-    })?
-    .into();
-    if gray {
-        // Gray and the composite's transparency.
-        channels.drain(1..3);
-    }
+    let (mut channels, alpha_enc) = encode_planes(
+        canvas,
+        bpc,
+        out_mode,
+        doc.color_space,
+        cmyk_settings,
+        |band| {
+            let mut b = composite_region(doc, band, &CompositeOptions::default())?;
+            for p in b.data.chunks_exact_mut(4) {
+                let k = 1.0 - p[3];
+                p[0] += k;
+                p[1] += k;
+                p[2] += k;
+            }
+            Ok(b)
+        },
+    )?;
+    channels.push(alpha_enc);
     for a in alphas {
         channels.push(encode_grid(&a.mask, canvas, bpc)?);
     }

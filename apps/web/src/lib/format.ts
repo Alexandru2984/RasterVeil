@@ -59,10 +59,27 @@ export function modeLabel(m: ImageMode): string {
       return "Indexed Color";
     case "duotone":
       return duotoneType(m.inks.length);
+    case "lab":
+      return "Lab Color";
+    case "cmyk":
+      return "CMYK Color";
   }
 }
 
 /** The composite channel's name in the Channels panel. */
 export function compositeChannelLabel(m: ImageMode): string {
-  return m.type === "rgb" ? "RGB" : m.type === "grayscale" ? "Gray" : m.type === "indexed" ? "Index" : duotoneType(m.inks.length);
+  switch (m.type) {
+    case "rgb":
+      return "RGB";
+    case "grayscale":
+      return "Gray";
+    case "indexed":
+      return "Index";
+    case "duotone":
+      return duotoneType(m.inks.length);
+    case "lab":
+      return "Lab";
+    case "cmyk":
+      return "CMYK";
+  }
 }

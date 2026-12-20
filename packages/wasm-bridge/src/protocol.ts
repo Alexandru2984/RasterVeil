@@ -124,8 +124,10 @@ export interface Api {
   "clear-proof-profile": { args: Record<string, never>; result: null };
   /** Proof Colors and Gamut Warning of a document's view. */
   "set-proof": { args: { doc: number; view: ProofView }; result: null };
-  /** CMYK ink amounts (0–1) of a color in the document's space; null without a profile. */
+  /** CMYK ink amounts (0–1) of a color in the document's space; null without a profile outside CMYK mode. */
   "cmyk-of": { args: { doc: number; rgb: [number, number, number] }; result: [number, number, number, number] | null };
+  /** CIE L*a*b* values ([L, a, b]) of a color in the document's working space. */
+  "lab-of": { args: { doc: number; rgb: [number, number, number] }; result: [number, number, number] };
   "path-data": { args: { doc: number; source: PathRef }; result: VectorPath };
   "create-document": {
     args: { name: string; width: number; height: number; depth: BitDepth; background: Rgba | null };

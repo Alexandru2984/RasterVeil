@@ -325,12 +325,17 @@ export function InfoPanel() {
   const pointer = useUi((s) => s.pointer);
   const [sample, setSample] = useState<[number, number, number, number] | null>(null);
   const [cmyk, setCmyk] = useState<[number, number, number, number] | null>(null);
+  const [lab, setLab] = useState<[number, number, number] | null>(null);
   const proofProfile = useProof((s) => s.profile);
   const intent = useProof((s) => s.intent);
+  const modeType = d?.info.mode.type ?? "rgb";
+  const showCmyk = proofProfile !== null || modeType === "cmyk";
+  const showLab = modeType === "lab";
   useEffect(() => {
     if (!d || !pointer) {
       setSample(null);
       setCmyk(null);
+      setLab(null);
       return;
     }
     const x = Math.floor(pointer.x);
@@ -338,6 +343,7 @@ export function InfoPanel() {
     if (x < 0 || y < 0 || x >= d.info.width || y >= d.info.height) {
       setSample(null);
       setCmyk(null);
+      setLab(null);
       return;
     }
     let cancelled = false;
@@ -346,15 +352,21 @@ export function InfoPanel() {
       .then(async (c) => {
         if (cancelled) return;
         setSample(c);
-        // CMYK readout with the Proof Setup profile.
-        const k = proofProfile && c[3] > 0 ? await engine().call("cmyk-of", { doc: d.id, rgb: [c[0], c[1], c[2]] }) : null;
-        if (!cancelled) setCmyk(k);
+        const rgb: [number, number, number] = [c[0], c[1], c[2]];
+        // CMYK readout (with Proof Setup profile, or analytical in CMYK mode).
+        const k = showCmyk && c[3] > 0 ? await engine().call("cmyk-of", { doc: d.id, rgb }) : null;
+        // Lab readout in Lab Color mode.
+        const l = showLab && c[3] > 0 ? await engine().call("lab-of", { doc: d.id, rgb }) : null;
+        if (!cancelled) {
+          setCmyk(k);
+          setLab(l);
+        }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [pointer, d?.id, d?.info.history.cursor, d, proofProfile, intent]);
+  }, [pointer, d?.id, d?.info.history.cursor, d, proofProfile, intent, showCmyk, showLab]);
   const sel = d?.info.selection.bounds;
   return (
     <Section title="Info">
@@ -374,9 +386,15 @@ export function InfoPanel() {
             "—"
           )}
         </dd>
-        {proofProfile && (
+        {showLab && (
           <>
-            <dt title={`With “${proofProfile.description}”`}>CMYK</dt>
+            <dt title="CIE L*a*b* (D65)">Lab</dt>
+            <dd className="text-right tabular-nums text-fg">{lab ? `${Math.round(lab[0])}  ${Math.round(lab[1])}  ${Math.round(lab[2])}` : "—"}</dd>
+          </>
+        )}
+        {showCmyk && (
+          <>
+            <dt title={proofProfile ? `With “${proofProfile.description}”` : "CMYK separation"}>CMYK</dt>
             <dd className="text-right tabular-nums text-fg">{cmyk ? cmyk.map((v) => `${Math.round(v * 100)}%`).join(" ") : "—"}</dd>
           </>
         )}

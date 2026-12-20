@@ -9,7 +9,9 @@ use engine_core::error::{EngineError, EngineResult};
 use engine_core::pixel::BitDepth;
 use engine_document::Document;
 use engine_document::layer::{Layer, LayerKind, RasterContent};
-use engine_document::mode::{Duotone, ImageMode, IndexedColors, Projector, gray_of, nearest};
+use engine_document::mode::{
+    CmykSettings, Duotone, ImageMode, IndexedColors, Projector, gray_of, nearest,
+};
 use engine_render::CompositeOptions;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -89,6 +91,8 @@ pub enum ModeTarget {
     Grayscale,
     Indexed(IndexedOptions),
     Duotone(Duotone),
+    Lab,
+    Cmyk(#[serde(default)] CmykSettings),
 }
 
 struct Mapper<F: Fn([f32; 3]) -> [f32; 3] + Sync>(F);
@@ -109,6 +113,8 @@ fn mode_name(m: &ImageMode) -> &'static str {
         ImageMode::Grayscale => "Grayscale",
         ImageMode::Indexed(_) => "Indexed Color",
         ImageMode::Duotone(_) => "Duotone",
+        ImageMode::Lab => "Lab Color",
+        ImageMode::Cmyk(_) => "CMYK Color",
     }
 }
 
@@ -120,17 +126,25 @@ pub fn convert_mode(doc: &mut Document, target: &ModeTarget) -> EngineResult<()>
             "{} images cannot be converted to {what}{}",
             mode_name(&from),
             match (&from, what) {
-                (ImageMode::Rgb | ImageMode::Indexed(_), "Duotone") =>
-                    "; convert to Grayscale first",
-                (ImageMode::Duotone(_), "Indexed Color") =>
-                    "; convert to RGB Color or Grayscale first",
+                (
+                    ImageMode::Rgb | ImageMode::Indexed(_) | ImageMode::Lab | ImageMode::Cmyk(_),
+                    "Duotone",
+                ) => "; convert to Grayscale first",
+                (ImageMode::Duotone(_), "Indexed Color") => {
+                    "; convert to RGB Color or Grayscale first"
+                }
                 _ => "",
             }
         )))
     };
     let space = doc.color_space;
     match (target, &from) {
-        (ModeTarget::Rgb, ImageMode::Rgb) | (ModeTarget::Grayscale, ImageMode::Grayscale) => {
+        (ModeTarget::Rgb, ImageMode::Rgb)
+        | (ModeTarget::Grayscale, ImageMode::Grayscale)
+        | (ModeTarget::Lab, ImageMode::Lab) => {
+            Err(EngineError::Noop("the image is already in this mode"))
+        }
+        (ModeTarget::Cmyk(a), ImageMode::Cmyk(b)) if a == b => {
             Err(EngineError::Noop("the image is already in this mode"))
         }
         (ModeTarget::Rgb, ImageMode::Duotone(d)) => {
@@ -141,6 +155,35 @@ pub fn convert_mode(doc: &mut Document, target: &ModeTarget) -> EngineResult<()>
             })
         }
         (ModeTarget::Rgb, _) => doc.transact("RGB Color", |d| d.set_mode(ImageMode::Rgb)),
+        (ModeTarget::Lab, ImageMode::Duotone(d)) => {
+            let d = d.clone();
+            doc.transact("Lab Color", |doc| {
+                doc.map_colors(&Mapper(|c| d.render(gray_of(space, c))))?;
+                doc.set_mode(ImageMode::Lab)
+            })
+        }
+        (ModeTarget::Lab, _) => doc.transact("Lab Color", |d| d.set_mode(ImageMode::Lab)),
+        (ModeTarget::Cmyk(s), ImageMode::Duotone(d)) => {
+            let mode = ImageMode::Cmyk(*s);
+            mode.validate()?;
+            let d = d.clone();
+            let proj = Projector::new(&mode, space);
+            doc.transact("CMYK Color", |doc| {
+                doc.map_colors(&Mapper(|c| proj.color(d.render(gray_of(space, c)))))?;
+                doc.set_mode(mode)
+            })
+        }
+        (ModeTarget::Cmyk(s), _) => {
+            let mode = ImageMode::Cmyk(*s);
+            mode.validate()?;
+            let proj = Projector::new(&mode, space);
+            doc.transact("CMYK Color", |d| {
+                if !from.is_gray() {
+                    d.map_colors(&Mapper(|c| proj.color(c)))?;
+                }
+                d.set_mode(mode)
+            })
+        }
         (ModeTarget::Grayscale, _) => doc.transact("Grayscale", |d| {
             if !from.is_gray() {
                 let p = Projector::new(&ImageMode::Grayscale, space);
@@ -729,5 +772,27 @@ mod tests {
             .expect("pixel");
         assert_eq!(to_u8(p.g), 128, "the layer itself holds the table color");
         assert!(set_color_table(&mut d, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn lab_and_cmyk_mode_conversions() {
+        let mut d = doc(|_, _| [0.0, 1.0, 0.0, 1.0]);
+        convert_mode(&mut d, &ModeTarget::Lab).expect("lab");
+        assert_eq!(d.mode(), &ImageMode::Lab);
+        assert_eq!(composite(&d)[0], [0, 255, 0, 255]);
+        assert!(convert_mode(&mut d, &ModeTarget::Lab).is_err());
+
+        convert_mode(&mut d, &ModeTarget::Cmyk(CmykSettings::default())).expect("cmyk");
+        assert_eq!(d.mode(), &ImageMode::Cmyk(CmykSettings::default()));
+        let printed = composite(&d)[0];
+        assert!(
+            printed[1] < 230 && printed[1] > 180,
+            "neon green compresses to process CMYK gamut: {printed:?}"
+        );
+        assert!(convert_mode(&mut d, &ModeTarget::Cmyk(CmykSettings::default())).is_err());
+        // Undo returns to Lab with the original bright green.
+        d.undo();
+        assert_eq!(d.mode(), &ImageMode::Lab);
+        assert_eq!(composite(&d)[0], [0, 255, 0, 255]);
     }
 }

@@ -1,4 +1,4 @@
-import type { ChannelInfo, CombineMode } from "@rasterveil/wasm-bridge";
+import type { ChannelInfo, CombineMode, CompositeChannel, ImageMode } from "@rasterveil/wasm-bridge";
 import { ArrowDown, ArrowUp, CircleDotDashed, Copy, Eye, EyeOff, Plus, Save, SlidersHorizontal, Trash } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { engine } from "../engine/client";
@@ -127,6 +127,51 @@ function AlphaRow({ d, c }: { d: DocEntry; c: ChannelInfo }) {
   );
 }
 
+interface ComponentChannel {
+  channel: CompositeChannel;
+  label: string;
+  swatch: string;
+}
+
+function componentChannels(mode: ImageMode): ComponentChannel[] {
+  switch (mode.type) {
+    case "rgb":
+      return [
+        { channel: "red", label: "Red", swatch: "linear-gradient(135deg, #d44 0%, #311 100%)" },
+        { channel: "green", label: "Green", swatch: "linear-gradient(135deg, #4b4 0%, #131 100%)" },
+        { channel: "blue", label: "Blue", swatch: "linear-gradient(135deg, #47d 0%, #113 100%)" },
+      ];
+    case "lab":
+      return [
+        { channel: "lightness", label: "Lightness", swatch: "linear-gradient(135deg, #fff 0%, #111 100%)" },
+        { channel: "lab-a", label: "a", swatch: "linear-gradient(135deg, #3a6 0%, #d46 100%)" },
+        { channel: "lab-b", label: "b", swatch: "linear-gradient(135deg, #47d 0%, #dc3 100%)" },
+      ];
+    case "cmyk":
+      return [
+        { channel: "cyan", label: "Cyan", swatch: "linear-gradient(135deg, #1bc 0%, #134 100%)" },
+        { channel: "magenta", label: "Magenta", swatch: "linear-gradient(135deg, #c3a 0%, #313 100%)" },
+        { channel: "yellow", label: "Yellow", swatch: "linear-gradient(135deg, #ec3 0%, #431 100%)" },
+        { channel: "black", label: "Black", swatch: "linear-gradient(135deg, #888 0%, #111 100%)" },
+      ];
+    default:
+      return [];
+  }
+}
+
+function compositeSwatch(mode: ImageMode): string {
+  switch (mode.type) {
+    case "rgb":
+      return "linear-gradient(135deg, #c33 0%, #3a3 50%, #36c 100%)";
+    case "lab":
+      return "linear-gradient(135deg, #fff 0%, #4b7 45%, #d46 75%, #47d 100%)";
+    case "cmyk":
+      return "linear-gradient(135deg, #1bc 0%, #c3a 35%, #ec3 70%, #222 100%)";
+    default:
+      return "linear-gradient(135deg, #eee 0%, #222 100%)";
+  }
+}
+
 export function ChannelsPanel() {
   const d = useActiveDoc();
   const open = useUi((s) => s.openDialog);
@@ -143,6 +188,8 @@ export function ChannelsPanel() {
   const quickMask = d.target === "selection";
   const composite = d.channelView.composite;
   const canHideComposite = d.channelView.shown.length > 0;
+  const components = componentChannels(d.info.mode);
+  const compositeLoadChannel: CompositeChannel = d.info.mode.type === "lab" ? "lightness" : "rgb";
   return (
     <Section title="Channels">
       <ul aria-label="Channels" className="py-0.5">
@@ -150,7 +197,7 @@ export function ChannelsPanel() {
           aria-current={d.target === "pixels" || d.target === "mask" ? "true" : undefined}
           className={cx("flex h-10 cursor-default items-center gap-2 px-2 text-xs", d.target === "pixels" || d.target === "mask" ? "bg-accent/25" : "hover:bg-hover")}
           onClick={(e) => {
-            if (e.ctrlKey || e.metaKey) void run({ cmd: "load-composite-channel", channel: "rgb", mode: modeFor(e) });
+            if (e.ctrlKey || e.metaKey) void run({ cmd: "load-composite-channel", channel: compositeLoadChannel, mode: modeFor(e) });
             else patch(d, { target: "pixels", channelView: { composite: true, shown: [] } });
           }}
         >
@@ -167,11 +214,26 @@ export function ChannelsPanel() {
           >
             {composite ? <Eye size={13} /> : <EyeOff size={13} className="opacity-40" />}
           </button>
-          <span aria-hidden className="shrink-0 rounded-[2px] border border-line" style={{ width: THUMB, height: THUMB, background: d.info.mode.type === "rgb" ? "linear-gradient(135deg, #c33 0%, #3a3 50%, #36c 100%)" : "linear-gradient(135deg, #eee 0%, #222 100%)" }} />
+          <span aria-hidden className="shrink-0 rounded-[2px] border border-line" style={{ width: THUMB, height: THUMB, background: compositeSwatch(d.info.mode) }} />
           <span className="flex-1 truncate" title="The image (Ctrl-click loads its luminosity as a selection)">
             {compositeChannelLabel(d.info.mode)}
           </span>
         </li>
+        {components.map((comp) => (
+          <li
+            key={comp.channel}
+            className="flex h-8 cursor-default items-center gap-2 pl-6 pr-2 text-xs text-muted hover:bg-hover hover:text-fg"
+            onClick={(e) => {
+              if (e.ctrlKey || e.metaKey) void run({ cmd: "load-composite-channel", channel: comp.channel, mode: modeFor(e) });
+              else patch(d, { target: "pixels", channelView: { composite: true, shown: [] } });
+            }}
+          >
+            <span aria-hidden className="h-4 w-4 shrink-0 rounded-[2px] border border-line" style={{ background: comp.swatch }} />
+            <span className="flex-1 truncate" title={`${comp.label}: Ctrl-click to load as a selection`}>
+              {comp.label}
+            </span>
+          </li>
+        ))}
         {quickMask && (
           <li aria-current="true" className="flex h-10 items-center gap-2 bg-accent/25 px-2 text-xs">
             <Eye size={13} className="text-muted" />

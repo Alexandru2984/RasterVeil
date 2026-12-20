@@ -159,10 +159,17 @@ impl Engine {
     }
 
     /// CMYK ink amounts (JSON `[c, m, y, k]` in 0–1, or `null` without a
-    /// Proof Setup profile) of a color in the document's space.
+    /// Proof Setup profile outside CMYK mode) of a color in the document's space.
     #[wasm_bindgen(js_name = cmykOf)]
     pub fn cmyk_of(&mut self, doc: u32, r: f32, g: f32, b: f32) -> Result<String, JsError> {
         let v = self.host.cmyk_of(doc, [r, g, b]).map_err(js_err)?;
+        Ok(to_json(&v))
+    }
+
+    /// CIE L*a*b* values (JSON `[L, a, b]`) of a color in the document's space.
+    #[wasm_bindgen(js_name = labOf)]
+    pub fn lab_of(&self, doc: u32, r: f32, g: f32, b: f32) -> Result<String, JsError> {
+        let v = self.host.lab_of(doc, [r, g, b]).map_err(js_err)?;
         Ok(to_json(&v))
     }
 
@@ -1143,6 +1150,23 @@ mod tests {
         };
         assert!(h.set_proof(doc, on).is_err());
         assert_eq!(h.cmyk_of(doc, [1.0, 0.0, 0.0]).expect("readout"), None);
+        let lab = h.lab_of(doc, [1.0, 0.0, 0.0]).expect("lab");
+        assert!(
+            (lab[0] - 53.24).abs() < 0.2 && lab[1] > 79.0 && lab[2] > 66.0,
+            "{lab:?}"
+        );
+        // Without a Proof Setup profile, CMYK Color mode still returns analytical ink readouts.
+        exec(
+            &mut h,
+            doc,
+            json!({"cmd": "convert-mode", "mode": {"type": "cmyk"}}),
+        );
+        let analytical = h
+            .cmyk_of(doc, [0.88, 0.12, 0.04])
+            .expect("cmyk readout")
+            .expect("in cmyk mode");
+        assert!(analytical[0] < 0.05 && analytical[1] > 0.9 && analytical[2] > 0.9);
+        exec(&mut h, doc, json!({"cmd": "undo"}));
         let srgb = engine_color::icc::profile_bytes(engine_color::ColorSpace::Srgb).expect("icc");
         assert!(h.set_proof_profile(&srgb).is_err());
         let cmyk = engine_color::cmyk::testing::cmyk_profile();

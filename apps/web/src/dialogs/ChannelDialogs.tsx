@@ -79,12 +79,28 @@ export function SaveSelectionDialog() {
   );
 }
 
-const COMPOSITE: readonly (readonly [CompositeChannel, string])[] = [
+const COMPOSITE_RGB: readonly (readonly [CompositeChannel, string])[] = [
   ["rgb", "Luminosity (RGB)"],
   ["red", "Red"],
   ["green", "Green"],
   ["blue", "Blue"],
 ];
+
+const COMPOSITE_LAB: readonly (readonly [CompositeChannel, string])[] = [
+  ["lightness", "Lightness"],
+  ["lab-a", "a"],
+  ["lab-b", "b"],
+];
+
+const COMPOSITE_CMYK: readonly (readonly [CompositeChannel, string])[] = [
+  ["rgb", "Luminosity (CMYK)"],
+  ["cyan", "Cyan"],
+  ["magenta", "Magenta"],
+  ["yellow", "Yellow"],
+  ["black", "Black"],
+];
+
+const ALL_COMPOSITE: readonly CompositeChannel[] = ["rgb", "red", "green", "blue", "lightness", "lab-a", "lab-b", "cyan", "magenta", "yellow", "black"];
 
 /**
  * Select ▸ Load Selection: from an alpha channel, the luminosity or a color
@@ -93,19 +109,20 @@ const COMPOSITE: readonly (readonly [CompositeChannel, string])[] = [
 export function LoadSelectionDialog({ channel }: { channel?: number }) {
   const d = activeDoc();
   const layer = d ? activeLayer(d.info) : null;
+  const modeChannels = d?.info.mode.type === "lab" ? COMPOSITE_LAB : d?.info.mode.type === "cmyk" ? COMPOSITE_CMYK : COMPOSITE_RGB;
   const first = channel ?? d?.info.channels[0]?.id;
-  const [source, setSource] = useState<string>(first !== undefined ? `c:${first}` : "rgb");
+  const [source, setSource] = useState<string>(first !== undefined ? `c:${first}` : modeChannels[0]![0]);
   const [invert, setInvert] = useState(false);
   const [mode, setMode] = useState<CombineMode>("replace");
   let command: Command | null = null;
   if (source.startsWith("c:")) command = { cmd: "load-channel", channel: Number(source.slice(2)), invert, mode };
   else if ((source === "transparency" || source === "mask") && layer) command = { cmd: "load-selection", id: layer.id, from_mask: source === "mask", invert, mode };
-  else if (COMPOSITE.some(([v]) => v === source)) command = { cmd: "load-composite-channel", channel: source as CompositeChannel, invert, mode };
+  else if (ALL_COMPOSITE.includes(source as CompositeChannel)) command = { cmd: "load-composite-channel", channel: source as CompositeChannel, invert, mode };
   const p = useDialogPreview("Load Selection", command, true);
   if (!d) return null;
   const options = [
     ...d.info.channels.map((c) => [`c:${c.id}`, c.name] as const),
-    ...COMPOSITE,
+    ...modeChannels,
     ...(layer ? ([["transparency", `${layer.name} Transparency`]] as const) : []),
     ...(layer?.mask ? ([["mask", `${layer.name} Mask`]] as const) : []),
   ];

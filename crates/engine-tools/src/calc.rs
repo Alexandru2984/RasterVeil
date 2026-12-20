@@ -7,9 +7,11 @@
 //! Photoshop.
 
 use crate::apply::process_region;
-use crate::channels::new_channel;
+use crate::channels::{CompositeChannel, extract_composite_channel, new_channel};
 use crate::region::{Target, write_mask_plane};
 use crate::select::apply_selection;
+use engine_color::ColorSpace;
+use engine_color::lab::LabConverter;
 use engine_core::blend::{BlendMode, composite_px};
 use engine_core::buffer::{ImageBuf, MaskBuf};
 use engine_core::error::{EngineError, EngineResult};
@@ -19,6 +21,7 @@ use engine_core::mask::MaskGrid;
 use engine_core::tile::TileGrid;
 use engine_document::Document;
 use engine_document::layer::LayerKind;
+use engine_document::mode::{CmykSettings, ImageMode};
 use engine_filters::Halo;
 use engine_selection::CombineMode;
 use serde::{Deserialize, Serialize};
@@ -32,6 +35,20 @@ pub enum SourceChannel {
     Red,
     Green,
     Blue,
+    /// CIE L* lightness.
+    Lightness,
+    /// CIE a* axis.
+    LabA,
+    /// CIE b* axis.
+    LabB,
+    /// CMYK cyan ink.
+    Cyan,
+    /// CMYK magenta ink.
+    Magenta,
+    /// CMYK yellow ink.
+    Yellow,
+    /// CMYK black ink.
+    Black,
     /// Luminosity of the color image.
     Gray,
     /// The layer's transparency.
@@ -135,6 +152,8 @@ pub enum SourcePlane {
         grid: TileGrid,
         offset: (i32, i32),
         channel: SourceChannel,
+        space: ColorSpace,
+        cmyk: CmykSettings,
         invert: bool,
     },
     Plane {
@@ -247,10 +266,16 @@ impl SourcePlane {
                     },
                     None => (render_grid(doc, None)?, (0, 0)),
                 };
+                let cmyk = match doc.mode() {
+                    ImageMode::Cmyk(s) => *s,
+                    _ => CmykSettings::default(),
+                };
                 Ok(SourcePlane::Pixels {
                     grid,
                     offset,
                     channel,
+                    space: doc.color_space,
+                    cmyk,
                     invert: spec.invert,
                 })
             }
@@ -290,8 +315,11 @@ impl SourcePlane {
                 grid,
                 offset,
                 channel,
+                space,
+                cmyk,
                 invert,
             } => {
+                let lab = LabConverter::new(*space);
                 grid.read_into(&mut b, *offset);
                 for p in b.data.chunks_exact_mut(4) {
                     if *channel == SourceChannel::Rgb {
@@ -307,6 +335,27 @@ impl SourcePlane {
                         SourceChannel::Red => p[0],
                         SourceChannel::Green => p[1],
                         SourceChannel::Blue => p[2],
+                        SourceChannel::Lightness => {
+                            extract_composite_channel(p, CompositeChannel::Lightness, &lab, *cmyk)
+                        }
+                        SourceChannel::LabA => {
+                            extract_composite_channel(p, CompositeChannel::LabA, &lab, *cmyk)
+                        }
+                        SourceChannel::LabB => {
+                            extract_composite_channel(p, CompositeChannel::LabB, &lab, *cmyk)
+                        }
+                        SourceChannel::Cyan => {
+                            extract_composite_channel(p, CompositeChannel::Cyan, &lab, *cmyk)
+                        }
+                        SourceChannel::Magenta => {
+                            extract_composite_channel(p, CompositeChannel::Magenta, &lab, *cmyk)
+                        }
+                        SourceChannel::Yellow => {
+                            extract_composite_channel(p, CompositeChannel::Yellow, &lab, *cmyk)
+                        }
+                        SourceChannel::Black => {
+                            extract_composite_channel(p, CompositeChannel::Black, &lab, *cmyk)
+                        }
                         SourceChannel::Transparency => p[3],
                         _ => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2],
                     }

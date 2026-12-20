@@ -368,6 +368,87 @@ fn psd_round_trip_keeps_grayscale_and_indexed_modes() {
 }
 
 #[test]
+fn psd_round_trip_keeps_lab_and_cmyk_modes() {
+    use engine_document::mode::{CmykSettings, ImageMode, Projector};
+    // Layered Lab PSD (8-bit and 16-bit).
+    for depth in [BitDepth::U8, BitDepth::U16] {
+        let mut doc = sample(depth);
+        doc.transact("lab", |d| d.set_mode(ImageMode::Lab))
+            .expect("lab");
+        let out = psd::write(&doc).expect("write lab");
+        // Mode 9 (Lab), 4 channels (L, a, b, alpha).
+        assert_eq!(u16::from_be_bytes([out.bytes[24], out.bytes[25]]), 9);
+        assert_eq!(u16::from_be_bytes([out.bytes[12], out.bytes[13]]), 4);
+        let back = psd::read(&out.bytes, "back", &Limits::default())
+            .expect("read lab")
+            .document;
+        assert_eq!(back.mode(), &ImageMode::Lab);
+        let (mut n1, mut n2) = (vec![], vec![]);
+        names(&doc, doc.root(), &mut n1);
+        names(&back, back.root(), &mut n2);
+        assert_eq!(n1, n2, "layer tree");
+        let d = max_diff(&doc, &back);
+        // 8-bit integer Lab (1-unit a*/b* steps) quantizes dark sRGB values
+        // more coarsely than 16-bit Lab.
+        let tol = if depth == BitDepth::U8 {
+            0.05
+        } else {
+            2.0 / 255.0
+        };
+        assert!(d <= tol, "lab {depth:?} differs by {d}");
+    }
+
+    // Layered CMYK PSD (8-bit).
+    let mut doc = sample(BitDepth::U8);
+    let cmyk_mode = ImageMode::Cmyk(CmykSettings::default());
+    let proj = Projector::new(&cmyk_mode, doc.color_space);
+    struct Proj(Projector);
+    impl engine_color::PixelConverter for Proj {
+        fn convert_straight(&self, rgba: &mut [f32]) -> Result<(), engine_color::icc::IccError> {
+            for p in rgba.chunks_exact_mut(4) {
+                let c = self.0.color([p[0], p[1], p[2]]);
+                p[..3].copy_from_slice(&c);
+            }
+            Ok(())
+        }
+    }
+    doc.transact("cmyk", |d| {
+        d.map_colors(&Proj(proj))?;
+        d.set_mode(cmyk_mode.clone())
+    })
+    .expect("cmyk");
+    let out = psd::write(&doc).expect("write cmyk");
+    // Mode 4 (CMYK), 5 channels (C, M, Y, K, alpha).
+    assert_eq!(u16::from_be_bytes([out.bytes[24], out.bytes[25]]), 4);
+    assert_eq!(u16::from_be_bytes([out.bytes[12], out.bytes[13]]), 5);
+    let back = psd::read(&out.bytes, "back", &Limits::default())
+        .expect("read cmyk")
+        .document;
+    assert_eq!(back.mode(), &cmyk_mode);
+    let (mut n1, mut n2) = (vec![], vec![]);
+    names(&doc, doc.root(), &mut n1);
+    names(&back, back.root(), &mut n2);
+    assert_eq!(n1, n2, "layer tree");
+    let d = max_diff(&doc, &back);
+    assert!(d <= 4.0 / 255.0, "cmyk differs by {d}");
+
+    // Flattened CMYK PSD produced by write_cmyk (with embedded ICC profile).
+    let icc = engine_color::cmyk::testing::cmyk_profile();
+    let flat = psd::write_cmyk(
+        4,
+        2,
+        72.0,
+        &[0.0, 0.0, 0.0, 0.0].repeat(8),
+        false,
+        Some(&icc),
+    );
+    let imported = psd::read(&flat, "flat", &Limits::default())
+        .expect("read flat cmyk")
+        .document;
+    assert_eq!(imported.mode(), &cmyk_mode);
+}
+
+#[test]
 fn psd_round_trip_keeps_vector_masks_and_paths() {
     use engine_document::layer::PathCmd;
     use engine_document::paths::{PathOp, VectorMask, VectorPath};

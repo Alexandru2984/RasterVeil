@@ -164,3 +164,53 @@ test("Indexed Color builds a color table and exports a palette PNG", async ({ pa
   await page.keyboard.press("Control+z");
   await expect.poll(async () => neutral(await shown(page, -100, 0)), { message: "undo restores the table" }).toBe(false);
 });
+
+test("Lab Color and CMYK Color convert, expose channels and round-trip PSD", async ({ page }) => {
+  await open(page, "neon.png", () => [0, 255, 0]);
+  await menu(page, "Window", "Channels");
+  const channels = page.getByRole("list", { name: "Channels" });
+
+  // Convert to Lab Color: keeps vibrant green, exposes Lightness / a / b channels.
+  await menu(page, "Image", "Mode", "Lab Color");
+  await expect(history(page).getByRole("button", { name: "Lab Color", exact: true })).toBeVisible();
+  await expect(channels.getByText("Lab", { exact: true })).toBeVisible();
+  await expect(channels.getByText("Lightness", { exact: true })).toBeVisible();
+
+  // Convert to CMYK Color: compresses neon green into process gamut, exposes C/M/Y/K channels.
+  await menu(page, "Image", "Mode", "CMYK Color");
+  await expect(history(page).getByRole("button", { name: "CMYK Color", exact: true })).toBeVisible();
+  await expect(channels.getByText("CMYK", { exact: true })).toBeVisible();
+  await expect(channels.getByText("Cyan", { exact: true })).toBeVisible();
+  await expect(channels.getByText("Black", { exact: true })).toBeVisible();
+  await expect
+    .poll(
+      async () => {
+        const [, g] = await shown(page);
+        return g < 235 && g > 170;
+      },
+      { message: "neon green compresses to process CMYK gamut" },
+    )
+    .toBe(true);
+
+  // Ctrl-click Cyan channel to load a selection from it.
+  await channels.getByText("Cyan", { exact: true }).click({ modifiers: ["Control"] });
+  await expect(history(page).getByRole("button", { name: "Load Channel", exact: true })).toBeVisible();
+
+  // Export layered CMYK PSD (header color mode 4) and reopen it.
+  await menu(page, "File", "Export As…");
+  const dlg = page.getByRole("dialog", { name: "Export As" });
+  await dlg.getByRole("combobox", { name: "Format" }).selectOption("psd");
+  const download = page.waitForEvent("download");
+  await dlg.getByRole("button", { name: "Export" }).click();
+  const file = await download;
+  const { readFileSync } = await import("node:fs");
+  const psdBytes = readFileSync(await file.path());
+  expect(psdBytes.subarray(0, 4).toString("ascii")).toBe("8BPS");
+  expect(psdBytes.readUInt16BE(24)).toBe(4);
+
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  await (await chooser).setFiles({ name: "cmyk-roundtrip.psd", mimeType: "image/vnd.adobe.photoshop", buffer: psdBytes });
+  await expect(page.getByRole("tab", { name: /cmyk-roundtrip\.psd/ })).toBeVisible();
+  await expect(channels.getByText("CMYK", { exact: true })).toBeVisible();
+});

@@ -6,10 +6,11 @@ use crate::color::{color_err, kept_profile};
 use crate::host::{CHANNELS_NOT_SAVED, DocState, EngineHost, ExportOptions, export_pixels};
 use engine_color::ColorSpace;
 use engine_color::cmyk::{CmykProfile, ProofIntent, Separation};
+use engine_color::lab::LabConverter;
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::pixel::BitDepth;
 use engine_document::ImageMode;
-use engine_document::mode::gray_of;
+use engine_document::mode::{gray_of, rgb_to_cmyk};
 use engine_render::display::ViewLut;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -151,10 +152,15 @@ impl EngineHost {
     }
 
     /// The CMYK ink amounts (0–1) of a color in a document's space, with
-    /// the Proof Setup profile and the document's proof intent. `None`
-    /// without a profile.
+    /// the Proof Setup profile and the document's proof intent. In CMYK
+    /// Color mode without a Proof Setup profile, uses the document's
+    /// analytical separation settings; otherwise returns `None`.
     pub fn cmyk_of(&mut self, doc_id: u32, rgb: [f32; 3]) -> EngineResult<Option<[f32; 4]>> {
         let Some(loaded) = self.proof_profile.clone() else {
+            let st = self.doc(doc_id)?;
+            if let ImageMode::Cmyk(s) = st.doc.mode() {
+                return Ok(Some(rgb_to_cmyk(rgb, *s)));
+            }
             return Ok(None);
         };
         let st = self.doc(doc_id)?;
@@ -171,6 +177,12 @@ impl EngineHost {
             .convert(&[rgb[0], rgb[1], rgb[2], 1.0])
             .map_err(color_err)?;
         Ok(Some([ink[0], ink[1], ink[2], ink[3]]))
+    }
+
+    /// CIE L*a*b* values (`[L*, a*, b*]`) of a color in the document's working space.
+    pub fn lab_of(&self, doc_id: u32, rgb: [f32; 3]) -> EngineResult<[f32; 3]> {
+        let st = self.doc(doc_id)?;
+        Ok(LabConverter::new(st.doc.color_space).to_lab(rgb))
     }
 }
 
