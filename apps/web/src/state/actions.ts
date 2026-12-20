@@ -73,7 +73,7 @@ function isProject(bytes: ArrayBuffer): boolean {
 }
 
 /** Formats decoded natively by the engine. */
-const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr", "psd", "ora", "dng"]);
+const NATIVE: ReadonlySet<ImageFormat> = new Set(["png", "jpeg", "webp", "bmp", "gif", "tiff", "exr", "psd", "ora", "dng", "raw"]);
 /** Formats that fall back to the browser's own decoder (8-bit sRGB). */
 const BROWSER: ReadonlySet<ImageFormat> = new Set(["avif", "heif", "jxl", "svg"]);
 
@@ -139,7 +139,7 @@ export async function openFiles(files: Iterable<File>): Promise<void> {
   for (const file of files) {
     try {
       const r = await openFile(file);
-      raw = r.info.sourceFormat === "dng" ? r.doc : null;
+      raw = r.info.sourceFormat === "dng" || r.info.sourceFormat === "raw" ? r.doc : null;
     } catch (e) {
       notifyError(e, `Could not open ${file.name}`);
     }

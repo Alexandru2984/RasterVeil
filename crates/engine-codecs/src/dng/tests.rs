@@ -705,9 +705,9 @@ fn proprietary_raw_and_bad_files() {
             * 12;
     tiff[at..at + 2].copy_from_slice(&50000u16.to_le_bytes());
     assert!(!is_dng(&tiff) && is_proprietary_raw(&tiff));
-    assert_eq!(crate::sniff(&tiff), Format::Tiff);
-    let err = crate::decode(&tiff, &DecodeLimits::default()).expect_err("proprietary raw");
-    assert!(err.to_string().contains("DNG"), "{err}");
+    assert_eq!(crate::sniff(&tiff), Format::Raw);
+    let raw_img = crate::decode(&tiff, &DecodeLimits::default()).expect("proprietary raw decodes");
+    assert_eq!(raw_img.format, Format::Raw);
     // Limits apply before any allocation.
     let small = DecodeLimits {
         max_pixels: 100,

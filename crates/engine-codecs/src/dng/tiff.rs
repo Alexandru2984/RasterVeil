@@ -49,13 +49,20 @@ fn type_size(typ: u16) -> Option<usize> {
 }
 
 impl<'a> Tiff<'a> {
-    /// Reads the header; returns the reader and the first IFD's offset.
+    /// Reads a standard TIFF header (`II*\0` or `MM\0*`); returns the reader
+    /// and the first IFD's offset.
     pub fn new(data: &'a [u8]) -> EngineResult<(Tiff<'a>, usize)> {
         let le = match data.get(..4) {
             Some(b"II*\0") => true,
             Some(b"MM\0*") => false,
             _ => return Err(bad("not a TIFF file")),
         };
+        Self::with_endian(data, le)
+    }
+
+    /// Reads a TIFF-like header with known byte order (`IIRO`/`IIRS` ORF,
+    /// `II\x55\x00` RW2, etc.) and IFD 0 offset at bytes 4..8.
+    pub fn with_endian(data: &'a [u8], le: bool) -> EngineResult<(Tiff<'a>, usize)> {
         let t = Tiff { data, le };
         let first = t.u32_at(4)? as usize;
         Ok((t, first))
@@ -199,6 +206,16 @@ impl<'a> Tiff<'a> {
     pub fn raw(&self, e: &Entry) -> EngineResult<&'a [u8]> {
         let n = self.check_count(e)?;
         self.bytes(e.offset, n * type_size(e.typ).unwrap_or(1))
+    }
+
+    /// Reads a NUL-terminated ASCII tag (Make, Model, etc.), trimmed.
+    pub fn ascii(&self, e: &Entry) -> Option<String> {
+        let raw = self.raw(e).ok()?;
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+        std::str::from_utf8(&raw[..end])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 }
 

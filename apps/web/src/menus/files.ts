@@ -2,7 +2,7 @@ import { openFiles, placeFile } from "../state/actions";
 import { useDocs } from "../state/docs";
 import { notifyError } from "../state/ui";
 
-export const IMAGE_ACCEPT = "image/*,.rvl,.psd,.psb,.ora,.tif,.tiff,.dng,.exr,.avif,.heic,.heif,.jxl,.svg";
+export const IMAGE_ACCEPT = "image/*,.rvl,.psd,.psb,.ora,.tif,.tiff,.dng,.cr2,.nef,.arw,.orf,.pef,.rw2,.srw,.raf,.exr,.avif,.heic,.heif,.jxl,.svg";
 
 /**
  * Shows the browser's file picker and passes the chosen files to `onFiles`.

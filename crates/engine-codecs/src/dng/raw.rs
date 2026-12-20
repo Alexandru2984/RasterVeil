@@ -207,14 +207,14 @@ pub fn read(t: &Tiff, ifd: &Ifd, max_samples: usize) -> EngineResult<RawImage> {
     })
 }
 
-enum Block {
+pub(crate) enum Block {
     U16(Vec<u16>),
     F32(Vec<f32>),
 }
 
 /// Unpacks `rows` rows of `row_samples` samples; packed bit depths are
 /// MSB first with every row starting on a byte.
-fn unpack(
+pub(crate) fn unpack(
     data: &[u8],
     row_samples: usize,
     rows: usize,

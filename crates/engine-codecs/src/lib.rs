@@ -14,6 +14,7 @@
 
 pub mod dng;
 mod exr_header;
+pub mod raw;
 
 use engine_core::error::{EngineError, EngineResult};
 use engine_core::pixel::{BitDepth, Rgba};
@@ -39,6 +40,7 @@ pub enum Format {
     Svg,
     Ora,
     Dng,
+    Raw,
     Unknown,
 }
 
@@ -60,6 +62,7 @@ impl Format {
             Format::Svg => "image/svg+xml",
             Format::Ora => "image/openraster",
             Format::Dng => "image/x-adobe-dng",
+            Format::Raw => "image/x-raw",
             Format::Unknown => "application/octet-stream",
         }
     }
@@ -89,6 +92,7 @@ impl Format {
             Format::Svg => "svg",
             Format::Ora => "ora",
             Format::Dng => "dng",
+            Format::Raw => "raw",
             Format::Unknown => "bin",
         }
     }
@@ -105,6 +109,7 @@ impl Format {
                 | Format::Tiff
                 | Format::Exr
                 | Format::Dng
+                | Format::Raw
         )
     }
 }
@@ -125,9 +130,17 @@ pub fn sniff(b: &[u8]) -> Format {
         Format::Bmp
     } else if starts(b"GIF87a") || starts(b"GIF89a") {
         Format::Gif
+    } else if starts(b"FUJIFILMCCD-RAW ")
+        || starts(b"IIRO")
+        || starts(b"IIRS")
+        || starts(b"II\x55\x00")
+    {
+        Format::Raw
     } else if starts(b"II*\0") || starts(b"MM\0*") {
         if dng::is_dng(b) {
             Format::Dng
+        } else if raw::is_proprietary_raw(b) {
+            Format::Raw
         } else {
             Format::Tiff
         }
@@ -283,10 +296,8 @@ pub fn decode(bytes: &[u8], limits: &DecodeLimits) -> EngineResult<DecodedImage>
     if format == Format::Dng {
         return dng::decode(bytes, limits);
     }
-    if format == Format::Tiff && dng::is_proprietary_raw(bytes) {
-        return Err(EngineError::Decode(
-            "this is a proprietary camera raw file; convert it to DNG (for example with Adobe DNG Converter) to open it".into(),
-        ));
+    if format == Format::Raw {
+        return raw::decode(bytes, limits);
     }
     let image_format = match format {
         Format::Png => image::ImageFormat::Png,

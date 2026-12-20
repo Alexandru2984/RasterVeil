@@ -1,20 +1,29 @@
-# Camera Raw Filter and DNG import
+# Camera Raw Filter, DNG and Proprietary Camera RAW Import
 
 Implementation:
 
 - `crates/engine-filters/src/camera_raw.rs`: the Camera Raw Filter.
 - `crates/engine-codecs/src/dng/`: DNG decoding and development.
+- `crates/engine-codecs/src/raw.rs`: proprietary camera RAW decoding (CR2, NEF, ARW, ORF, PEF, RW2, SRW, RAF).
 - `crates/engine-color/src/adapt.rs`: chromatic adaptation, shared by both.
 
 No step uses a learned model.
 
-## Opening a DNG
+## Opening a DNG or Proprietary Camera RAW
 
-A DNG opens like any image (File ▸ Open, drag and drop). The engine develops it with the camera profile stored in the file and renders it into a 16-bit Adobe RGB (1998) document. The web app then opens the Camera Raw Filter over it, as Photoshop opens Camera Raw. OK applies the adjustments; Cancel keeps the default rendering.
+DNG and proprietary camera RAW files (Canon CR2, Nikon NEF, Sony ARW, Olympus ORF, Pentax PEF, Panasonic RW2, Samsung SRW and Fujifilm RAF) open like any image (File ▸ Open, drag and drop). The engine develops the sensor mosaic into a 16-bit Adobe RGB (1998) document and the web app opens the Camera Raw Filter over it, as Photoshop opens Camera Raw. OK applies the adjustments; Cancel keeps the default rendering.
 
-Placing a DNG into an open document (File ▸ Place) develops it the same way and converts it into the document's working space.
+Placing a DNG or RAW into an open document (File ▸ Place) develops it the same way and converts it into the document's working space.
 
-Proprietary raw formats (CR2, CR3, NEF, ARW, RAF, ORF, RW2 and others) are not decoded. They need conversion to DNG first, for example with Adobe DNG Converter. A TIFF-structured file whose sensor data has no DNG version gets an error that says so; it is never shown as its embedded thumbnail.
+Proprietary RAW decoding covers:
+
+- **Canon CR2**: Lossless JPEG raw strip decoding with CR2 vertical slice unscrambling (`tag 0xC640`).
+- **Sony ARW**: uncompressed 12/14/16-bit and ARW2 11-bit delta-compressed 16-pixel blocks (`compression 32767` with Sony tone curve `0x7010`).
+- **Nikon NEF, Pentax PEF, Samsung SRW, Olympus ORF (`IIRO`/`IIRS`)**: uncompressed 8–16-bit packed, Lossless JPEG (SOF3) and Deflate CFA strips.
+- **Panasonic RW2 (`II\x55\x00`)**: uncompressed 12/14/16-bit and Lossless JPEG CFA strips with RW2 active area, black levels and WB tags.
+- **Fujifilm RAF (`FUJIFILMCCD-RAW `)**: bare CFA blocks and embedded-TIFF CFA sections, supporting both 2×2 Bayer and 6×6 X-Trans patterns.
+- **Calibration**: built-in D65 XYZ → Camera color matrices for major Canon, Nikon, Sony, Fujifilm, Olympus/OM, Pentax/Ricoh, Panasonic and Samsung bodies; unknown bodies fall back to neutral daylight calibration with a warning.
+- Vendor-specific proprietary Huffman variants (such as Nikon NEF compression `34713` or Canon CR3 HEIF/CRX) report a clear error recommending Adobe DNG Converter.
 
 ### Pipeline
 

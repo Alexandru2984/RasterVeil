@@ -12,6 +12,10 @@ fn bad(msg: &str) -> EngineError {
 pub struct Decoded {
     /// Samples, row-major, components interleaved.
     pub samples: Vec<u16>,
+    pub width: usize,
+    pub height: usize,
+    pub components: usize,
+    pub bits: u32,
 }
 
 const LUT_BITS: u32 = 9;
@@ -438,7 +442,13 @@ fn scan(
             *v <<= pt;
         }
     }
-    Ok(Decoded { samples: out })
+    Ok(Decoded {
+        samples: out,
+        width: w,
+        height: h,
+        components: ns,
+        bits: precision,
+    })
 }
 
 /// Zigzag position → natural (row-major) index of an 8×8 block.
@@ -583,7 +593,13 @@ fn dct_scan(
             }
         }
     }
-    Ok(Decoded { samples: out })
+    Ok(Decoded {
+        samples: out,
+        width: w,
+        height: h,
+        components: ns,
+        bits: precision,
+    })
 }
 
 #[cfg(test)]

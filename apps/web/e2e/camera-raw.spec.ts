@@ -135,3 +135,29 @@ test("a DNG opens into Camera Raw and its adjustments develop the photo", async 
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expectShown(page, srgb(0.36), 4);
 });
+
+/** Minimal little-endian Olympus ORF (`IIRO`) with uncompressed 16-bit Bayer pixels. */
+function flatOrf(w: number, h: number, level: number): Buffer {
+  const buf = flatDng(w, h, level);
+  // Swap magic `II*\0` -> `IIRO` and rename tag 50706 (DNGVersion) to an ignored tag.
+  buf[2] = 0x52; // 'R'
+  buf[3] = 0x4f; // 'O'
+  const ifdAt = buf.readUInt32LE(4);
+  const count = buf.readUInt16LE(ifdAt);
+  for (let i = 0; i < count; i++) {
+    const o = ifdAt + 2 + i * 12;
+    if (buf.readUInt16LE(o) === 50706) buf.writeUInt16LE(50000, o);
+  }
+  return buf;
+}
+
+test("a proprietary camera RAW (.orf) develops and opens into Camera Raw", async ({ page }) => {
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  await (await chooser).setFiles({ name: "sample.orf", mimeType: "image/x-olympus-orf", buffer: flatOrf(48, 32, 0.25) });
+  await expect(page.getByRole("tab", { name: /sample\.orf/ })).toBeVisible();
+  const dlg = page.getByRole("dialog", { name: "Camera Raw Filter" });
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(dlg).toBeHidden();
+});

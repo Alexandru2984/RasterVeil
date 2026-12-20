@@ -204,6 +204,33 @@ pub struct Cfa {
 }
 
 impl Cfa {
+    /// Builds a CFA from explicit dimensions and color indices (`0=R, 1=G, 2=B`).
+    pub fn from_pattern(rows: usize, cols: usize, pattern: &[u8]) -> EngineResult<Cfa> {
+        if !(1..=16).contains(&rows) || !(1..=16).contains(&cols) || pattern.len() < rows * cols {
+            return Err(bad("bad CFA pattern"));
+        }
+        let plane: Vec<usize> = pattern[..rows * cols]
+            .iter()
+            .map(|&c| {
+                if c < 3 {
+                    Ok(c as usize)
+                } else {
+                    Err(bad("CFA pattern uses an unknown color"))
+                }
+            })
+            .collect::<EngineResult<Vec<_>>>()?;
+        if !(0..3).all(|p| plane.contains(&p)) {
+            return Err(bad("CFA pattern misses a color"));
+        }
+        Ok(Cfa {
+            rows,
+            cols,
+            plane,
+            colors: 3,
+            green: Some(1),
+        })
+    }
+
     pub fn read(tags: &Tags) -> EngineResult<Cfa> {
         if tags.uint(50711)?.unwrap_or(1) != 1 {
             return Err(bad("staggered sensor layouts are not supported"));
@@ -959,6 +986,64 @@ pub struct Render {
 }
 
 impl Render {
+    /// Builds a default renderer from a D65 XYZ → Camera color matrix (3×3,
+    /// same convention as DNG `ColorMatrix2`) and optional camera-space
+    /// `as_shot_neutral` (`[r, g, b]`, e.g. `[1/wb_r, 1/wb_g, 1/wb_b]`),
+    /// outputting 16-bit Adobe RGB (1998).
+    pub fn from_matrix(
+        cm_d65: [[f64; 3]; 3],
+        as_shot_neutral: Option<[f64; 3]>,
+        warnings: &mut Vec<String>,
+    ) -> EngineResult<Render> {
+        let d50 = adapt::xy_to_xyz(D50_XY);
+        let max = adapt::mat_vec(&cm_d65, d50)
+            .into_iter()
+            .fold(f64::MIN, f64::max);
+        let cm_norm = if max > 0.0 {
+            scale(&cm_d65, 1.0 / max)
+        } else {
+            cm_d65
+        };
+        let m = Matrices {
+            cm: [Some(cm_norm), None],
+            cc: [IDENTITY, IDENTITY],
+            fm: [None, None],
+            ab: IDENTITY,
+            temps: [6500.0, 0.0],
+        };
+        let xy = match as_shot_neutral.filter(|n| n.iter().all(|x| *x > 0.0 && x.is_finite())) {
+            Some(n) => m.neutral_to_xy(n)?,
+            None => {
+                warnings.push("No camera white balance found; daylight was assumed.".into());
+                D65_XY
+            }
+        };
+        let xy = [xy[0].clamp(0.15, 0.6), xy[1].clamp(0.15, 0.6)];
+        let (w, cam_to_pcs) = m.camera_to_pcs(xy)?;
+        let white = w.map(|v| v as f32);
+        let pcs_to_pro = adapt::invert(&PROPHOTO).unwrap_or(IDENTITY);
+        let to_pro = to_f32(&adapt::mat_mul(&pcs_to_pro, &cam_to_pcs));
+        let sh = shoulder(1.0);
+        let tone = Lut::new(1.0, move |x| sh(x).clamp(0.0, 1.0));
+        let to_xyz = ColorSpace::AdobeRgb.primaries().to_xyz;
+        let from_xyz = adapt::invert(&to_xyz).unwrap_or(IDENTITY);
+        let pro_to_d65 = adapt::mat_mul(&adapt::bradford_xy(D50_XY, D65_XY), &PROPHOTO);
+        let to_out = to_f32(&adapt::mat_mul(&from_xyz, &pro_to_d65));
+        let encode = Lut::new(1.0, |s| ColorSpace::AdobeRgb.encode((s * s) as f32) as f64);
+        Ok(Render {
+            mono: false,
+            white,
+            to_pro,
+            hue_sat: None,
+            look: None,
+            ramp: 1.0,
+            vmax: 1.0,
+            tone,
+            to_out,
+            encode,
+        })
+    }
+
     /// The camera profile and default rendering for `planes` color planes,
     /// output in Adobe RGB (1998).
     pub fn new(tags: &Tags, planes: usize, warnings: &mut Vec<String>) -> EngineResult<Render> {

@@ -4,11 +4,11 @@
 //!
 //! See `docs/algorithms/camera-raw.md` for the pipeline and its limits.
 
-mod develop;
-mod ljpeg;
-mod opcodes;
-mod raw;
-mod tiff;
+pub(crate) mod develop;
+pub(crate) mod ljpeg;
+pub(crate) mod opcodes;
+pub(crate) mod raw;
+pub(crate) mod tiff;
 
 use crate::{DecodeLimits, DecodedImage, Format, Pixels};
 use develop::{Tags, bad};
@@ -55,7 +55,7 @@ pub fn is_proprietary_raw(bytes: &[u8]) -> bool {
 
 /// IFD 0, the rest of its chain and the SubIFDs below them (two levels),
 /// at most `MAX_IFDS` and each offset once.
-fn collect(t: &Tiff, first: usize) -> Vec<Ifd> {
+pub(crate) fn collect(t: &Tiff, first: usize) -> Vec<Ifd> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut queue = vec![(first, 0usize, true)];

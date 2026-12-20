@@ -807,7 +807,7 @@ export interface IccProfileInfo {
   error?: string;
 }
 
-export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "dng" | "unknown";
+export type ImageFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "exr" | "psd" | "rvl" | "avif" | "heif" | "jxl" | "svg" | "ora" | "dng" | "raw" | "unknown";
 
 export interface EncodeOptions {
   format: ImageFormat;

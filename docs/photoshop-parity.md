@@ -54,13 +54,13 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Results are identical with any number of threads.
 - Limit: 8 MP for the selection and its sampling area together. The sampling band shrinks to fit.
 
-### Camera Raw Filter and DNG import
+### Camera Raw Filter, DNG and Proprietary Camera RAW Import
 
 - Filter ▸ Camera Raw Filter… (Shift+Ctrl+A) on pixel layers, and as a smart filter on smart objects. Panels: Basic, Detail, Color Mixer, Color Grading, Effects.
-- Opening a DNG develops it with its camera profile into 16-bit Adobe RGB and opens Camera Raw over it.
-- Engine: `crates/engine-filters/src/camera_raw.rs` and `crates/engine-codecs/src/dng/`. The algorithms, the differences from Adobe Camera Raw and the verification against LibRaw are in [algorithms/camera-raw.md](algorithms/camera-raw.md).
+- Opening a DNG or proprietary camera RAW (CR2, NEF, ARW, ORF, PEF, RW2, SRW, RAF) develops the sensor data into 16-bit Adobe RGB and opens Camera Raw over it.
+- Engine: `crates/engine-filters/src/camera_raw.rs`, `crates/engine-codecs/src/dng/` and `crates/engine-codecs/src/raw.rs`. The algorithms, supported compressions, differences from Adobe Camera Raw and verification are in [algorithms/camera-raw.md](algorithms/camera-raw.md).
 - Limits:
-  - Proprietary raw formats need conversion to DNG.
+  - Vendor-specific proprietary Huffman variants (e.g. Nikon NEF compression 34713, Canon CR3 CRX) need conversion to DNG.
   - Without a ProfileToneCurve in the file, the default rendering is scene-referred rather than Adobe's unpublished default curve.
   - Adjustments apply to the rendered image, so clipped highlights cannot be recovered.
 
