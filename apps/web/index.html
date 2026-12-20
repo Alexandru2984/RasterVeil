@@ -4,15 +4,89 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="RasterVeil — a professional, local-first image editor that runs in your browser." />
+    <meta name="application-name" content="RasterVeil" />
+    <meta name="robots" content="index, follow" />
+    <meta
+      name="description"
+      content="RasterVeil is a local-first browser image editor powered by Rust, multithreaded WebAssembly and WebGPU. Edit layered PSD, Camera RAW (DNG, CR2, NEF, ARW, ORF, PEF, RW2, SRW, RAF), 8/16/32-bit RGB, CMYK and Lab documents, vector paths, warped typography and frame animations."
+    />
     <meta name="theme-color" content="#1e1f22" />
+    <link rel="canonical" href="https://rasterveil.micutu.com/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>RasterVeil</title>
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RasterVeil" />
+    <meta property="og:url" content="https://rasterveil.micutu.com/" />
+    <meta property="og:title" content="RasterVeil — Browser-Based Layered Image Editor" />
+    <meta
+      property="og:description"
+      content="Desktop-class, local-first raster, vector and Camera RAW editor in the browser. Layered PSD with editable text, 16/32-bit RGB/CMYK/Lab modes, ICC soft proofing, Photomerge, HDR merge and frame animation GIF export."
+    />
+    <meta property="og:image" content="https://rasterveil.micutu.com/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="RasterVeil layered image editor interface preview showing vector paths, Camera RAW 16-bit layer, Lab Curves adjustment and warped typography" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="RasterVeil — Browser-Based Layered Image Editor" />
+    <meta
+      name="twitter:description"
+      content="Local-first layered PSD, Camera RAW, CMYK/Lab, vector paths, warped text and frame animation editor running natively via Rust WebAssembly and WebGPU."
+    />
+    <meta name="twitter:image" content="https://rasterveil.micutu.com/og-image.png" />
+    <meta name="twitter:image:alt" content="RasterVeil layered image editor preview" />
+
+    <title>RasterVeil — Browser-Based Layered Image Editor</title>
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "RasterVeil",
+        "url": "https://rasterveil.micutu.com/",
+        "description": "Local-first, browser-based layered image editor powered by Rust, multithreaded WebAssembly and WebGPU with classical image processing.",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires a modern browser with WebAssembly support; multithreading and WebGPU are used when available.",
+        "image": "https://rasterveil.micutu.com/og-image.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "8-bit, 16-bit and 32-bit layered raster, adjustment, fill, vector shape, smart object and editable text layers",
+          "Layered PSD/PSB import and export including editable TySh text layers, artboards and vector masks",
+          "Camera Raw filter and RAW import for DNG, CR2, NEF, ARW, ORF, PEF, RW2, SRW and RAF",
+          "Native RGB, Grayscale, Indexed Color, Duotone, Lab Color and CMYK Color modes with ICC soft proofing",
+          "Content-Aware Fill, Puppet Warp, Perspective Warp, Content-Aware Scale, Photomerge, Focus Stack and Merge to HDR",
+          "Frame Animation Timeline with tweening and animated GIF89a export",
+          "Local-first offline PWA storage with optional cloud project sync"
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
-    <noscript>RasterVeil needs JavaScript and WebAssembly.</noscript>
+    <noscript>
+      <main>
+        <h1>RasterVeil — Browser-Based Layered Image Editor</h1>
+        <p>
+          RasterVeil is a local-first layered raster, vector and Camera RAW editor built with Rust, WebAssembly and WebGPU.
+          Enable JavaScript and WebAssembly in your browser to launch the workspace.
+        </p>
+        <ul>
+          <li>Layered PSD/PSB and OpenRaster import and export, including editable Type layers, vector masks and artboards.</li>
+          <li>Camera Raw filter and proprietary RAW decoding (DNG, CR2, NEF, ARW, ORF, PEF, RW2, SRW, RAF).</li>
+          <li>8/16/32-bit RGB, Grayscale, Indexed, Duotone, Lab and CMYK color modes with ICC soft proofing.</li>
+          <li>Actions and Batch automation, Photomerge panoramas, Focus Stacking, HDR merge and Frame Animation GIF export.</li>
+        </ul>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

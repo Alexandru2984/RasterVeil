@@ -1,6 +1,6 @@
 // RasterVeil service worker: offline app shell. Never caches API traffic.
-const CACHE = "rasterveil-v1";
-const SHELL = ["/", "/favicon.svg", "/manifest.webmanifest"];
+const CACHE = "rasterveil-v2";
+const SHELL = ["/", "/favicon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
