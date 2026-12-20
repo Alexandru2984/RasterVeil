@@ -49,7 +49,9 @@ async function openBlank(page: Page, w = 400, h = 300) {
 
 async function menu(page: Page, top: string, ...items: string[]) {
   await page.getByRole("menuitem", { name: top, exact: true }).click();
-  for (const item of items) await page.getByRole("menuitem", { name: item, exact: true }).click();
+  for (const [i, item] of items.entries()) {
+    await page.getByRole("menuitem", { name: item, exact: i < items.length - 1 }).click();
+  }
 }
 
 async function drag(page: Page, from: [number, number], to: [number, number]) {
@@ -122,6 +124,25 @@ test("paragraph text, character/paragraph panels, runs, overset, warp and outlin
   await warpDlg.getByRole("button", { name: "OK" }).click();
   await lastStep(page, "Warp Text");
   await expect(propsPanel.getByRole("button", { name: /Warp: Arc/ })).toBeVisible();
+
+  // Export as PSD and reopen: the text layer stays editable with its warp and styled run.
+  await menu(page, "File", "Export As…");
+  const expDlg = page.getByRole("dialog", { name: "Export As" });
+  await expDlg.getByRole("combobox", { name: "Format" }).selectOption("psd");
+  const download = page.waitForEvent("download");
+  await expDlg.getByRole("button", { name: "Export" }).click();
+  const file = await download;
+  const { readFileSync } = await import("node:fs");
+  const psdBytes = readFileSync(await file.path());
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  await (await chooser).setFiles({ name: "editable-text.psd", mimeType: "image/vnd.adobe.photoshop", buffer: psdBytes });
+  await expect(page.getByRole("tab", { name: /editable-text\.psd/ })).toBeVisible();
+  await expect(propsPanel.getByRole("button", { name: /Warp: Arc/ })).toBeVisible();
+  await expect(propsPanel.getByText(/1 styled run/)).toBeVisible();
+  // Close the reopened PSD tab and continue testing outline conversion on the original tab.
+  await page.keyboard.press("Alt+w");
+  await expect(page.getByRole("tab", { name: /editable-text\.psd/ })).toBeHidden();
 
   // Create Work Path from outlines, then Convert to Shape and Undo.
   await menu(page, "Type", "Create Work Path");

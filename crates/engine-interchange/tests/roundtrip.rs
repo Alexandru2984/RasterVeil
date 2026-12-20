@@ -449,6 +449,104 @@ fn psd_round_trip_keeps_lab_and_cmyk_modes() {
 }
 
 #[test]
+fn psd_round_trip_keeps_editable_text_layers() {
+    use engine_core::pixel::Rgba;
+    use engine_document::layer::{
+        TextAlign, TextCaps, TextContent, TextRun, TextStyle, TextWarp, WarpStyle,
+    };
+
+    let mut doc = Document::new("type", 320, 180, BitDepth::U8).expect("doc");
+    doc.transact("setup", |d| {
+        let bg = d.alloc_id();
+        let mut rc = RasterContent::new(BitDepth::U8);
+        let mut b = ImageBuf::new(IRect::new(0, 0, 320, 180))?;
+        b.fill([1.0, 1.0, 1.0, 1.0]);
+        rc.pixels.write_from(&b, b.rect, (0, 0));
+        d.insert_above(Layer::new(bg, "Background", LayerKind::Raster(rc)), None)?;
+
+        let mut base = TextStyle::new("Roboto", 32.0);
+        base.color = Rgba::new(0.1, 0.2, 0.7, 1.0);
+        base.align = TextAlign::Center;
+        base.bold = true;
+        let mut emphasis = base.clone();
+        emphasis.italic = true;
+        emphasis.caps = TextCaps::All;
+        emphasis.color = Rgba::new(0.9, 0.1, 0.1, 1.0);
+
+        let mut cache = RasterContent::new(BitDepth::U8);
+        let mut tb = ImageBuf::new(IRect::new(20, 30, 120, 40))?;
+        tb.fill([0.1, 0.2, 0.7, 1.0]);
+        cache.pixels.write_from(&tb, tb.rect, (0, 0));
+
+        let tid = d.alloc_id();
+        let tc = TextContent {
+            style: base,
+            text: "Hello\nRasterVeil".into(),
+            origin: (20.0, 30.0),
+            box_width: Some(260.0),
+            box_height: Some(110.0),
+            runs: vec![TextRun {
+                start: 6,
+                end: 16,
+                style: emphasis,
+            }],
+            path: None,
+            warp: Some(TextWarp {
+                style: WarpStyle::Arc,
+                vertical: false,
+                bend: 0.4,
+                horizontal_distortion: 0.0,
+                vertical_distortion: 0.0,
+            }),
+            cache,
+            cache_valid: true,
+            layout: None,
+        };
+        d.insert_above(Layer::new(tid, "Headline", LayerKind::Text(tc)), None)?;
+        Ok(())
+    })
+    .expect("setup");
+
+    let out = psd::write(&doc).expect("write psd");
+    assert!(
+        !out.warnings
+            .iter()
+            .any(|w| w.contains("exported as pixels")),
+        "text layer should not warn about rasterization: {:?}",
+        out.warnings
+    );
+    let back = psd::read(&out.bytes, "back", &Limits::default()).expect("read psd");
+    assert!(
+        !back
+            .warnings
+            .iter()
+            .any(|w| w.contains("imported as pixels")),
+        "unexpected warnings: {:?}",
+        back.warnings
+    );
+    let hl = find(&back.document, "Headline");
+    let LayerKind::Text(t) = &hl.kind else {
+        panic!(
+            "expected editable Text layer, got {:?}",
+            hl.kind.type_name()
+        );
+    };
+    assert_eq!(t.text, "Hello\nRasterVeil");
+    assert_eq!(t.box_width, Some(260.0));
+    assert_eq!(t.box_height, Some(110.0));
+    assert_eq!(t.style.font_family, "Roboto");
+    assert!(t.style.bold);
+    assert_eq!(t.style.align, TextAlign::Center);
+    assert_eq!(t.runs.len(), 1);
+    assert_eq!(t.runs[0].style.caps, TextCaps::All);
+    assert!(t.runs[0].style.italic);
+    assert_eq!(t.warp.map(|w| w.style), Some(WarpStyle::Arc));
+    // Rendered preview cache survives alongside editable TySh metadata.
+    assert!(t.cache_valid);
+    assert!((max_diff(&doc, &back.document)) <= 2.0 / 255.0);
+}
+
+#[test]
 fn psd_round_trip_keeps_vector_masks_and_paths() {
     use engine_document::layer::PathCmd;
     use engine_document::paths::{PathOp, VectorMask, VectorPath};

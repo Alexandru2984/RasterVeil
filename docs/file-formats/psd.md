@@ -7,7 +7,7 @@ Implementation: `crates/engine-interchange/src/psd.rs`, following Adobe's *Photo
 | Supported | Details |
 |---|---|
 | Versions | PSD (version 1) and PSB (version 2, large document format), within the 30 000 px limit per side |
-| Color modes | RGB; Grayscale, which opens as a Grayscale document; 8-bit Indexed Color, which opens as an Indexed Color document with its table and transparent index (1046, 1047). See [image modes](../algorithms/image-modes.md) |
+| Color modes | RGB; Grayscale; 8-bit Indexed Color (table + transparent index 1046/1047); CMYK (mode 4, decoded via embedded CMYK ICC profile or analytical model); Lab (mode 9, CIE L\*a\*b\*). See [image modes](../algorithms/image-modes.md) |
 | Depths | 8, 16 and 32 bits per channel. This becomes the document's bit depth (32-bit maps to float) |
 | Channel compression | Raw, RLE (PackBits), ZIP, and ZIP with prediction (8, 16 and 32-bit) |
 | Layers | Layer records from the standard section, or from the `Lr16` / `Lr32` blocks used by 16- and 32-bit files |
@@ -17,6 +17,7 @@ Implementation: `crates/engine-interchange/src/psd.rs`, following Adobe's *Photo
 | Vector masks | `vmsk` / `vsms` path records become vector masks: subpaths with their operations (combine, subtract, intersect, exclude and merged components), the initial-fill record, invert, link and enabled flags, and the vector mask density and feather from the mask parameters |
 | Paths | Saved paths (resources 2000–2997, named by their resource names) and the work path (1025) become paths of the Paths panel. Unreadable records are skipped with a note |
 | Artboards | Top-level groups with an `artb`, `artd` or `abdd` block become artboards: `artboardRect` and `artboardBackgroundType` (1 white, 2 black, 3 transparent, 4 the `Clr ` color). An unreadable block opens the group as a plain group, with a warning |
+| Text layers | `TySh` (`TypeToolObjectSetting`) blocks become editable Text layers with their string, font family, size, leading, tracking, scaling, baseline shift, color, faux bold/italic, underline/strikethrough, caps, script position, per-range runs, paragraph alignment/indents/spacing, point vs. paragraph box bounds and Warp Text descriptor, while keeping Photoshop's rendered pixels as the initial cache until edited |
 | Image resources | Resolution (1005) and ICC profile (1039). The profile is applied as for other formats (see `docs/architecture/color-management.md`) |
 | Alpha channels | The named extra channels of the image data become alpha channels: names from 1045 (Unicode) or 1006, overlay color and opacity from 1077. They are the last channels of the image data, after the composite's transparency in layered files |
 | Files without layers | Read from the flattened image data |
@@ -25,13 +26,13 @@ Not imported, each reported as a warning that lists the affected layers:
 
 | Item | What happens |
 |---|---|
-| Text layers and smart objects | Arrive as their rendered pixels |
+| Smart objects and legacy Photoshop 5 `tySh` / damaged `TySh` text blocks | Arrive as their rendered pixels |
 | Layer styles | Not imported |
 | Adjustment and fill layers without pixel data | Skipped |
 | Unknown blend modes | Become Normal |
 | Spot channels | Imported as alpha channels |
 | Unnamed extra channels of a flattened file | Ignored (transparency or channels without a name resource) |
-| CMYK, Lab, duotone, multichannel and 1-bit bitmap documents, and 16-bit Indexed files | Refused with a clear message (convert to RGB first) |
+| Duotone, multichannel and 1-bit bitmap documents, and 16-bit Indexed files | Refused with a clear message |
 
 ## Export
 
@@ -45,13 +46,15 @@ Not imported, each reported as a warning that lists the affected layers:
 - **Flattened composite:** written with transparency, its color matted against white as Photoshop does, so viewers that ignore layers still show the image.
 - **Alpha channels:** written after the composite's transparency, with their names (1006, and 1045 in Unicode) and overlay color and opacity (1077). PSD holds at most 52 of them next to RGB and transparency; more are left out with a warning.
 - **Compression:** 8-bit channels use RLE; 16-bit channels are stored raw.
+- **Text layers:** written with both their rendered pixel channels (for viewers without a type engine) and an `8BIM` `TySh` tagged block (`TxLr` descriptor, `EngineData` COS stream with `FontSet`, `StyleRun`, `ParagraphRun`, point/box geometry and `warp` descriptor), so text layers round-trip as editable Type layers in Photoshop and RasterVeil.
 - **Image modes:**
   - Grayscale documents are written as mode 1, with layers and alpha channels.
   - Indexed Color documents are written as mode 2, flattened, with their table and color count (1046).
   - Duotone documents are written as Grayscale, because PSD's duotone ink data is a proprietary block. A note says the inks were not saved.
+  - Lab Color documents are written as mode 9 (layered, 8 or 16 bits per channel) and CMYK Color documents are written as mode 4 (layered, 8 or 16 bits per channel, inverted inks).
   - See [image modes](../algorithms/image-modes.md).
-- **CMYK:** with a CMYK profile loaded in View ▸ Proof Setup, Export As can write a flattened mode 4 file (8 or 16 bits, values inverted as the format requires, profile in 1039). See [soft proofing](../algorithms/soft-proofing.md).
-- **Rasterized content:** text, shape and smart-object layers are exported as pixels; fill layers are rendered to pixels.
+- **CMYK:** with a CMYK profile loaded in View ▸ Proof Setup, Export As can also write a flattened ICC-separated mode 4 file (8 or 16 bits, values inverted as the format requires, profile in 1039). See [soft proofing](../algorithms/soft-proofing.md).
+- **Rasterized content:** shape and smart-object layers are exported as pixels; fill layers are rendered to pixels. Type-on-a-path layers keep their rendered pixels alongside their `TySh` text and styling.
 - **Composite-only content:** layer styles and adjustment layers are not representable without Photoshop's own descriptors, so they are visible only in the flattened image. A warning lists these layers.
 - **Layer comps** are not written: Photoshop keeps them in resource 1065 as action descriptors that RasterVeil does not produce. Projects keep them.
 

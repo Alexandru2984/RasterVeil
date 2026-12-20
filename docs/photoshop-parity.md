@@ -135,7 +135,7 @@ Priority reflects daily use: P1 items are used in most editing sessions, P2 in m
 - Type on a Path: click an active path with the Type tool (or use Type ▸ Put Text on Active Path) to set text along a curve, with start offset, Flip across path and Release Text from Path.
 - Type ▸ Warp Text…: 15 envelope styles (Arc through Twist) with horizontal/vertical orientation, bend and horizontal/vertical distortion, previewed live on the canvas.
 - Type ▸ Create Work Path and Convert to Shape extract glyph outlines (including warped or path-placed text).
-- Projects (`.rvl` 1.3) keep all type settings losslessly; PSD exports text layers rasterized.
+- Projects (`.rvl` 1.3) keep all type settings losslessly; PSD imports and exports editable Type layers via `TySh` (`EngineData` runs, paragraph formatting, point/box bounds and Warp Text) alongside their rendered preview pixels.
 - Algorithms, differences from Photoshop and tests: [algorithms/type.md](algorithms/type.md).
 
 ### Puppet Warp, Perspective Warp, Content-Aware Scale and Content-Aware Move

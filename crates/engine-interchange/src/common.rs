@@ -7,7 +7,7 @@ use engine_core::geom::IRect;
 use engine_core::ids::LayerId;
 use engine_core::pixel::BitDepth;
 use engine_document::Document;
-use engine_document::layer::{Layer, LayerKind, LayerMask, Locks, RasterContent};
+use engine_document::layer::{Layer, LayerKind, LayerMask, Locks, RasterContent, TextContent};
 use engine_render::composite::{CompositeOptions, layer_content, raster_mask_values};
 use std::sync::Arc;
 
@@ -79,6 +79,7 @@ impl Props {
 
 pub(crate) enum NodeKind {
     Pixels(RasterContent),
+    Text(Box<TextContent>),
     Group {
         children: Vec<Node>,
         pass_through: bool,
@@ -176,6 +177,12 @@ fn insert_nodes(d: &mut Document, nodes: Vec<Node>, parent: Option<LayerId>) -> 
                 }
                 (LayerKind::Raster(rc), None)
             }
+            NodeKind::Text(mut tc) => {
+                if tc.cache.pixels.depth() != d.depth() {
+                    tc.cache.pixels = tc.cache.pixels.converted(d.depth());
+                }
+                (LayerKind::Text(*tc), None)
+            }
             NodeKind::Group {
                 children,
                 pass_through,
@@ -227,11 +234,16 @@ pub(crate) enum OutKind {
     },
 }
 
-pub(crate) fn collect(doc: &Document, w: &mut Warnings) -> Vec<OutLayer> {
-    collect_list(doc, doc.root(), w)
+pub(crate) fn collect(doc: &Document, w: &mut Warnings, keep_text: bool) -> Vec<OutLayer> {
+    collect_list(doc, doc.root(), w, keep_text)
 }
 
-fn collect_list(doc: &Document, ids: &[LayerId], w: &mut Warnings) -> Vec<OutLayer> {
+fn collect_list(
+    doc: &Document,
+    ids: &[LayerId],
+    w: &mut Warnings,
+    keep_text: bool,
+) -> Vec<OutLayer> {
     let mut out = Vec::new();
     for &id in ids {
         let Some(l) = doc.layer(id) else { continue };
@@ -252,7 +264,7 @@ fn collect_list(doc: &Document, ids: &[LayerId], w: &mut Warnings) -> Vec<OutLay
             LayerKind::Group { children, .. } => out.push(OutLayer {
                 id,
                 kind: OutKind::Group {
-                    children: collect_list(doc, children, w),
+                    children: collect_list(doc, children, w, keep_text),
                 },
             }),
             LayerKind::Adjustment(_) => w.layer(ADJUSTMENTS, &l.name),
@@ -269,7 +281,18 @@ fn collect_list(doc: &Document, ids: &[LayerId], w: &mut Warnings) -> Vec<OutLay
                 id,
                 kind: pixels(l),
             }),
-            LayerKind::Text(_) | LayerKind::Shape(_) | LayerKind::SmartObject(_) => {
+            LayerKind::Text(t) => {
+                if !keep_text {
+                    w.layer(RASTERIZED, &l.name);
+                } else if t.path.is_some() {
+                    w.layer(PATH_TEXT_RASTERIZED, &l.name);
+                }
+                out.push(OutLayer {
+                    id,
+                    kind: pixels(l),
+                });
+            }
+            LayerKind::Shape(_) | LayerKind::SmartObject(_) => {
                 w.layer(RASTERIZED, &l.name);
                 out.push(OutLayer {
                     id,
@@ -286,6 +309,8 @@ const ADJUSTMENTS: &str =
     "Adjustment layers are not exported; they are visible only in the flattened image";
 const FILLS: &str = "Fill layers were exported as pixels";
 const RASTERIZED: &str = "Text, shape and smart object layers were exported as pixels";
+const PATH_TEXT_RASTERIZED: &str =
+    "Type-on-a-path layout is not preserved in PSD; its rendered pixels were kept";
 
 /// Straight (non-premultiplied) pixels of a layer's own content for `rect`.
 pub(crate) fn straight_pixels(

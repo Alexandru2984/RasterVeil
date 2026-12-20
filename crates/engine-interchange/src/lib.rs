@@ -20,6 +20,7 @@ mod packbits;
 pub mod psd;
 mod psd_artboards;
 mod psd_paths;
+mod psd_text;
 mod xml;
 mod zip;
 

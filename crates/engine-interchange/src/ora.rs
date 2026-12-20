@@ -421,7 +421,7 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
             "Artboards were saved as plain groups: OpenRaster has no artboards, so their clipping and background are lost (the merged image keeps them).",
         );
     }
-    let tree = common::collect(doc, &mut warnings);
+    let tree = common::collect(doc, &mut warnings, false);
     let mut zip = ZipWriter::default();
     zip.add("mimetype", b"image/openraster")?;
     let mut o = Out {

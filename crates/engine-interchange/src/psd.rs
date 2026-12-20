@@ -563,6 +563,8 @@ struct Record {
     /// From `artb` / `artd` / `abdd` (the last one read wins); `Err` when
     /// a block could not be read.
     artboard: Option<Result<engine_document::layer::Artboard, ()>>,
+    /// `TySh` type tool object setting block (editable text metadata).
+    tysh: Option<Vec<u8>>,
 }
 
 fn read_rect(c: &mut Cur, ctx: &Ctx) -> EngineResult<IRect> {
@@ -674,6 +676,7 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
         keys: Vec::new(),
         vmsk: None,
         artboard: None,
+        tysh: None,
     };
     while x.left() >= 12 {
         let sig = x.take(4)?;
@@ -712,6 +715,9 @@ fn read_record(c: &mut Cur, ctx: &Ctx) -> EngineResult<Record> {
             b"vmsk" | b"vsms" if data.len() >= 8 => rec.vmsk = Some(data.to_vec()),
             b"artb" | b"artd" | b"abdd" => {
                 rec.artboard = Some(crate::psd_artboards::read(data).ok_or(()));
+            }
+            b"TySh" => {
+                rec.tysh = Some(data.to_vec());
             }
             b"lspf" if data.len() >= 4 => {
                 rec.locks = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
@@ -1040,7 +1046,7 @@ fn make_item(
     }
     for key in &rec.keys {
         match key {
-            b"TySh" | b"tySh" => ctx
+            b"tySh" => ctx
                 .warnings
                 .layer("Text layers were imported as pixels", &props.name),
             b"SoLd" | b"PlLd" | b"SoLE" => ctx
@@ -1077,10 +1083,24 @@ fn make_item(
     } else {
         planes_to_raster(rec.rect, &color, alpha, ctx)?
     };
-    Ok(Some(Flat::Layer(Node {
-        props,
-        kind: NodeKind::Pixels(rc),
-    })))
+    let kind = if let Some(tysh) = &rec.tysh {
+        match crate::psd_text::read(tysh, rc) {
+            Some(tc) => NodeKind::Text(Box::new(tc)),
+            None => {
+                ctx.warnings
+                    .layer("Text layers were imported as pixels", &props.name);
+                let fallback = if rec.rect.is_empty() || color.len() < need {
+                    engine_document::layer::RasterContent::new(ctx.depth)
+                } else {
+                    planes_to_raster(rec.rect, &color, alpha, ctx)?
+                };
+                NodeKind::Pixels(fallback)
+            }
+        }
+    } else {
+        NodeKind::Pixels(rc)
+    };
+    Ok(Some(Flat::Layer(Node { props, kind })))
 }
 
 /// Rebuilds the group hierarchy from the bottom-to-top record list, where a
@@ -1623,6 +1643,10 @@ fn flatten(
                     }
                     rec.channels = ch;
                 }
+                if let LayerKind::Text(t) = &layer.kind {
+                    rec.blocks
+                        .push((*b"TySh", crate::psd_text::write(t, *rect)));
+                }
                 add_mask(&mut rec, layer, *rect, bpc, (doc.width(), doc.height()))?;
                 recs.push(rec);
             }
@@ -1911,7 +1935,7 @@ pub fn write(doc: &Document) -> EngineResult<Exported> {
             2
         }
     };
-    let tree = common::collect(doc, &mut warnings);
+    let tree = common::collect(doc, &mut warnings, true);
     let mut recs = Vec::new();
     flatten(doc, &tree, bpc, out_mode, cmyk_settings, &mut recs)?;
     if recs.len() > i16::MAX as usize {
