@@ -91,11 +91,13 @@ test("Auto Tone, Auto Contrast, Auto Color, Desaturate and Equalize", async ({ p
   await open(page, "low.png", lowContrast);
   // Red runs from 60 on the left to 190 on the right.
   const spread = async () => (await shown(page, 100, 0))[0] - (await shown(page, -100, 0))[0];
+  // WebKit can take a screenshot before the canvas has painted.
+  await expect.poll(spread).toBeGreaterThan(0);
   const before = await spread();
 
   await page.keyboard.press("Control+Shift+l");
   await expectState(page, "Auto Tone");
-  expect(await spread()).toBeGreaterThan(before * 1.5);
+  await expect.poll(spread).toBeGreaterThan(before * 1.5);
   await page.keyboard.press("Control+z");
 
   await menu(page, "Image", "Auto Contrast");
@@ -107,9 +109,11 @@ test("Auto Tone, Auto Contrast, Auto Color, Desaturate and Equalize", async ({ p
 
   await page.keyboard.press("Control+Shift+u");
   await expectState(page, "Desaturate");
-  const [r, g, b] = await shown(page);
-  expect(Math.abs(r - g)).toBeLessThanOrEqual(2);
-  expect(Math.abs(g - b)).toBeLessThanOrEqual(2);
+  const chroma = async () => {
+    const rgb = await shown(page);
+    return Math.max(...rgb) - Math.min(...rgb);
+  };
+  await expect.poll(chroma).toBeLessThanOrEqual(2);
   await page.keyboard.press("Control+z");
 
   await menu(page, "Image", "Adjustments", "Equalize");
