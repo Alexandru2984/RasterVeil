@@ -34,7 +34,8 @@ Secrets are files. Compose mounts them as Docker secrets under `/run/secrets/`:
 
 | File (`infra/secrets/`) | Contents |
 |---|---|
-| `db_password` | PostgreSQL password (random, 32+ characters) |
+| `db_password` | PostgreSQL superuser password for the first start (random, 32+ characters) |
+| `db_owner_password`, `db_app_password` | Passwords of the database roles below; `scripts/deploy.sh` creates them |
 | `totp_key` | base64 of 32 random bytes; encrypts TOTP secrets at rest |
 | `resend_api_key` | Resend API key (may be empty when `EMAIL_TRANSPORT=disabled`) |
 
@@ -79,7 +80,18 @@ scripts/deploy.sh
 5. Runs `scripts/smoke.sh`.
 6. If the smoke test fails, redeploys the previous tag.
 
-Database migrations run automatically when the API starts (`sqlx` migrations are embedded in the binary).
+### Database roles
+
+| Role | Used by | Rights |
+|---|---|---|
+| `rasterveil_app` | `api` | Read and change data. No DDL; cannot read the migration history or edit audit events |
+| `rasterveil_owner` | `migrate` | Owns the schemas; not a superuser |
+| `rasterveil_backup` | `scripts/backup.sh` | Read only; no password, local socket only |
+| `rasterveil` | administration | Superuser without a password after the first deployment: `docker exec -it rasterveil-db psql -U rasterveil` |
+
+`infra/db/roles.sql` defines them and `scripts/deploy.sh` applies them, so an older installation is converted by its next deployment.
+
+The one-shot `migrate` service runs the migrations embedded in the binary (`rasterveil-api migrate`) before each new API starts. Outside this stack the API still migrates at startup unless `MIGRATE_ON_START=false`.
 
 ## Host reverse proxy
 
@@ -129,6 +141,8 @@ The restore procedure was validated by restoring a dump into an isolated databas
 ### Rollback and migrations
 
 Images are tagged with the commit id. `.deploy/current` and `.deploy/previous` record the deployed tags.
+
+Images from before the separate database roles need the older checkout as well, and the superuser password from `db_password` again (`\password` in `psql`).
 
 Migrations are forward-only and additive where possible. Rolling back across a migration that the older code cannot read requires restoring the backup that `deploy.sh` took before the upgrade.
 

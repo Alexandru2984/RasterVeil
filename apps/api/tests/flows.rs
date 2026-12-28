@@ -1,7 +1,8 @@
 //! End-to-end API flows against a real PostgreSQL database.
 //!
 //! Set `RV_TEST_DATABASE_URL` to a disposable database to run these tests;
-//! they are skipped otherwise.
+//! they are skipped otherwise. With `RV_TEST_MIGRATED` the schema must already
+//! exist, so the role in the URL needs no rights to change it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -10,7 +11,7 @@ use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use rasterveil_api::config::{Cidr, Config, EmailTransport, Environment};
+use rasterveil_api::config::{Cidr, Config, Database, EmailTransport, Environment};
 use rasterveil_api::email::Outbox;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -32,9 +33,12 @@ async fn app() -> Option<TestApp> {
     let config = Config {
         env: Environment::Development,
         bind: "127.0.0.1:0".parse().unwrap(),
-        database_url: url,
-        database_password: None,
-        database_max_connections: 5,
+        database: Database {
+            url,
+            password: None,
+            max_connections: 5,
+        },
+        migrate_on_start: std::env::var_os("RV_TEST_MIGRATED").is_none(),
         public_url: ORIGIN.into(),
         storage_dir: storage.clone(),
         cookie_name: "rv_session".into(),

@@ -28,10 +28,23 @@ fn healthcheck(addr: &str) -> i32 {
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("healthcheck") {
-        std::process::exit(healthcheck(
+    match args.next().as_deref() {
+        Some("healthcheck") => std::process::exit(healthcheck(
             &args.next().unwrap_or_else(|| "127.0.0.1:8080".into()),
-        ));
+        )),
+        // The only command that needs the schema owner's credentials.
+        Some("migrate") => {
+            let result = match rasterveil_api::config::Database::from_env() {
+                Ok(database) => rasterveil_api::migrate(&database).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
+                eprintln!("migration failed: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        _ => {}
     }
     let config = match rasterveil_api::config::Config::from_env() {
         Ok(c) => c,

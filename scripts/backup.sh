@@ -17,7 +17,7 @@ umask 077
 mkdir -p "$out"
 
 echo "Backing up database…"
-docker exec rasterveil-db pg_dump -U rasterveil -d rasterveil -Fc --no-owner > "$out/db.dump"
+docker exec rasterveil-db pg_dump -U rasterveil_backup -d rasterveil -Fc --no-owner > "$out/db.dump"
 
 echo "Backing up project storage…"
 docker cp rasterveil-api:/data/storage - | gzip -6 > "$out/storage.tar.gz"

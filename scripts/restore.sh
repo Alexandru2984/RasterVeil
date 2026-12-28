@@ -24,6 +24,7 @@ docker compose stop web api
 
 echo "Restoring database…"
 docker exec -i rasterveil-db pg_restore -U rasterveil -d rasterveil --clean --if-exists --no-owner < "$src/db.dump"
+scripts/database-roles.sh apply # the restored tables belong to the superuser until this runs
 
 echo "Restoring project storage…"
 tmp="$(mktemp -d)"
