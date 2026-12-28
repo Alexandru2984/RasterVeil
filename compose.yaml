@@ -54,6 +54,33 @@ services:
       retries: 6
       start_period: 20s
 
+  # Brings the schema up to date before each new API starts. Only this service receives the schema owner's password.
+  migrate:
+    <<: *hardening
+    image: rasterveil-api:${RASTERVEIL_TAG:-latest}
+    pull_policy: never
+    container_name: rasterveil-migrate
+    restart: "no"
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rasterveil_owner@db:5432/rasterveil
+      DATABASE_PASSWORD_FILE: /run/secrets/db_owner_password
+      DATABASE_MAX_CONNECTIONS: "2"
+    secrets:
+      - db_owner_password
+    networks:
+      - backend
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    pids_limit: 64
+
   api:
     <<: *hardening
     build:
@@ -64,21 +91,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     env_file:
       - path: .env
         required: false
     environment:
       APP_ENV: production
       BIND_ADDR: 0.0.0.0:8080
-      DATABASE_URL: postgres://rasterveil@db:5432/rasterveil
-      DATABASE_PASSWORD_FILE: /run/secrets/db_password
+      DATABASE_URL: postgres://rasterveil_app@db:5432/rasterveil
+      DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+      MIGRATE_ON_START: "false"
       TOTP_ENCRYPTION_KEY_FILE: /run/secrets/totp_key
       STORAGE_DIR: /data/storage
       # The API port is not published: its only peers are containers on the
       # stack's own networks (the web proxy).
       TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     secrets:
-      - db_password
+      - db_app_password
       - totp_key
       - resend_api_key
     volumes:
@@ -119,6 +149,10 @@ services:
 secrets:
   db_password:
     file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/db_password
+  db_owner_password:
+    file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/db_owner_password
+  db_app_password:
+    file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/db_app_password
   totp_key:
     file: ${RASTERVEIL_SECRETS_DIR:-./infra/secrets}/totp_key
   resend_api_key:

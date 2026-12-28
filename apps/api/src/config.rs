@@ -100,14 +100,33 @@ impl Cidr {
     }
 }
 
+/// Connection settings, all that `rasterveil-api migrate` needs.
+#[derive(Clone)]
+pub struct Database {
+    pub url: String,
+    /// Overrides any password in `url` (lets the URL stay secret-free).
+    pub password: Option<String>,
+    pub max_connections: u32,
+}
+
+impl Database {
+    pub fn from_env() -> Result<Self, String> {
+        check_vars(&["DATABASE_URL", "DATABASE_PASSWORD"])?;
+        Ok(Self {
+            url: required("DATABASE_URL")?,
+            password: var("DATABASE_PASSWORD"),
+            max_connections: parse("DATABASE_MAX_CONNECTIONS", 10)?,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub env: Environment,
     pub bind: SocketAddr,
-    pub database_url: String,
-    /// Overrides any password in `database_url` (lets the URL stay secret-free).
-    pub database_password: Option<String>,
-    pub database_max_connections: u32,
+    pub database: Database,
+    /// Off where a separate step migrates with the schema owner's credentials.
+    pub migrate_on_start: bool,
     /// Origin of the web app, e.g. `https://rasterveil.micutu.com` (no trailing slash).
     pub public_url: String,
     pub storage_dir: PathBuf,
@@ -187,12 +206,7 @@ fn parse<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        check_vars(&[
-            "DATABASE_URL",
-            "DATABASE_PASSWORD",
-            "TOTP_ENCRYPTION_KEY",
-            "RESEND_API_KEY",
-        ])?;
+        check_vars(&["TOTP_ENCRYPTION_KEY", "RESEND_API_KEY"])?;
         let env = match var("APP_ENV").as_deref() {
             Some("production") | None => Environment::Production,
             Some("development") => Environment::Development,
@@ -264,9 +278,8 @@ impl Config {
         Ok(Self {
             env,
             bind: parse("BIND_ADDR", SocketAddr::from(([0, 0, 0, 0], 8080)))?,
-            database_url: required("DATABASE_URL")?,
-            database_password: var("DATABASE_PASSWORD"),
-            database_max_connections: parse("DATABASE_MAX_CONNECTIONS", 10)?,
+            database: Database::from_env()?,
+            migrate_on_start: parse("MIGRATE_ON_START", true)?,
             public_url,
             storage_dir: PathBuf::from(
                 var("STORAGE_DIR").unwrap_or_else(|| "/data/storage".into()),
@@ -303,9 +316,12 @@ mod tests {
         let c = Config {
             env: Environment::Development,
             bind: SocketAddr::from(([127, 0, 0, 1], 1)),
-            database_url: "postgres://u:hunter2@db/x".into(),
-            database_password: Some("hunter3".into()),
-            database_max_connections: 1,
+            database: Database {
+                url: "postgres://u:hunter2@db/x".into(),
+                password: Some("hunter3".into()),
+                max_connections: 1,
+            },
+            migrate_on_start: false,
             public_url: "http://localhost".into(),
             storage_dir: "/tmp".into(),
             cookie_name: "c".into(),
