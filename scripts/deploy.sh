@@ -24,6 +24,11 @@ state="$root/.deploy"
 mkdir -p "$state"
 previous="$(cat "$state/current" 2>/dev/null || true)"
 
+# Every service signs in to PostgreSQL with its own role.
+scripts/database-roles.sh secrets
+docker compose up -d --wait db
+scripts/database-roles.sh apply
+
 if docker inspect rasterveil-db >/dev/null 2>&1 && docker inspect rasterveil-api >/dev/null 2>&1; then
   scripts/backup.sh
 fi
@@ -33,6 +38,7 @@ RASTERVEIL_TAG="$tag" nice -n 10 docker compose build
 
 echo "Starting $tag…"
 if RASTERVEIL_TAG="$tag" docker compose up -d --wait --wait-timeout 180 && scripts/smoke.sh; then
+  scripts/database-roles.sh close-admin
   [[ -n "$previous" && "$previous" != "$tag" ]] && echo "$previous" > "$state/previous"
   echo "$tag" > "$state/current"
   echo "Deployed $tag"

@@ -54,6 +54,23 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: API flows with the production database roles
+        run: |
+          admin() { psql -X -q "$RV_TEST_DATABASE_URL" "$@"; }
+          pw="$(openssl rand -hex 16)"
+          app="postgres://rasterveil_app:$pw@localhost:5432/rv_test"
+          admin -c 'DROP SCHEMA IF EXISTS tower_sessions CASCADE' -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+          admin -f infra/db/roles.sql
+          for role in owner app; do admin -c "ALTER ROLE rasterveil_$role PASSWORD '$pw'"; done
+          DATABASE_URL="postgres://rasterveil_owner:$pw@localhost:5432/rv_test" cargo run -q -p rasterveil-api -- migrate
+          admin -f infra/db/roles.sql
+          RV_TEST_MIGRATED=1 RV_TEST_DATABASE_URL="$app" cargo test -p rasterveil-api --test flows
+          psql -X -q "$app" -c 'SELECT count(*) FROM users' >/dev/null
+          for sql in 'CREATE TABLE intruder (id int)' 'DROP TABLE users CASCADE' 'TRUNCATE users CASCADE' \
+                     'UPDATE audit_events SET id = id' 'SELECT * FROM _sqlx_migrations' 'CREATE SCHEMA intruder' \
+                     'SELECT rolpassword FROM pg_authid' 'SET ROLE rasterveil_owner' "COPY users TO PROGRAM 'cat'"; do
+            if psql -X -q "$app" -c "$sql" >/dev/null 2>&1; then echo "The API role may run: $sql"; exit 1; fi
+          done
 
   supply-chain:
     name: Dependency audit
