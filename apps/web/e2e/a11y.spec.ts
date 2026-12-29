@@ -6,6 +6,9 @@ import { expect, test, type Page } from "@playwright/test";
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
+// The policy of a real deployment refuses the scanner. production.spec.ts checks the policy.
+test.use({ bypassCSP: true });
+
 async function violations(page: Page): Promise<string[]> {
   await page.addScriptTag({ path: AXE });
   return page.evaluate(async (tags) => {
