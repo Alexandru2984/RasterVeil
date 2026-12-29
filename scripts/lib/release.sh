@@ -8,11 +8,19 @@ candidate_web="$project-candidate-web"
 
 refuse() { echo "$*" >&2; return 1; }
 
-# One deployment or rollback at a time.
+# One deployment, rollback or restore at a time: lock_releases <what is running>.
+#
+# The kernel holds the lock for the process and for the commands it started, and drops it when the last of them ends,
+# also after a crash or a kill. There is no stale lock to remove, so .deploy/lock must never be deleted by hand.
+# Exit code 75 means "try again later": nothing was checked or changed.
 lock_releases() {
   mkdir -p .deploy
-  exec 9> .deploy/lock
-  flock -n 9 || { echo "Another deployment or rollback is running." >&2; exit 1; }
+  exec 9>> .deploy/lock
+  if ! flock -n 9; then
+    echo "Blocked: $(cat .deploy/lock) is still running. Nothing was changed; try again when it ends." >&2
+    exit 75
+  fi
+  printf '%s (PID %s, since %s)\n' "$1" "$$" "$(date -u +%FT%TZ)" > .deploy/lock
 }
 
 images_exist() {

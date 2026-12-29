@@ -206,16 +206,18 @@ function ColorWells() {
   const reset = useTools((s) => s.resetColors);
   const open = useUi((s) => s.openDialog);
   return (
-    <div className="relative mt-2 h-12 w-10">
-      <button type="button" aria-label="Background color" onClick={() => open({ kind: "color-picker", target: "background" })} className="absolute bottom-0 right-0 h-6 w-6 rounded-sm border border-white/60 shadow" style={{ background: toCss(bg) }} />
-      <button type="button" aria-label="Foreground color" onClick={() => open({ kind: "color-picker", target: "foreground" })} className="absolute left-0 top-0 h-6 w-6 rounded-sm border border-white/60 shadow" style={{ background: toCss(fg) }} />
+    <div className="mt-2 w-10">
       <Tip side="right" label="Swap colors (X)">
-        <button type="button" aria-label="Swap colors" onClick={swap} className="absolute right-0 top-0 text-muted hover:text-fg">
+        <button type="button" aria-label="Swap colors" onClick={swap} className="flex h-6 w-full items-center justify-center text-muted hover:text-fg">
           <ArrowLeftRight size={11} />
         </button>
       </Tip>
+      <div className="relative h-12">
+        <button type="button" aria-label="Background color" onClick={() => open({ kind: "color-picker", target: "background" })} className="absolute bottom-0 right-0 h-6 w-6 rounded-sm border border-white/60 shadow" style={{ background: toCss(bg) }} />
+        <button type="button" aria-label="Foreground color" onClick={() => open({ kind: "color-picker", target: "foreground" })} className="absolute left-0 top-0 h-6 w-6 rounded-sm border border-white/60 shadow" style={{ background: toCss(fg) }} />
+      </div>
       <Tip side="right" label="Default colors (D)">
-        <button type="button" aria-label="Default colors" onClick={reset} className="absolute bottom-0 left-0 text-muted hover:text-fg">
+        <button type="button" aria-label="Default colors" onClick={reset} className="flex h-6 w-full items-center justify-center text-muted hover:text-fg">
           <RotateCcw size={11} />
         </button>
       </Tip>

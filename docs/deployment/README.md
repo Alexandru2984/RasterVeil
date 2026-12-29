@@ -139,6 +139,12 @@ Cloudflare can also add headers at the edge, depending on the zone's settings. I
 
 The restore procedure was validated by restoring a dump into an isolated database and comparing row counts. See the final implementation report.
 
+### One operation at a time
+
+`scripts/deploy.sh`, `scripts/rollback.sh` and `scripts/restore.sh` take the same lock, `.deploy/lock`. While one of them runs, the others stop with exit code 75, name the running operation and change nothing. The kernel releases the lock when the operation ends, also after a crash or `kill -9`, so there is never a stale lock to delete.
+
+A deployment that is interrupted before the switch leaves the running release as it was. The next operation removes the containers that a killed one left behind.
+
 ### Rollback and migrations
 
 Images are tagged with the commit id. `.deploy/current` and `.deploy/previous` record the deployed tags.

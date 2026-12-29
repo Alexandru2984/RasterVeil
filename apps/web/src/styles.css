@@ -10,7 +10,9 @@
   --color-fg: #e8eaed;
   --color-muted: #9aa0a6;
   --color-accent: #3b82f6;
-  --color-accent-hover: #2f6fd8;
+  /* Fills carry white text (4.8:1) and still stand out from the panel (3:1). Lines, focus rings and links stay lighter. */
+  --background-color-accent: #2968f0;
+  --background-color-accent-hover: #2158d4;
   --color-danger: #ef5350;
   --color-warning: #f2b443;
   --color-success: #57c37a;
