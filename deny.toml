@@ -29,7 +29,7 @@ allow = [
 ]
 
 [licenses.private]
-# The workspace's own crates are UNLICENSED and unpublished.
+# The workspace's own crates are unpublished.
 ignore = true
 
 [bans]
