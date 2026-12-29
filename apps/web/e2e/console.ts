@@ -4,4 +4,4 @@
  * (Cloudflare's script monitor does), and Firefox logs its violations as
  * errors. The policy the app enforces is checked by production.spec.ts.
  */
-export const REPORT_ONLY = /\(Report-Only policy\)|\[Report Only\]/;
+export const REPORT_ONLY = /\(Report-Only policy\)|\[Report Only\]|The policy is report-only/;
