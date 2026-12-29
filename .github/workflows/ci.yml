@@ -133,7 +133,7 @@ jobs:
         with:
           context: .
           file: infra/docker/api.Dockerfile
-          push: false
+          load: true
           tags: rasterveil-api:ci
           cache-from: type=gha,scope=api
           cache-to: type=gha,scope=api,mode=max
@@ -142,7 +142,11 @@ jobs:
         with:
           context: .
           file: infra/docker/web.Dockerfile
-          push: false
+          load: true
           tags: rasterveil-web:ci
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
+      - name: Rollback script
+        run: scripts/test-rollback.sh rasterveil-api:ci rasterveil-web:ci
+      - name: Compressed engine
+        run: scripts/test-web-image.sh rasterveil-web:ci
