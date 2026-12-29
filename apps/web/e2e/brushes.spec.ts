@@ -215,7 +215,7 @@ test("Define Brush Preset, Define Pattern, pattern fills and the Pattern Stamp",
   await page.keyboard.press("Alt+Backspace");
   await expectState(page, "Fill", 3);
   await pick(page, "s", "Pattern Stamp");
-  await page.getByRole("button", { name: "Pattern", exact: true }).click();
+  await page.getByRole("button", { name: /^Pattern: / }).click();
   await page.getByRole("button", { name: "Dots", exact: true }).click();
   await drag(page, [-100, 0], [100, 0]);
   await expectState(page, "Pattern Stamp");

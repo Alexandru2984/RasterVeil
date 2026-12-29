@@ -194,6 +194,8 @@ unchanged() {
   serving || fail "$1: the running release stopped serving"
   [[ "$(cat .deploy/current)" == "$next" && "$(data)" == "$before_data" ]] || fail "$1: state or data changed"
 }
+# A command that the script had started, such as docker, keeps the lock until it ends.
+released() { flock -w 30 .deploy/lock true || fail "the lock was not released"; }
 live="$(running)"
 slow="$(fake 'sleep 600')"
 
@@ -211,6 +213,7 @@ blocked "a restore during a deployment" scripts/restore.sh "$work/backup" --yes
 kill -TERM "$deploying"; wait "$deploying" 2>/dev/null || true
 unchanged "interrupted deployment"
 [[ -z "$(docker ps -aq --filter "name=^$project-candidate")" ]] || fail "interrupted deployment: a candidate was left behind"
+released
 scripts/rollback.sh --check "$good" > "$work/log" 2>&1 || fail "interrupted deployment: the lock was not released"
 pass "an interrupted deployment changes nothing and releases the lock"
 
@@ -219,7 +222,7 @@ RASTERVEIL_READY_ATTEMPTS=60 scripts/deploy.sh > "$work/deploy.log" 2>&1 &
 deploying=$!
 wait_for_candidate
 kill -KILL "$deploying"; wait "$deploying" 2>/dev/null || true
-for ((i = 0; i < 50; i++)); do flock -n .deploy/lock true && break; sleep 0.2; done
+released
 unchanged "killed deployment"
 scripts/rollback.sh --check "$good" > "$work/log" 2>&1 || fail "killed deployment: the next operation is blocked"
 pass "a killed deployment leaves no lock behind"
