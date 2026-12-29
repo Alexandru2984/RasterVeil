@@ -8,6 +8,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+project="${RASTERVEIL_PROJECT:-rasterveil}"
 dir="${BACKUP_DIR:-$root/backups}"
 keep="${BACKUP_KEEP:-14}"
 ts="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -17,10 +18,10 @@ umask 077
 mkdir -p "$out"
 
 echo "Backing up database…"
-docker exec rasterveil-db pg_dump -U rasterveil_backup -d rasterveil -Fc --no-owner > "$out/db.dump"
+docker exec "$project-db" pg_dump -U rasterveil_backup -d rasterveil -Fc --no-owner > "$out/db.dump"
 
 echo "Backing up project storage…"
-docker cp rasterveil-api:/data/storage - | gzip -6 > "$out/storage.tar.gz"
+docker cp "$project-api:/data/storage" - | gzip -6 > "$out/storage.tar.gz"
 
 (cd "$out" && sha256sum db.dump storage.tar.gz > SHA256SUMS)
 echo "Backup written to $out ($(du -sh "$out" | cut -f1))"

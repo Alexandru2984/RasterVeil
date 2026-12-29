@@ -10,7 +10,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 secrets="${RASTERVEIL_SECRETS_DIR:-infra/secrets}"
-admin() { docker exec -i rasterveil-db psql -X -q -At -v ON_ERROR_STOP=1 -U rasterveil -d rasterveil; }
+db="${RASTERVEIL_PROJECT:-rasterveil}-db"
+admin() { docker exec -i "$db" psql -X -q -At -v ON_ERROR_STOP=1 -U rasterveil -d rasterveil; }
 
 case "${1:-}" in
   secrets)
@@ -31,7 +32,7 @@ case "${1:-}" in
     } | admin 2>/dev/null || { echo "Setting the role passwords failed." >&2; exit 1; }
     for role in owner app; do
       # Over the network address, where a password is required.
-      found="$({ cat "$secrets/db_${role}_password"; echo; } | docker exec -i rasterveil-db sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD
+      found="$({ cat "$secrets/db_${role}_password"; echo; } | docker exec -i "$db" sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD
         exec psql -X -q -At -h "$(hostname -i)" -U "$1" -d rasterveil -c "SELECT current_user"' sh "rasterveil_$role")"
       [[ "$found" == "rasterveil_$role" ]] || { echo "Login check failed for rasterveil_$role." >&2; exit 1; }
     done

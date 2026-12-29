@@ -17,13 +17,14 @@ fi
 (cd "$src" && sha256sum -c SHA256SUMS)
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+project="${RASTERVEIL_PROJECT:-rasterveil}"
 cd "$root"
 
 echo "Stopping the API…"
 docker compose stop web api
 
 echo "Restoring database…"
-docker exec -i rasterveil-db pg_restore -U rasterveil -d rasterveil --clean --if-exists --no-owner < "$src/db.dump"
+docker exec -i "$project-db" pg_restore -U rasterveil -d rasterveil --clean --if-exists --no-owner < "$src/db.dump"
 scripts/database-roles.sh apply # the restored tables belong to the superuser until this runs
 
 echo "Restoring project storage…"
@@ -31,7 +32,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 tar -xzf "$src/storage.tar.gz" -C "$tmp"
 # The archive holds a single top-level "storage" directory.
-docker cp "$tmp/storage/." rasterveil-api:/data/storage/
+docker cp "$tmp/storage/." "$project-api:/data/storage/"
 
 echo "Starting the stack…"
 docker compose up -d --wait

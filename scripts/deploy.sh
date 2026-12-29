@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds and deploys the current commit, with automatic rollback when the
-# smoke test fails.
+# Builds and deploys the current commit. The new release is tested beside the
+# running one first; if it fails after the switch, the previous one returns.
 #
 #   scripts/deploy.sh
 #
@@ -10,6 +10,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+source scripts/lib/release.sh
 
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   echo "Refusing to deploy with uncommitted changes." >&2
@@ -21,7 +22,7 @@ done
 
 tag="$(git rev-parse --short=12 HEAD)"
 state="$root/.deploy"
-mkdir -p "$state"
+lock_releases
 previous="$(cat "$state/current" 2>/dev/null || true)"
 
 # Every service signs in to PostgreSQL with its own role.
@@ -29,15 +30,24 @@ scripts/database-roles.sh secrets
 docker compose up -d --wait db
 scripts/database-roles.sh apply
 
-if docker inspect rasterveil-db >/dev/null 2>&1 && docker inspect rasterveil-api >/dev/null 2>&1; then
+if docker inspect "$project-db" >/dev/null 2>&1 && docker inspect "$project-api" >/dev/null 2>&1; then
   scripts/backup.sh
 fi
 
 echo "Building $tag…"
 RASTERVEIL_TAG="$tag" nice -n 10 docker compose build
 
+# Migrations only add to the schema, so the running release keeps working on it.
+trap remove_candidates EXIT
+echo "Checking $tag…"
+if ! run_migrations "$tag" || { [[ -n "$previous" ]] && ! candidate_ready "$tag"; }; then
+  echo "Deployment of $tag refused.${previous:+ $previous is still running.}" >&2
+  exit 1
+fi
+remove_candidates
+
 echo "Starting $tag…"
-if RASTERVEIL_TAG="$tag" docker compose up -d --wait --wait-timeout 180 && scripts/smoke.sh; then
+if switch_to "$tag"; then
   scripts/database-roles.sh close-admin
   [[ -n "$previous" && "$previous" != "$tag" ]] && echo "$previous" > "$state/previous"
   echo "$tag" > "$state/current"
@@ -45,8 +55,8 @@ if RASTERVEIL_TAG="$tag" docker compose up -d --wait --wait-timeout 180 && scrip
 else
   echo "Deployment of $tag failed." >&2
   if [[ -n "$previous" ]]; then
-    echo "Rolling back to $previous…" >&2
-    RASTERVEIL_TAG="$previous" docker compose up -d --no-build --wait --wait-timeout 180
+    echo "Going back to $previous…" >&2
+    switch_to "$previous"
   fi
   exit 1
 fi

@@ -7,7 +7,7 @@
 # Secrets are files under ${RASTERVEIL_SECRETS_DIR} (see docs/deployment/README.md);
 # non-secret settings come from .env (copy .env.example).
 
-name: rasterveil
+name: ${RASTERVEIL_PROJECT:-rasterveil}
 
 x-hardening: &hardening
   restart: unless-stopped
@@ -23,7 +23,7 @@ services:
   db:
     <<: *hardening
     image: postgres:18-alpine
-    container_name: rasterveil-db
+    container_name: ${RASTERVEIL_PROJECT:-rasterveil}-db
     environment:
       POSTGRES_USER: rasterveil
       POSTGRES_DB: rasterveil
@@ -59,7 +59,7 @@ services:
     <<: *hardening
     image: rasterveil-api:${RASTERVEIL_TAG:-latest}
     pull_policy: never
-    container_name: rasterveil-migrate
+    container_name: ${RASTERVEIL_PROJECT:-rasterveil}-migrate
     restart: "no"
     command: ["migrate"]
     depends_on:
@@ -87,7 +87,7 @@ services:
       context: .
       dockerfile: infra/docker/api.Dockerfile
     image: rasterveil-api:${RASTERVEIL_TAG:-latest}
-    container_name: rasterveil-api
+    container_name: ${RASTERVEIL_PROJECT:-rasterveil}-api
     depends_on:
       db:
         condition: service_healthy
@@ -130,7 +130,7 @@ services:
       context: .
       dockerfile: infra/docker/web.Dockerfile
     image: rasterveil-web:${RASTERVEIL_TAG:-latest}
-    container_name: rasterveil-web
+    container_name: ${RASTERVEIL_PROJECT:-rasterveil}-web
     depends_on:
       api:
         condition: service_healthy
