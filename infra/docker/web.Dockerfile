@@ -36,10 +36,12 @@ RUN --mount=type=cache,id=rv-pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY apps/web apps/web
 COPY packages/wasm-bridge packages/wasm-bridge
+COPY scripts/precompress-wasm.mjs scripts/precompress-wasm.mjs
 COPY --from=wasm /src/packages/wasm-bridge/pkg packages/wasm-bridge/pkg
 COPY --from=wasm /src/packages/wasm-bridge/pkg-mt packages/wasm-bridge/pkg-mt
 RUN pnpm --filter @rasterveil/web build \
- && find apps/web/dist -name '*.map' -delete
+ && find apps/web/dist -name '*.map' -delete \
+ && node scripts/precompress-wasm.mjs apps/web/dist
 
 FROM nginx:1.31-alpine
 LABEL org.opencontainers.image.title="rasterveil-web" \

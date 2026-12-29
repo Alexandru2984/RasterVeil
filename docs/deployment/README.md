@@ -76,9 +76,9 @@ scripts/deploy.sh
 1. Refuses to run with uncommitted changes.
 2. Takes a backup if the stack is already running.
 3. Builds images tagged with the commit id.
-4. Starts the stack and waits for the health checks.
-5. Runs `scripts/smoke.sh`.
-6. If the smoke test fails, redeploys the previous tag.
+4. Runs the migrations.
+5. Starts the new release beside the running one, without a public port, and runs `scripts/smoke.sh` against it. If this fails, the running release stays as it is.
+6. Switches to the new release, waits for the health checks and runs the smoke test again. If this fails, it returns to the previous release.
 
 ### Database roles
 
@@ -126,6 +126,7 @@ Cloudflare can also add headers at the edge, depending on the zone's settings. I
 | Smoke test | `scripts/smoke.sh [base-url]` |
 | Backup | `scripts/backup.sh` (`BACKUP_DIR`, `BACKUP_KEEP`) |
 | Restore | `scripts/restore.sh backups/<timestamp> --yes` |
+| Check a rollback without changing anything | `scripts/rollback.sh --check [tag]` |
 | Roll back the images | `scripts/rollback.sh [tag]` |
 
 ### Backups
@@ -142,7 +143,25 @@ The restore procedure was validated by restoring a dump into an isolated databas
 
 Images are tagged with the commit id. `.deploy/current` and `.deploy/previous` record the deployed tags.
 
-Images from before the separate database roles need the older checkout as well, and the superuser password from `db_password` again (`\password` in `psql`).
+`scripts/rollback.sh` accepts a release only if all of these are true:
+
+- both of its images are present on the host;
+- it contains exactly the migrations that the database has, with the same checksums;
+- its `migrate` command works with the current roles, configuration and secrets;
+- it starts beside the running release and passes the smoke test there.
+
+Until then the running release is not touched. If the switch itself fails, the script restores the release that was running.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Rolled back, or `--check` found the release usable |
+| 1 | The switch failed and the earlier release runs again |
+| 3 | Refused; nothing was changed |
+| 4 | Neither release is healthy; read the output and the logs |
+
+Images from before the separate database roles are refused, because they have no `migrate` command and expect the superuser password. Do not give the API the owner role to run one: deploy a fixed commit instead.
+
+`scripts/test-rollback.sh <api-image> <web-image>` tests all of this on a separate, disposable stack. CI runs it for every change.
 
 Migrations are forward-only and additive where possible. Rolling back across a migration that the older code cannot read requires restoring the backup that `deploy.sh` took before the upgrade.
 

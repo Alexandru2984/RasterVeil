@@ -1,20 +1,50 @@
 #!/usr/bin/env bash
-# Re-deploys the previously deployed image tag (or the tag given).
-# Note: database migrations are forward-only; rolling back across a schema
-# change needs scripts/restore.sh with a backup taken before the deploy.
+# Goes back to the previously deployed release, or to the given one.
+#
+#   scripts/rollback.sh [tag]
+#   scripts/rollback.sh --check [tag]   # only checks; changes nothing
+#
+# The release is started and tested beside the running one first. If any check fails, the running release stays as it
+# is (exit 3). If the switch itself fails, the running release is started again (exit 1).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+source scripts/lib/release.sh
+
+check_only=0
+[[ "${1:-}" == --check ]] && { check_only=1; shift; }
 target="${1:-$(cat .deploy/previous 2>/dev/null || true)}"
-if [[ -z "$target" ]]; then
+current="$(cat .deploy/current 2>/dev/null || true)"
+if [[ -z "$target" || -z "$current" ]]; then
   echo "No previous deployment recorded; pass a tag." >&2
   exit 2
 fi
-docker image inspect "rasterveil-api:$target" "rasterveil-web:$target" >/dev/null
-RASTERVEIL_TAG="$target" docker compose up -d --no-build --wait --wait-timeout 180
-scripts/smoke.sh
-current="$(cat .deploy/current 2>/dev/null || true)"
-[[ -n "$current" ]] && echo "$current" > .deploy/previous
-echo "$target" > .deploy/current
-echo "Rolled back to $target"
+if [[ "$target" == "$current" && $check_only == 0 ]]; then
+  echo "$target is already running." >&2
+  exit 2
+fi
+
+lock_releases
+trap remove_candidates EXIT
+if ! { images_exist "$target" && schema_matches "$target" && run_migrations "$target" && candidate_ready "$target"; }; then
+  echo "Rollback to $target refused. $current is still running and nothing was changed." >&2
+  exit 3
+fi
+remove_candidates
+if [[ $check_only == 1 ]]; then
+  echo "$target can replace $current."
+  exit 0
+fi
+
+if switch_to "$target"; then
+  echo "$current" > .deploy/previous
+  echo "$target" > .deploy/current
+  echo "Rolled back to $target"
+elif echo "$target failed after the switch. Starting $current again…" >&2 && switch_to "$current"; then
+  echo "$current is running again." >&2
+  exit 1
+else
+  echo "Neither $target nor $current is healthy. Check: docker compose logs api web" >&2
+  exit 4
+fi
