@@ -42,7 +42,8 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
+        // CI serves the build that the web-build job uploaded.
+        command: `${process.env.RV_E2E_PREBUILT ? "" : "npx vite build && "}npx vite preview --host 127.0.0.1 --port 4173 --strictPort`,
         url: "http://127.0.0.1:4173",
         reuseExistingServer: false,
         timeout: 60_000,
