@@ -210,4 +210,4 @@ See [docs/deployment/README.md](docs/deployment/README.md): a Docker Compose sta
 
 ## License
 
-Proprietary (`UNLICENSED`). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Third-party components keep their own licenses and are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

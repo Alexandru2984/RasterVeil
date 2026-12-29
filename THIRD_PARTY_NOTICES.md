@@ -1,6 +1,6 @@
 # Third-party notices
 
-RasterVeil is proprietary software (`UNLICENSED`). It includes or links the open-source components listed below, each under its own license. The full license texts ship with the respective packages. For the bundled fonts, they are served at `/licenses/`.
+RasterVeil is available under the [MIT license](LICENSE). It includes or links the open-source components listed below, each under its own license. The full license texts ship with the respective packages. For the bundled fonts, they are served at `/licenses/`.
 
 ## Bundled fonts (served with the web app)
 
