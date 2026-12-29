@@ -93,13 +93,14 @@ function PickerItem({ label, selected, onPick, children }: { label: string; sele
   );
 }
 
-function PickerButton({ label, children, menu }: { label: string; children: ReactNode; menu: ReactNode }) {
+/** `value` is the visible text: it is part of the accessible name, so voice control finds the button by what it shows. */
+function PickerButton({ label, value, children, menu }: { label: string; value: string; children: ReactNode; menu: ReactNode }) {
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" aria-label={label} className="flex items-center gap-1.5 rounded border border-line bg-input px-1 py-0.5 text-[11px] text-fg hover:border-accent">
+        <button type="button" aria-label={`${label}: ${value}`} className="flex items-center gap-1.5 rounded border border-line bg-input px-1 py-0.5 text-[11px] text-fg hover:border-accent">
           {children}
-          <span className="text-muted">▾</span>
+          <span aria-hidden className="text-muted">▾</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -117,6 +118,7 @@ export function TipPicker({ value, name, hardness, onChange, label = "Brush tip"
   return (
     <PickerButton
       label={label}
+      value={value ? name : "Round"}
       menu={
         <PickerGrid>
           <PickerItem label="Round" selected={value === null} onPick={() => onChange(null)}>
@@ -143,6 +145,7 @@ export function PatternPicker({ value, name, onChange, label = "Pattern" }: { va
   return (
     <PickerButton
       label={label}
+      value={value ? name || "Pattern" : "Choose…"}
       menu={
         patterns.length === 0 ? (
           <p className="text-[11px] text-muted">No patterns yet: select an area and choose Edit ▸ Define Pattern.</p>

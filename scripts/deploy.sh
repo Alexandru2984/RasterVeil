@@ -4,6 +4,7 @@
 #
 #   scripts/deploy.sh
 #
+# Exit code 75: another deployment, rollback or restore is running, and nothing was changed.
 # Images are tagged with the commit id; the previous tag is kept for
 # scripts/rollback.sh. A database backup is taken first when the stack is up.
 set -euo pipefail
@@ -22,7 +23,7 @@ done
 
 tag="$(git rev-parse --short=12 HEAD)"
 state="$root/.deploy"
-lock_releases
+lock_releases "deployment of $tag"
 previous="$(cat "$state/current" 2>/dev/null || true)"
 
 # Every service signs in to PostgreSQL with its own role.
@@ -36,6 +37,11 @@ fi
 
 echo "Building $tag…"
 RASTERVEIL_TAG="$tag" nice -n 10 docker compose build
+# The images carry the commit id, so they must hold exactly that commit. A build takes minutes in a shared checkout.
+if [[ "$(git rev-parse --short=12 HEAD)" != "$tag" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "The checkout changed during the build. Deployment of $tag refused.${previous:+ $previous is still running.}" >&2
+  exit 1
+fi
 
 # Migrations only add to the schema, so the running release keeps working on it.
 trap remove_candidates EXIT

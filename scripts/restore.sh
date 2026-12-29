@@ -17,8 +17,10 @@ fi
 (cd "$src" && sha256sum -c SHA256SUMS)
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-project="${RASTERVEIL_PROJECT:-rasterveil}"
 cd "$root"
+source scripts/lib/release.sh
+# A deployment would migrate the database or start the API in the middle of the restore.
+lock_releases "restore of $src"
 
 echo "Stopping the API…"
 docker compose stop web api

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests scripts/rollback.sh against a real, separate stack: its own project, port, volumes and generated secrets.
+# Tests scripts/rollback.sh and scripts/deploy.sh against a real, separate stack: its own project, port, volumes and generated secrets.
 #
 #   scripts/test-rollback.sh <api-image> <web-image>    # images built from the current commit
 #
@@ -153,9 +153,105 @@ scripts/rollback.sh > "$work/log" 2>&1 || fail "compatible rollback"
 serving && [[ "$(data)" == "$before_data" ]] || fail "compatible rollback: data changed"
 pass "compatible rollback keeps the data"
 
+# Deployments, one at a time. The images exist already, so "docker compose build" only gives them the tag of the commit.
+real_docker="$(command -v docker)"
+mkdir "$work/bin"
+cat > "$work/bin/docker" <<SHIM
+#!/usr/bin/env bash
+if [[ "\$1 \$2" == "compose build" ]]; then
+  "$real_docker" tag "\$(cat "$work/api")" "rasterveil-api:\$RASTERVEIL_TAG"
+  "$real_docker" tag "\$(cat "$work/web")" "rasterveil-web:\$RASTERVEIL_TAG"
+  if [[ -e "$work/edit-during-build" ]]; then echo >> compose.yaml; fi
+  exit 0
+fi
+exec "$real_docker" "\$@"
+SHIM
+chmod 755 "$work/bin/docker"
+export PATH="$work/bin:$PATH"
+# commit <name> <api-image> <web-image>: the commit that the next scripts/deploy.sh builds. Sets $t.
+commit() {
+  git add -A; git commit -q --allow-empty -m "$1"
+  t="$(git rev-parse --short=12 HEAD)"; tags+=("$t")
+  echo "$2" > "$work/api"; echo "$3" > "$work/web"
+}
+candidate_running() { [[ "$(docker inspect -f '{{.State.Running}}' "$project-candidate-api" 2>/dev/null)" == true ]]; }
+wait_for_candidate() {
+  for ((i = 0; i < 150; i++)); do candidate_running && return 0; sleep 0.2; done
+  fail "the deployment did not start a candidate"
+}
+# blocked <name> <command…>: exit 75 with the name of the running operation, and nothing changed.
+blocked() {
+  local name="$1" code=0 before state; shift
+  before="$(running)"; state="$(cat .deploy/current .deploy/previous)"
+  "$@" > "$work/log" 2>&1 || code=$?
+  [[ $code == 75 ]] || fail "$name: exit code $code instead of 75"
+  grep -qF "Blocked: deployment of $t" "$work/log" || fail "$name: the running deployment is not named"
+  [[ "$(running) $(cat .deploy/current .deploy/previous)" == "$before $state" ]] || fail "$name: something changed"
+  pass "$name"
+}
+unchanged() {
+  [[ "$(running)" == "$live" ]] || fail "$1: the running containers changed"
+  serving || fail "$1: the running release stopped serving"
+  [[ "$(cat .deploy/current)" == "$next" && "$(data)" == "$before_data" ]] || fail "$1: state or data changed"
+}
+# A command that the script had started, such as docker, keeps the lock until it ends.
+released() { flock -w 30 .deploy/lock true || fail "the lock was not released"; }
+live="$(running)"
+slow="$(fake 'sleep 600')"
+
+commit slow "$slow" "$web_image"
+RASTERVEIL_READY_ATTEMPTS=60 scripts/deploy.sh > "$work/deploy.log" 2>&1 &
+deploying=$!
+wait_for_candidate
+blocked "a second deployment waits its turn" scripts/deploy.sh
+blocked "a rollback during a deployment" scripts/rollback.sh
+mkdir "$work/backup"; touch "$work/backup/db.dump" "$work/backup/storage.tar.gz"
+(cd "$work/backup" && sha256sum ./* > SHA256SUMS)
+blocked "a restore during a deployment" scripts/restore.sh "$work/backup" --yes
+
+# Interrupted from outside, as by a closed terminal: it cleans up after itself.
+kill -TERM "$deploying"; wait "$deploying" 2>/dev/null || true
+unchanged "interrupted deployment"
+[[ -z "$(docker ps -aq --filter "name=^$project-candidate")" ]] || fail "interrupted deployment: a candidate was left behind"
+released
+scripts/rollback.sh --check "$good" > "$work/log" 2>&1 || fail "interrupted deployment: the lock was not released"
+pass "an interrupted deployment changes nothing and releases the lock"
+
+# Killed: nothing can clean up, but the kernel drops the lock and the next operation removes the candidate.
+RASTERVEIL_READY_ATTEMPTS=60 scripts/deploy.sh > "$work/deploy.log" 2>&1 &
+deploying=$!
+wait_for_candidate
+kill -KILL "$deploying"; wait "$deploying" 2>/dev/null || true
+released
+unchanged "killed deployment"
+scripts/rollback.sh --check "$good" > "$work/log" 2>&1 || fail "killed deployment: the next operation is blocked"
+pass "a killed deployment leaves no lock behind"
+
+code=0; scripts/deploy.sh > "$work/log" 2>&1 || code=$?
+[[ $code == 1 ]] || fail "failed deployment: exit code $code"
+grep -qF "Deployment of $t refused. $next is still running." "$work/log" || fail "failed deployment: missing message"
+unchanged "failed deployment"
+pass "a failed deployment keeps the running release"
+
+commit edited "$api_image" "$web_image"
+touch "$work/edit-during-build"
+code=0; scripts/deploy.sh > "$work/log" 2>&1 || code=$?
+rm "$work/edit-during-build"; git checkout -q compose.yaml
+[[ $code == 1 ]] || fail "checkout edited during the build: exit code $code"
+grep -qF "changed during the build" "$work/log" || fail "checkout edited during the build: missing message"
+unchanged "checkout edited during the build"
+pass "a checkout that changes during the build is not deployed"
+
+commit deployable "$api_image" "$web_image"
+scripts/deploy.sh > "$work/log" 2>&1 || fail "deployment after the failures"
+[[ "$(cat .deploy/current) $(cat .deploy/previous)" == "$t $next" ]] || fail "deployment after the failures: recorded state"
+[[ "$(docker inspect -f '{{.Config.Image}}' "$project-api")" == "rasterveil-api:$t" ]] || fail "deployment after the failures: wrong image"
+serving || fail "deployment after the failures: not serving"
+pass "the next deployment works and records the release to go back to"
+
 role="$(echo "SELECT string_agg(DISTINCT usename || ':' || (SELECT rolsuper FROM pg_roles r WHERE r.rolname = usename), ',')
               FROM pg_stat_activity WHERE client_addr IS NOT NULL" | sql)"
 [[ "$role" == "rasterveil_app:false" ]] || fail "the API signs in as $role"
 [[ "$(echo "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = 'rasterveil'" | sql)" == t ]] || fail "the superuser has a password again"
 pass "the API keeps its restricted database role"
-echo "$passed rollback tests passed"
+echo "$passed deployment and rollback tests passed"

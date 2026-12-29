@@ -21,8 +21,9 @@ export function Welcome() {
   }, []);
   const open = useUi((s) => s.openDialog);
   return (
-    <div className="absolute inset-0 flex items-center justify-center overflow-auto p-6">
-      <div className="w-full max-w-2xl">
+    // Centered with an auto margin: "items-center" cuts off the top of a page taller than the window, out of reach of the scrollbar.
+    <div className="absolute inset-0 flex overflow-auto p-6">
+      <div className="m-auto w-full max-w-2xl">
         <h1 className="text-2xl font-semibold text-fg">RasterVeil</h1>
         <p className="mt-1 text-sm text-muted">A layered image editor that runs entirely in your browser. Your images stay on this device unless you choose to upload them.</p>
         {fatal ? (
@@ -61,7 +62,7 @@ export function Welcome() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium text-fg">{s.name}</span>
                       <span className="mt-0.5 line-clamp-2 block text-[11px] leading-tight text-muted">{s.subtitle}</span>
-                      <span className="mt-0.5 block text-[10px] text-muted/80">{s.size} px</span>
+                      <span className="mt-0.5 block text-[10px] text-muted">{s.size} px</span>
                     </span>
                   </button>
                 </li>
